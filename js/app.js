@@ -1025,6 +1025,7 @@ window.showNewRequestModal = async () => {
 
     document.getElementById('requestType').value = 'Leave Request';
     document.getElementById('requestLoanAmount').value = '';
+    document.getElementById('requestLoanReason').value = '';
     document.getElementById('requestNumberOfDays').value = '';
     document.getElementById('requestLeaveStart').value = '';
     document.getElementById('requestLeaveEnd').value = '';
@@ -1089,8 +1090,15 @@ window.handleNewRequestTypeChange = function (requestType) {
     if (!isLeave) daysInput.value = '';
     const amountGroup = document.getElementById('loanAmountGroup');
     const amountInput = document.getElementById('requestLoanAmount');
+    const reasonGroup = document.getElementById('loanReasonGroup');
+    const reasonInput = document.getElementById('requestLoanReason');
     amountGroup.style.display = isLoan ? 'block' : 'none';
     amountInput.required = isLoan;
+    if (reasonGroup) reasonGroup.style.display = isLoan ? 'block' : 'none';
+    if (reasonInput) {
+        reasonInput.required = isLoan;
+        if (!isLoan) reasonInput.value = '';
+    }
     if (!isLoan) amountInput.value = '';
     handleRequestLeaveTypeChange(isLeave ? document.getElementById('requestLeaveType').value : '');
 };
@@ -1133,6 +1141,7 @@ window.handleCreateRequest = async (e) => {
     const isShortLeave = reqType === 'Leave Request' && leaveType === 'Short Leave';
     const isLoan = reqType === 'Loan Request' || reqType === 'Loan';
     const loanAmount = isLoan ? Number(document.getElementById('requestLoanAmount').value) : null;
+    const loanReason = isLoan ? document.getElementById('requestLoanReason').value.trim() : null;
     const numberOfDays = reqType === 'Leave Request' && !isShortLeave ? Number(document.getElementById('requestNumberOfDays').value) : null;
     const startDate = reqType === 'Leave Request' && !isShortLeave ? document.getElementById('requestLeaveStart').value : (isShortLeave ? new Date().toISOString().slice(0, 10) : null);
     const endDate = reqType === 'Leave Request' && !isShortLeave ? document.getElementById('requestLeaveEnd').value : (isShortLeave ? startDate : null);
@@ -1142,6 +1151,11 @@ window.handleCreateRequest = async (e) => {
     }
     if (isLoan && (!Number.isFinite(loanAmount) || loanAmount <= 0)) {
         showToast(window.t('msg_toast_0') || 'Enter a valid loan amount greater than zero.', 'danger');
+        return;
+    }
+    if (isLoan && !loanReason) {
+        showToast(window.t('ui_loan_reason_required') || 'Enter a reason for the loan.', 'danger');
+        document.getElementById('requestLoanReason').focus();
         return;
     }
     if (reqType === 'Leave Request' && !isShortLeave && (!Number.isInteger(numberOfDays) || numberOfDays <= 0)) {
@@ -1161,7 +1175,7 @@ window.handleCreateRequest = async (e) => {
             short_leave_duration_minutes: shortDuration
         });
     } else {
-        res = await db.createRequest(empId, reqType, leaveType, loanAmount, numberOfDays, null, startDate, endDate);
+        res = await db.createRequest(empId, reqType, leaveType, loanAmount, numberOfDays, null, startDate, endDate, loanReason);
     }
     if (res?.success) {
         showToast(t('toast_request_submitted_successfully'), "success");
@@ -18119,7 +18133,7 @@ async function renderEmployeeRequestsWithApprovalHistory() {
         leaveType: /^leave\s*request$/i.test(r.request_type || '') ? (r.leave_type || '') : '',
         employee_id: r.employee_id,
         details: /^loan/i.test(r.request_type || '')
-            ? `Loan amount: ${Number(r.loan_amount || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} SAR`
+            ? `Loan amount: ${Number(r.loan_amount || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} SAR${r.loan_reason ? ` · Reason: ${r.loan_reason}` : ''}`
             : /^leave\s*request$/i.test(r.request_type || '')
                 ? `${r.number_of_days || 0} day${Number(r.number_of_days) === 1 ? '' : 's'}`
                 : (r.leave_type || r.request_type || 'Employee Request'),
@@ -19462,7 +19476,7 @@ async function renderApprovals() {
     (leaves || []).forEach(item => sourceMap.set(`leave_requests:${item.id}`, { details: `${item.leave_type || 'Leave'}${item.start_date ? ` · ${item.start_date} – ${item.end_date || ''}` : ''}` }));
     (documents || []).forEach(item => sourceMap.set(`document_requests:${item.id}`, { details: `${item.doc_type || 'Document'} · ${item.purpose || 'No purpose provided'}` }));
     (expenses || []).forEach(item => sourceMap.set(`expenses:${item.id}`, { details: `SAR ${Number(item.amount || 0).toLocaleString()} · ${item.description || 'Expense'}` }));
-    (genericRequests || []).forEach(item => sourceMap.set(`requests:${item.id}`, { details: /^loan/i.test(item.request_type || '') ? `Loan · SAR ${Number(item.loan_amount || 0).toLocaleString()}` : `${item.request_type || 'Employee Request'}${item.leave_type ? ` · ${item.leave_type}` : ''}` }));
+    (genericRequests || []).forEach(item => sourceMap.set(`requests:${item.id}`, { details: /^loan/i.test(item.request_type || '') ? `Loan · SAR ${Number(item.loan_amount || 0).toLocaleString()}${item.loan_reason ? ` · ${item.loan_reason}` : ''}` : `${item.request_type || 'Employee Request'}${item.leave_type ? ` · ${item.leave_type}` : ''}` }));
     window.requestApprovalHistoryRecords = Object.fromEntries((workflows || []).map(workflow => {
         const source = sourceMap.get(`${workflow.source_table}:${workflow.source_id}`) || { details: '—' };
         return [`${workflow.source_table}:${workflow.source_id}`, {
