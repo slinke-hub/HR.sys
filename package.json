@@ -10,6 +10,7 @@
     "crm:js": "esbuild ./src/crm-dashboard.jsx --bundle --minify --format=iife --global-name=MogamCrmDashboard --outfile=./js/crm-dashboard.bundle.js",
     "crm:build": "npm run crm:css && npm run crm:js",
     "test:security": "node tests/security-hardening.test.js",
+    "test:request-approval-history": "node tests/request-approval-history.test.cjs",
     "test:auth": "node tests/auth-backend-services.test.cjs",
     "test:project-operations-phase-1": "node tests/project-operations-phase-1.test.cjs && node tests/project-operational-dto.test.cjs && node tests/project-operations-phase-1-migration-replay.test.cjs && node tests/runtime-config-isolation.test.cjs",
     "test:backend-readiness": "node tests/backend-shared-logic-readiness.test.cjs && node tests/backend-rls-threat-matrix.test.cjs && node tests/backend-task-readiness.test.cjs && node tests/backend-project-readiness.test.cjs",

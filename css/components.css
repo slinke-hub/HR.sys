@@ -7663,6 +7663,21 @@ select.form-control { min-height: 42px; padding-top: 0.5rem; padding-bottom: 0.5
 /* Request directory: clear type/leave columns and a compact animated pipeline. */
 .request-directory-card .data-table { min-width: 760px; }
 .request-directory-card .request-details-cell { min-width: 260px; }
+.request-directory-card .request-row small,
+.request-approval-history-summary p small,
+.request-approval-history-stage p small { display:block; margin-top:.18rem; color:var(--color-text-secondary); font-size:.78em; }
+.request-row-actions { align-items:flex-start; }
+.request-history-button { white-space:normal; line-height:1.25; }
+.request-archive-directory-card .data-table { min-width: 900px; }
+.request-approval-history-modal { width:min(760px,96vw); max-width:760px; }
+.request-approval-history-modal h3 { margin:1rem 0 .65rem; }
+.request-approval-history-summary { padding:.85rem 1rem; border:1px solid var(--color-border); border-radius:12px; background:var(--color-bg-surface); }
+.request-approval-history-summary p { margin:.35rem 0; }
+.request-approval-history-list { display:grid; gap:.65rem; padding-inline-start:1.4rem; }
+.request-approval-history-stage { padding:.8rem 1rem; border:1px solid var(--color-border); border-radius:12px; background:var(--color-bg-surface); }
+.request-approval-history-stage > div { display:flex; justify-content:space-between; align-items:center; gap:.75rem; }
+.request-approval-history-stage p { margin:.45rem 0 0; overflow-wrap:anywhere; }
+.request-archived-label { color:var(--color-text-secondary); font-size:.72rem; }
 .request-workflow-progress {
   display: block;
   width: min(100%, 360px);
@@ -7690,9 +7705,12 @@ select.form-control { min-height: 42px; padding-top: 0.5rem; padding-bottom: 0.5
 .request-workflow-fallback-label { margin-top: .45rem; color: var(--color-text-secondary); font-size: .68rem; font-weight: 700; }
 @media (max-width: 767px) {
   .request-directory-card .data-table { min-width: 0; }
+  .request-archive-directory-card .data-table { min-width:0; }
   .request-directory-card .request-workflow-progress { width: 100%; }
   .request-workflow-progress-steps { align-items: stretch; }
   .request-workflow-progress .request-workflow-step { min-width: 0; }
+  .request-approval-history-modal { width:100%; max-width:none; padding:1rem; }
+  .request-approval-history-list { padding-inline-start:1rem; }
 }
 @media (prefers-reduced-motion: reduce) {
   .request-workflow-progress-track > span,
