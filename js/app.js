@@ -18020,6 +18020,13 @@ function getRequestFinalApproval(workflow, requestStatus, profiles = {}) {
     };
 }
 
+function normalizeEmployeeRequestStatus(value) {
+    const status = String(value || 'PENDING').trim().toUpperCase().replace(/_ARCHIVED$/, '');
+    if (status === 'CANCELED') return 'CANCELLED';
+    if (status === 'DENIED') return 'REJECTED';
+    return status;
+}
+
 async function renderEmployeeRequestsWithApprovalHistory() {
     const normalizedRole = String(currentUserRole || '').toUpperCase();
     // Reuse the application's canonical role check so executive/system-admin
@@ -18147,7 +18154,7 @@ async function renderEmployeeRequestsWithApprovalHistory() {
 
     // Render UI
     let rowsHTML = allRequests.map(r => {
-        const normalizedStatus = String(r.status || '').toUpperCase() === 'CANCELED' ? 'CANCELLED' : String(r.status || '').toUpperCase();
+        const normalizedStatus = normalizeEmployeeRequestStatus(r.status);
         let badgeClass = 'info';
         if (normalizedStatus === 'APPROVED') badgeClass = 'success';
         if (normalizedStatus === 'REJECTED') badgeClass = 'danger';
@@ -18433,7 +18440,7 @@ window.filterRequests = function () {
     const rows = Array.from(document.querySelectorAll('.request-row'));
     rows.forEach(row => {
         const t = row.getAttribute('data-type');
-        const s = row.getAttribute('data-status');
+        const s = normalizeEmployeeRequestStatus(row.getAttribute('data-status'));
         const emp = row.getAttribute('data-emp');
         const email = row.getAttribute('data-email') || '';
         const requestDate = row.getAttribute('data-request-date') || '';
@@ -18448,7 +18455,7 @@ window.filterRequests = function () {
         const matchApprovalFrom = !approvalFrom || (approvalDate && approvalDate.slice(0, 10) >= approvalFrom);
         const matchApprovalTo = !approvalTo || (approvalDate && approvalDate.slice(0, 10) <= approvalTo);
         const matchType = typeVal === 'ALL' || t === typeVal;
-        const matchStatus = statusVal === 'ALL' || s === statusVal;
+        const matchStatus = statusVal === 'ALL' || s === normalizeEmployeeRequestStatus(statusVal);
 
         row.style.display = matchSearch && matchDate && matchApprover && matchApprovalFrom && matchApprovalTo && matchType && matchStatus ? '' : 'none';
     });
