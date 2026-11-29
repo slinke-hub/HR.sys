@@ -18155,7 +18155,11 @@ async function renderRequests() {
         const requestTypeLabel = isLeaveRequest ? (t('req_type_leave') || 'Leave Request') : r.type;
         const currentStep = r.workflow?.steps?.find(step => step.step_order === r.workflow.current_step);
         const canApprove = r.workflow?.status === 'PENDING' && (isAdmin || currentStep?.approver_id === currentUser?.id);
+        const canReturnToApproval = isAdmin && isLeaveRequest && r.workflow && String(r.workflow.status || r.status).toUpperCase() !== 'PENDING';
         const ownerCanWithdraw = r.employee_id === currentUser?.id && String(r.status || '').toUpperCase().startsWith('PENDING');
+        const returnToApprovalButton = canReturnToApproval
+            ? `<button class="btn btn-secondary request-return-approval-button" type="button" onclick="handleReturnEmployeeRequestToApproval('${r.source_table}', '${r.id}')">${currentLang === 'ar' ? 'إعادة للإعتماد' : 'Return to approval'}</button>`
+            : '';
 
         let actionsCell = '';
         if (showApprovalColumns) {
@@ -18172,11 +18176,11 @@ async function renderRequests() {
                     <td><div class="request-row-actions">
                         <button class="btn-primary" onclick="handleRequestAction('${r.source_table}', '${r.id}', 'APPROVED')">${t('leave_approve')}</button>
                         <button class="btn-primary request-reject-button" onclick="handleRequestAction('${r.source_table}', '${r.id}', 'REJECTED')">${t('leave_reject')}</button>
-                        ${editButton}${deleteButton}
+                        ${returnToApprovalButton}${editButton}${deleteButton}
                     </div></td>
                 `;
             } else {
-                actionsCell = `<td><div class="request-row-actions"><span class="request-awaiting-label">${r.status === 'PENDING' ? escapeHTML(getRequestWorkflowStage(r.workflow)) : '—'}</span>${editButton}${deleteButton}</div></td>`;
+                actionsCell = `<td><div class="request-row-actions"><span class="request-awaiting-label">${r.status === 'PENDING' ? escapeHTML(getRequestWorkflowStage(r.workflow)) : '—'}</span>${returnToApprovalButton}${editButton}${deleteButton}</div></td>`;
             }
         }
 
@@ -18456,7 +18460,7 @@ window.filterRequests = function () {
     }).forEach(row => row.parentElement.appendChild(row));
 };
 
-window.openRequestApprovalHistory = function (sourceTable, sourceId) {
+window.openRequestApprovalHistory = async function (sourceTable, sourceId) {
     const entry = window.requestApprovalHistoryRecords?.[`${sourceTable}:${sourceId}`];
     if (!entry) return showToast(t('request_history_unavailable') || 'Approval history is unavailable for this request.', 'warning');
     const { request, profiles } = entry;
@@ -18474,6 +18478,31 @@ window.openRequestApprovalHistory = function (sourceTable, sourceId) {
         const actorLabel = actor ? `${window.formatEmployeeName(actor)} · ${getProfileEmployeeId(actor) || notRecorded} · ${actor.job_title || notRecorded}` : (decision === 'PENDING' ? (t('request_not_decided') || 'Not decided yet') : notRecorded);
         return `<li class="request-approval-history-stage"><div><strong>${escapeHTML(REQUEST_STAGE_LABELS[step.stage_key] || step.stage_key || `${t('request_stage') || 'Stage'} ${step.step_order}`)}</strong><span class="status-badge ${decision === 'APPROVED' ? 'success' : decision === 'REJECTED' ? 'danger' : 'warning'}">${escapeHTML(decision)}</span></div><p>${escapeHTML(t('request_assigned_approver') || 'Assigned approver')}: ${escapeHTML(assigned ? `${window.formatEmployeeName(assigned)} · ${getProfileEmployeeId(assigned) || notRecorded}` : notRecorded)}</p><p>${escapeHTML(t('request_actual_approver') || 'Actual approver')}: ${escapeHTML(actorLabel)}</p><p>${escapeHTML(decision === 'REJECTED' ? (t('request_rejected_at') || 'Rejected') : (t('request_approved_at') || 'Decision date'))}: ${escapeHTML(decided.date ? `${decided.date} ${decided.time}` : notRecorded)}</p><p>${escapeHTML(t('request_approval_comment') || 'Comments')}: ${escapeHTML(step.decision_note || (decision === 'REJECTED' ? workflow?.rejection_reason : '') || '—')}</p></li>`;
     }).join('') || `<li class="request-approval-history-stage">${escapeHTML(t('request_no_approval_steps') || 'No recorded approval stages.')}</li>`;
+    const isAdmin = ['ADMIN', 'ROLE_SYSTEM_ADMIN', 'SYSTEM_ADMIN'].includes(String(currentUserRole || '').toUpperCase());
+    const priorCyclesResult = isAdmin
+        ? await db.fetchEmployeeRequestApprovalCycles(sourceTable, sourceId)
+        : { data: [] };
+    const priorCycles = (priorCyclesResult.data || []).map((cycle, cycleIndex) => {
+        const priorWorkflow = cycle.prior_workflow || {};
+        const priorSteps = (cycle.prior_steps || []).slice().sort((a, b) => Number(a.step_order) - Number(b.step_order));
+        const cycleChanged = formatApprovalDateTime(cycle.changed_at);
+        const cycleActor = profiles[cycle.changed_by];
+        const cycleLabel = `${t('request_previous_approval_round') || 'Previous approval round'} ${priorCyclesResult.data.length - cycleIndex}`;
+        const priorStageHtml = priorSteps.map(step => {
+            const assigned = profiles[step.approver_id];
+            const actor = profiles[step.decided_by] || (String(step.status).toUpperCase() === 'REJECTED' && priorWorkflow.rejected_by ? profiles[priorWorkflow.rejected_by] : null);
+            const decision = String(step.status || 'PENDING').toUpperCase();
+            const decided = formatApprovalDateTime(step.decided_at);
+            const actorLabel = actor
+                ? `${window.formatEmployeeName(actor)} · ${getProfileEmployeeId(actor) || notRecorded} · ${actor.job_title || notRecorded}`
+                : (decision === 'PENDING' ? (t('request_not_decided') || 'Not decided yet') : notRecorded);
+            return `<li class="request-approval-history-stage"><div><strong>${escapeHTML(REQUEST_STAGE_LABELS[step.stage_key] || step.stage_key || `${t('request_stage') || 'Stage'} ${step.step_order}`)}</strong><span class="status-badge ${decision === 'APPROVED' ? 'success' : decision === 'REJECTED' ? 'danger' : 'warning'}">${escapeHTML(decision)}</span></div><p>${escapeHTML(t('request_assigned_approver') || 'Assigned approver')}: ${escapeHTML(assigned ? `${window.formatEmployeeName(assigned)} · ${getProfileEmployeeId(assigned) || notRecorded}` : notRecorded)}</p><p>${escapeHTML(t('request_actual_approver') || 'Actual approver')}: ${escapeHTML(actorLabel)}</p><p>${escapeHTML(t('request_approved_at') || 'Decision date')}: ${escapeHTML(decided.date ? `${decided.date} ${decided.time}` : notRecorded)}</p><p>${escapeHTML(t('request_approval_comment') || 'Comments')}: ${escapeHTML(step.decision_note || '—')}</p></li>`;
+        }).join('');
+        const changedBy = cycleActor
+            ? `${window.formatEmployeeName(cycleActor)} · ${getProfileEmployeeId(cycleActor) || notRecorded}`
+            : notRecorded;
+        return `<details class="request-approval-cycle"><summary>${escapeHTML(cycleLabel)} · ${escapeHTML(String(cycle.prior_status || priorWorkflow.status || notRecorded))}</summary><p>${escapeHTML(t('request_cycle_returned_at') || 'Returned for approval')}: ${escapeHTML(cycleChanged.date ? `${cycleChanged.date} ${cycleChanged.time}` : notRecorded)} · ${escapeHTML(changedBy)}</p>${cycle.reason ? `<p>${escapeHTML(t('request_cycle_reason') || 'Reason')}: ${escapeHTML(cycle.reason)}</p>` : ''}<ol class="request-approval-history-list">${priorStageHtml || `<li>${escapeHTML(t('request_no_approval_steps') || 'No recorded approval stages.')}</li>`}</ol></details>`;
+    }).join('');
     const finalApproval = getRequestFinalApproval(workflow, status, profiles);
     const finalApprovedStep = (workflow?.steps || []).filter(step => String(step.status).toUpperCase() === 'APPROVED').sort((a, b) => Number(a.step_order) - Number(b.step_order)).at(-1);
     const finalActor = status === 'APPROVED' ? (profiles[finalApprovedStep?.decided_by] || null) : null;
@@ -18482,10 +18511,27 @@ window.openRequestApprovalHistory = function (sourceTable, sourceId) {
     const modal = document.createElement('div');
     modal.id = 'requestApprovalHistoryModal';
     modal.className = 'modal active';
-    modal.innerHTML = `<div class="modal-content request-approval-history-modal" role="dialog" aria-modal="true" aria-labelledby="requestApprovalHistoryTitle"><div class="modal-header"><h2 id="requestApprovalHistoryTitle">${escapeHTML(t('request_approval_history') || 'Approval history')}</h2><button class="icon-btn" type="button" data-close-request-history aria-label="${escapeHTML(t('btn_close') || 'Close')}"><i data-lucide="x"></i></button></div><div class="request-approval-history-summary"><p><strong>${escapeHTML(t('leave_employee') || 'Employee')}:</strong> ${escapeHTML(employeeName || '—')} · ${escapeHTML(getProfileEmployeeId(employee) || '—')}</p><p><strong>${escapeHTML(t('ui_request') || 'Request type')}:</strong> ${escapeHTML(request.type)}${request.leaveType ? ` · ${escapeHTML(request.leaveType)}` : ''}</p><p><strong>${escapeHTML(t('approvals_submitted') || 'Submitted')}:</strong> ${escapeHTML(submitted.date ? `${submitted.date} ${submitted.time}` : notRecorded)}</p><p><strong>${escapeHTML(t('req_status') || 'Status')}:</strong> ${escapeHTML(statusLabel)}</p><p><strong>${escapeHTML(t('request_final_approver') || 'Final approver')}:</strong> ${escapeHTML(finalApprover)}</p><p><strong>${escapeHTML(t('request_final_approval_status') || 'Final approval status')}:</strong> ${escapeHTML(statusLabel)}</p>${status === 'APPROVED' ? `<p><strong>${escapeHTML(t('request_approved_date') || 'Approved date')}:</strong> ${escapeHTML(finalApproval.date)}${finalApproval.time ? ` ${escapeHTML(finalApproval.time)}` : ''}</p>` : ''}<p>${escapeHTML(request.details || '')}</p></div><h3>${escapeHTML(t('request_stages') || 'Approval stages')}</h3><ol class="request-approval-history-list">${stages}</ol><div class="modal-actions"><button type="button" class="btn btn-secondary" data-close-request-history>${escapeHTML(t('btn_close') || 'Close')}</button></div></div>`;
+    modal.innerHTML = `<div class="modal-content request-approval-history-modal" role="dialog" aria-modal="true" aria-labelledby="requestApprovalHistoryTitle"><div class="modal-header"><h2 id="requestApprovalHistoryTitle">${escapeHTML(t('request_approval_history') || 'Approval history')}</h2><button class="icon-btn" type="button" data-close-request-history aria-label="${escapeHTML(t('btn_close') || 'Close')}"><i data-lucide="x"></i></button></div><div class="request-approval-history-summary"><p><strong>${escapeHTML(t('leave_employee') || 'Employee')}:</strong> ${escapeHTML(employeeName || '—')} · ${escapeHTML(getProfileEmployeeId(employee) || '—')}</p><p><strong>${escapeHTML(t('ui_request') || 'Request type')}:</strong> ${escapeHTML(request.type)}${request.leaveType ? ` · ${escapeHTML(request.leaveType)}` : ''}</p><p><strong>${escapeHTML(t('approvals_submitted') || 'Submitted')}:</strong> ${escapeHTML(submitted.date ? `${submitted.date} ${submitted.time}` : notRecorded)}</p><p><strong>${escapeHTML(t('req_status') || 'Status')}:</strong> ${escapeHTML(statusLabel)}</p><p><strong>${escapeHTML(t('request_final_approver') || 'Final approver')}:</strong> ${escapeHTML(finalApprover)}</p><p><strong>${escapeHTML(t('request_final_approval_status') || 'Final approval status')}:</strong> ${escapeHTML(statusLabel)}</p>${status === 'APPROVED' ? `<p><strong>${escapeHTML(t('request_approved_date') || 'Approved date')}:</strong> ${escapeHTML(finalApproval.date)}${finalApproval.time ? ` ${escapeHTML(finalApproval.time)}` : ''}</p>` : ''}<p>${escapeHTML(request.details || '')}</p></div><h3>${escapeHTML(t('request_stages') || 'Approval stages')}</h3><ol class="request-approval-history-list">${stages}</ol>${priorCycles ? `<h3>${escapeHTML(t('request_prior_cycles') || 'Earlier approval history')}</h3>${priorCycles}` : ''}<div class="modal-actions"><button type="button" class="btn btn-secondary" data-close-request-history>${escapeHTML(t('btn_close') || 'Close')}</button></div></div>`;
     modal.addEventListener('click', event => { if (event.target === modal || event.target.closest('[data-close-request-history]')) modal.remove(); });
     document.body.appendChild(modal);
     if (window.lucide?.createIcons) window.lucide.createIcons();
+};
+
+window.handleReturnEmployeeRequestToApproval = function (sourceTable, sourceId) {
+    const title = currentLang === 'ar' ? 'إعادة الطلب للموافقة' : 'Return request to approval';
+    const message = currentLang === 'ar'
+        ? 'سيتم إعادة الطلب إلى بداية مسار الموافقة، وسيُطلب من مدير القسم مراجعته. سيظل سجل الموافقات السابق محفوظاً.'
+        : 'This will return the request to the first approval stage for the department manager. The previous approval history will be retained.';
+    window.showConfirmModal(title, message, async () => {
+        const result = await db.returnEmployeeRequestToApproval(sourceTable, sourceId);
+        if (!result.success) {
+            showToast(result.error?.message || (currentLang === 'ar' ? 'تعذرت إعادة الطلب للموافقة.' : 'Unable to return this request to approval.'), 'danger');
+            return;
+        }
+        showToast(currentLang === 'ar' ? 'أُعيد الطلب إلى انتظار موافقة مدير القسم.' : 'The request is awaiting department manager approval.', 'success');
+        if (currentView === 'archived') await renderView('archived');
+        else if (currentView === 'requests') await renderView('requests');
+    });
 };
 
 // Render Archived Requests
@@ -18557,7 +18603,10 @@ async function renderArchivedRequests() {
         const approverHTML = approval.name === '—' ? '—' : `<strong>${escapeHTML(approval.name)}</strong><small>${escapeHTML(approval.employeeId || (t('request_not_recorded') || 'Not recorded'))}</small>`;
         const approvalDateHTML = approval.date === '—' ? '—' : `<strong>${escapeHTML(approval.date)}</strong>${approval.time ? `<small>${escapeHTML(approval.time)}</small>` : ''}`;
         const leaveDates = isLeave && r.raw ? `${r.raw.start_date ? escapeHTML(formatRequestCalendarDate(r.raw.start_date)) : ''}${r.raw.end_date ? ` – ${escapeHTML(formatRequestCalendarDate(r.raw.end_date))}` : ''}` : escapeHTML(r.details);
-        return `<tr class="request-row"><td data-label="${escapeHTML(t('leave_employee'))}"><strong>${escapeHTML(employeeName)}</strong><small>${escapeHTML(getProfileEmployeeId(archivedProfiles[r.employee_id]) || '')}</small></td><td data-label="${escapeHTML(t('ui_leave_type') || 'Leave Type')}"><strong>${escapeHTML(isLeave ? r.leaveType || r.type : r.type)}</strong></td><td data-label="${escapeHTML(t('request_leave_dates') || 'Leave Dates')}">${leaveDates || '—'}${r.rejection_reason ? `<small>${escapeHTML(t('ui_rejection_reason'))}: ${escapeHTML(r.rejection_reason)}</small>` : ''}</td><td data-label="${escapeHTML(t('req_status'))}"><span class="status-badge ${badgeClass}">${escapeHTML(r.status)}</span> <span class="request-archived-label">${t('req_archived_badge')}</span></td><td data-label="${escapeHTML(t('request_approved_by') || 'Approved By')}">${approverHTML}</td><td data-label="${escapeHTML(t('request_approved_date') || 'Approved Date')}">${approvalDateHTML}</td><td data-label="${escapeHTML(t('leave_actions'))}"><div class="request-row-actions"><button class="btn btn-secondary request-history-button" type="button" onclick="openRequestApprovalHistory('${r.source_table}','${r.id}')">${escapeHTML(t('request_approval_history') || 'View history')}</button>${isAdmin ? `<button class="btn btn-icon request-delete-button" type="button" title="${escapeHTML(t('req_delete') || 'Delete request')}" onclick="handleDeleteEmployeeRequest('${r.source_table}', '${r.id}')"><i data-lucide="trash-2"></i></button>` : ''}</div></td></tr>`;
+        const returnToApprovalButton = isAdmin && isLeave && r.workflow && String(r.workflow.status || r.status).toUpperCase() !== 'PENDING'
+            ? `<button class="btn btn-secondary request-return-approval-button" type="button" onclick="handleReturnEmployeeRequestToApproval('${r.source_table}', '${r.id}')">${currentLang === 'ar' ? 'إعادة للإعتماد' : 'Return to approval'}</button>`
+            : '';
+        return `<tr class="request-row"><td data-label="${escapeHTML(t('leave_employee'))}"><strong>${escapeHTML(employeeName)}</strong><small>${escapeHTML(getProfileEmployeeId(archivedProfiles[r.employee_id]) || '')}</small></td><td data-label="${escapeHTML(t('ui_leave_type') || 'Leave Type')}"><strong>${escapeHTML(isLeave ? r.leaveType || r.type : r.type)}</strong></td><td data-label="${escapeHTML(t('request_leave_dates') || 'Leave Dates')}">${leaveDates || '—'}${r.rejection_reason ? `<small>${escapeHTML(t('ui_rejection_reason'))}: ${escapeHTML(r.rejection_reason)}</small>` : ''}</td><td data-label="${escapeHTML(t('req_status'))}"><span class="status-badge ${badgeClass}">${escapeHTML(r.status)}</span> <span class="request-archived-label">${t('req_archived_badge')}</span></td><td data-label="${escapeHTML(t('request_approved_by') || 'Approved By')}">${approverHTML}</td><td data-label="${escapeHTML(t('request_approved_date') || 'Approved Date')}">${approvalDateHTML}</td><td data-label="${escapeHTML(t('leave_actions'))}"><div class="request-row-actions"><button class="btn btn-secondary request-history-button" type="button" onclick="openRequestApprovalHistory('${r.source_table}','${r.id}')">${escapeHTML(t('request_approval_history') || 'View history')}</button>${returnToApprovalButton}${isAdmin ? `<button class="btn btn-icon request-delete-button" type="button" title="${escapeHTML(t('req_delete') || 'Delete request')}" onclick="handleDeleteEmployeeRequest('${r.source_table}', '${r.id}')"><i data-lucide="trash-2"></i></button>` : ''}</div></td></tr>`;
     }).join('');
 
     if (allRequests.length === 0) {

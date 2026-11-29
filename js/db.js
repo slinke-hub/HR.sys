@@ -637,6 +637,37 @@ const db = {
         }
     },
 
+    async returnEmployeeRequestToApproval(sourceTable, sourceId, reason = null) {
+        if (!supabaseClient) return { success: false, error: new Error('Supabase is not initialized') };
+        try {
+            const { data, error } = await supabaseClient.rpc('admin_return_employee_request_to_approval', {
+                p_source_table: sourceTable,
+                p_source_id: sourceId,
+                p_reason: reason
+            });
+            if (error) throw error;
+            return { success: true, data };
+        } catch (error) {
+            console.error('returnEmployeeRequestToApproval Error:', error);
+            return { success: false, error };
+        }
+    },
+
+    async fetchEmployeeRequestApprovalCycles(sourceTable, sourceId) {
+        if (!supabaseClient) return { success: false, error: new Error('Supabase is not initialized'), data: [] };
+        try {
+            const { data, error } = await supabaseClient.rpc('get_employee_request_approval_cycles', {
+                p_source_table: sourceTable,
+                p_source_id: sourceId
+            });
+            if (error) throw error;
+            return { success: true, data: data || [] };
+        } catch (error) {
+            console.error('fetchEmployeeRequestApprovalCycles Error:', error);
+            return { success: false, error, data: [] };
+        }
+    },
+
     async fetchRequestApprovalWorkflows() {
         if (!supabaseClient) return [];
         try {
