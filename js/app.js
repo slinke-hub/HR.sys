@@ -18022,7 +18022,9 @@ function getRequestFinalApproval(workflow, requestStatus, profiles = {}) {
 
 async function renderRequests() {
     const normalizedRole = String(currentUserRole || '').toUpperCase();
-    const isAdmin = ['ADMIN', 'ROLE_SYSTEM_ADMIN', 'SYSTEM_ADMIN'].includes(normalizedRole);
+    // Reuse the application's canonical role check so executive/system-admin
+    // aliases also receive the request management actions in this table.
+    const isAdmin = isAdminRole(normalizedRole);
     const isDepartmentManager = ['MANAGER', 'SUPERVISOR'].includes(normalizedRole);
     const isManagerOrAdmin = isAdmin || isDepartmentManager;
 
@@ -18478,7 +18480,7 @@ window.openRequestApprovalHistory = async function (sourceTable, sourceId) {
         const actorLabel = actor ? `${window.formatEmployeeName(actor)} · ${getProfileEmployeeId(actor) || notRecorded} · ${actor.job_title || notRecorded}` : (decision === 'PENDING' ? (t('request_not_decided') || 'Not decided yet') : notRecorded);
         return `<li class="request-approval-history-stage"><div><strong>${escapeHTML(REQUEST_STAGE_LABELS[step.stage_key] || step.stage_key || `${t('request_stage') || 'Stage'} ${step.step_order}`)}</strong><span class="status-badge ${decision === 'APPROVED' ? 'success' : decision === 'REJECTED' ? 'danger' : 'warning'}">${escapeHTML(decision)}</span></div><p>${escapeHTML(t('request_assigned_approver') || 'Assigned approver')}: ${escapeHTML(assigned ? `${window.formatEmployeeName(assigned)} · ${getProfileEmployeeId(assigned) || notRecorded}` : notRecorded)}</p><p>${escapeHTML(t('request_actual_approver') || 'Actual approver')}: ${escapeHTML(actorLabel)}</p><p>${escapeHTML(decision === 'REJECTED' ? (t('request_rejected_at') || 'Rejected') : (t('request_approved_at') || 'Decision date'))}: ${escapeHTML(decided.date ? `${decided.date} ${decided.time}` : notRecorded)}</p><p>${escapeHTML(t('request_approval_comment') || 'Comments')}: ${escapeHTML(step.decision_note || (decision === 'REJECTED' ? workflow?.rejection_reason : '') || '—')}</p></li>`;
     }).join('') || `<li class="request-approval-history-stage">${escapeHTML(t('request_no_approval_steps') || 'No recorded approval stages.')}</li>`;
-    const isAdmin = ['ADMIN', 'ROLE_SYSTEM_ADMIN', 'SYSTEM_ADMIN'].includes(String(currentUserRole || '').toUpperCase());
+    const isAdmin = isAdminRole(currentUserRole);
     const priorCyclesResult = isAdmin
         ? await db.fetchEmployeeRequestApprovalCycles(sourceTable, sourceId)
         : { data: [] };
