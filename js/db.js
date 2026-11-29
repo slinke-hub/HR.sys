@@ -555,7 +555,7 @@ const db = {
         }
     },
 
-    async createRequest(employeeId, requestType, leaveType, loanAmount = null, numberOfDays = null, notes = null, startDate = null, endDate = null) {
+    async createRequest(employeeId, requestType, leaveType, loanAmount = null, numberOfDays = null, notes = null, startDate = null, endDate = null, loanReason = null) {
         if (!supabaseClient) return { success: false, error: new Error('Supabase is not initialized') };
         try {
             let initialStatus = 'PENDING';
@@ -567,6 +567,7 @@ const db = {
                 request_type: requestType,
                 leave_type: leaveType,
                 loan_amount: loanAmount,
+                loan_reason: loanReason,
                 number_of_days: numberOfDays,
                 start_date: startDate,
                 end_date: endDate,
@@ -579,11 +580,14 @@ const db = {
             console.error("Error creating request:", error?.message || error, error?.details || '', error?.hint || '');
             const missingAmountColumn = error?.code === 'PGRST204' && /loan_amount/i.test(error?.message || '') || /loan_amount.*(column|schema cache|does not exist)/i.test(error?.message || '');
             const missingDaysColumn = error?.code === 'PGRST204' && /number_of_days/i.test(error?.message || '') || /number_of_days.*(column|schema cache|does not exist)/i.test(error?.message || '');
+            const missingReasonColumn = error?.code === 'PGRST204' && /loan_reason/i.test(error?.message || '') || /loan_reason.*(column|schema cache|does not exist)/i.test(error?.message || '');
             return {
                 success: false,
                 error: new Error(missingAmountColumn
                     ? 'The loan amount database migration has not been applied. Run loan_request_amount_migration.sql in Supabase, then refresh.'
-                    : missingDaysColumn
+                    : missingReasonColumn
+                        ? 'The loan reason database migration has not been applied. Apply the latest HR.sys migration, then refresh.'
+                        : missingDaysColumn
                         ? 'The leave days database migration has not been applied. Run leave_request_days_migration.sql in Supabase, then refresh.'
                         : (error?.message || 'Failed to create request'))
             };

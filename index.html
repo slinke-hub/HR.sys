@@ -868,6 +868,10 @@
                         <span style="position:absolute; inset-inline-end:1rem; top:50%; transform:translateY(-50%); font-weight:800; color:var(--color-text-secondary);" data-i18n="ui_sar">SAR</span>
                     </div>
                 </div>
+                <div class="form-group" id="loanReasonGroup" style="display:none;">
+                    <label class="form-label" for="requestLoanReason" data-i18n="ui_loan_reason">Loan Reason</label>
+                    <textarea id="requestLoanReason" class="form-control" rows="3" maxlength="2000" data-i18n-placeholder="ui_loan_reason_placeholder" placeholder="Explain why you need the loan"></textarea>
+                </div>
                 <div id="requestShortLeaveFields" style="display:none;">
                     <div class="form-group">
                         <label class="form-label" for="requestShortLeaveReason" data-i18n="ui_short_leave_reason">Short Leave Reason</label>
@@ -1003,6 +1007,10 @@
                         <input type="number" id="requestLoanAmount" class="form-control" min="1" step="0.01" inputmode="decimal" placeholder="0.00" style="padding-inline-end:4rem;">
                         <span style="position:absolute; inset-inline-end:1rem; top:50%; transform:translateY(-50%); font-weight:800; color:var(--color-text-secondary);" data-i18n="ui_sar">SAR</span>
                     </div>
+                </div>
+                <div class="form-group" id="loanReasonGroup" style="display:none;">
+                    <label class="form-label" for="requestLoanReason" data-i18n="ui_loan_reason">Loan Reason</label>
+                    <textarea id="requestLoanReason" class="form-control" rows="3" maxlength="2000" data-i18n-placeholder="ui_loan_reason_placeholder" placeholder="Explain why you need the loan"></textarea>
                 </div>
                 <div id="requestShortLeaveFields" style="display:none;">
                     <div class="form-group">
@@ -1684,7 +1692,7 @@
     <script defer src="runtime-config.js"></script>
     <script defer src="js/db.js?v=2026112904"></script>
     <script defer src="js/shared-services.js?v=2026111701"></script>
-    <script defer src="js/data.js?v=2026112202"></script>
+    <script defer src="js/data.js?v=2026112901"></script>
     <script defer src="js/contract.js?v=1788202890003"></script>
     <script defer src="js/payroll.js"></script>
     <script defer src="js/crm-dashboard.bundle.js?v=2026111701"></script>
@@ -1692,7 +1700,7 @@
     <script defer src="js/enterprise-beta.js"></script>
     <script defer src="js/whatsapp-mock-data.js"></script>
     <script defer src="js/whatsapp-inbox.js"></script>
-    <script defer src="js/app.js?v=2026112904"></script>
+    <script defer src="js/app.js?v=2026112905"></script>
 
     <!-- Payroll Log Sales Modal -->
     <div class="modal" id="payrollLogSalesModal">
