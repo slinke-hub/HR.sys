@@ -14804,6 +14804,7 @@ async function renderClients() {
             <td>${c.company || '-'}</td>
             <td>${c.email || '-'}</td>
             <td>${c.phone || '-'}</td>
+            <td>${escapeHTML(c.lead_source || '—')}</td>
             <td>
                 ${!isMq25 ? `
                 <button class="btn btn-icon" onclick="editClient('${c.id}')"><i data-lucide="edit-2"></i></button>
@@ -14811,7 +14812,7 @@ async function renderClients() {
                 ` : `<span style="font-size:0.75rem; color:var(--color-text-secondary);"><i data-lucide="shield" style="width:14px; height:14px; vertical-align:middle; margin-right:4px;"></i>Add-only access</span>`}
             </td>
         </tr>
-    `).join('') : `<tr><td colspan="5" style="text-align:center;">${t('ui_no_clients') || 'No clients found'}</td></tr>`;
+    `).join('') : `<tr><td colspan="6" style="text-align:center;">${t('ui_no_clients') || 'No clients found'}</td></tr>`;
 
     return `
         <div class="page-header" style="display:flex; justify-content:space-between; align-items:center;">
@@ -14834,6 +14835,7 @@ async function renderClients() {
                             <th>${t('ui_company')}</th>
                             <th>${t('ui_email')}</th>
                             <th>${t('ui_phone')}</th>
+                            <th>${t('crm_heard_from') || 'Heard About Us From'}</th>
                             <th>${t('ui_actions')}</th>
                         </tr>
                     </thead>
@@ -17330,6 +17332,7 @@ window.showCRMClientModal = (client = null, openCardPicker = false) => {
         document.getElementById('crmClientCompany').value = client.company || '';
         document.getElementById('crmClientEmail').value = client.email || '';
         document.getElementById('crmClientPhone').value = client.phone || '';
+        document.getElementById('crmClientLeadSource').value = client.lead_source || '';
         document.getElementById('crmClientModalTitle').innerText = t('ui_edit_client') || 'Edit Client';
         document.getElementById('crmClientSubmitBtn').innerHTML = `<i data-lucide="save" style="margin-right: 6px; width: 18px; height: 18px; vertical-align: middle;"></i> ${t('html_save_changes')}`;
         if (newDealBtn) newDealBtn.style.display = 'inline-flex';
@@ -17340,6 +17343,7 @@ window.showCRMClientModal = (client = null, openCardPicker = false) => {
         document.getElementById('crmClientCompany').value = '';
         document.getElementById('crmClientEmail').value = '';
         document.getElementById('crmClientPhone').value = '';
+        document.getElementById('crmClientLeadSource').value = '';
         document.getElementById('crmClientModalTitle').innerText = t('ui_new_client') || 'New Client';
         document.getElementById('crmClientSubmitBtn').innerHTML = `<i data-lucide="save" style="margin-right: 6px; width: 18px; height: 18px; vertical-align: middle;"></i> ${t('btn_create_client')}`;
         if (newDealBtn) newDealBtn.style.display = 'none';
@@ -17394,7 +17398,8 @@ window.handleCreateClient = async (e) => {
         name: document.getElementById('crmClientName').value,
         company: document.getElementById('crmClientCompany').value,
         email: document.getElementById('crmClientEmail').value,
-        phone: document.getElementById('crmClientPhone').value
+        phone: document.getElementById('crmClientPhone').value,
+        lead_source: document.getElementById('crmClientLeadSource').value || null
     };
 
     let res;
