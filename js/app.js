@@ -13399,7 +13399,7 @@ window.renderView = async function (viewId, isBack = false) {
             case 'time': content = await renderTime(); break;
             case 'leave': content = await renderLeave(); break;
             case 'leave_calculator': content = await renderLeaveCalculator(); break;
-            case 'requests': content = String(currentUserRole || '').toUpperCase() === 'EMPLOYEE' ? await renderMyRequestStatuses() : await renderRequests(); break;
+            case 'requests': content = String(currentUserRole || '').toUpperCase() === 'EMPLOYEE' ? await renderMyRequestStatuses() : await renderEmployeeRequestsWithApprovalHistory(); break;
             case 'archived': content = await renderArchivedRequests(); break;
             case 'payroll': content = await renderPayrollModule(); break;
             case 'expenses': content = await renderExpenses(); break;
@@ -18020,7 +18020,7 @@ function getRequestFinalApproval(workflow, requestStatus, profiles = {}) {
     };
 }
 
-async function renderRequests() {
+async function renderEmployeeRequestsWithApprovalHistory() {
     const normalizedRole = String(currentUserRole || '').toUpperCase();
     // Reuse the application's canonical role check so executive/system-admin
     // aliases also receive the request management actions in this table.
