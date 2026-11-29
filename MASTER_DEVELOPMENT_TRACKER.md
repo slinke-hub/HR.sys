@@ -11,7 +11,8 @@
 - Search: employee name, MQ employee ID, approver name/ID, request type, status, approval date range, and approval date sorting.
 - Time display: `Asia/Riyadh`; date-only leave ranges retain calendar dates.
 - Future audit data: migration `supabase/migrations/20261129110000_request_approval_actor_history.sql` adds `decided_by` and records `auth.uid()` in the existing decision RPC. It does not backfill historical rows.
-- Tests: the synthetic approval-history test, syntax checks, diff check, and `npm run test:security` pass. The existing auth and backend-readiness suites fail on baseline fixture/API expectations outside this feature; the npm audit request is blocked by unavailable network access.
+- Tests: the synthetic approval-history test, syntax checks, diff check, and `npm run test:security` pass. The existing auth and backend-readiness suites fail on baseline fixture/API expectations outside this feature. The expired temporary npm audit exception was retired; the security gate now fails on any unapproved high/critical finding, with no exception expiry to maintain.
+- PR security check follow-up: the previously failing check was caused by the temporary `picomatch` exception expiring on 2026-11-24. The current npm audit reported zero vulnerabilities; dependency and hosted-system state were not changed.
 - Production web build: completed locally only.
 - Staging preview build: blocked because no valid Staging public anon key is configured in this isolated workspace; no key was added or changed.
 - Staging package: prepared at `docs/releases/20261129-request-approval-history-staging.md`; migration and source changes are local only.

@@ -17,7 +17,11 @@ This package is prepared locally on `feature/request-approval-history-enhancemen
 - `node --check js/app.js` and `node --check js/data.js`: passed.
 - `npm run mobile:web:production`: passed locally; generated `www-production` only.
 - `npm run mobile:web:preview`: blocked because the isolated workspace has no valid Staging public anon key configured. No key was added or changed.
-- `npm run security:check`: code checks passed; the dependency advisory lookup could not reach `registry.npmjs.org` in this environment.
+- `npm run security:check`: the temporary dependency exception had expired and was retired; the gate now blocks on any high/critical finding. The current npm audit report showed zero vulnerabilities.
+
+## Security check follow-up
+
+The PR check had failed because its temporary `picomatch` risk exception expired on 2026-11-24. The exception was removed rather than extended. No dependency versions, hosted databases, Staging, or Production systems were changed.
 
 ## Apply sequence after a separate release approval
 
