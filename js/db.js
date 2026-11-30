@@ -42,6 +42,17 @@ const SUPABASE_CONNECTIVITY_TIMEOUT_MS = 1800;
 let supabaseNetworkAvailable = true;
 let supabaseNetworkFailureAt = 0;
 
+function getRiyadhDateISO(value = new Date()) {
+    const parts = new Intl.DateTimeFormat('en-CA', {
+        timeZone: 'Asia/Riyadh',
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit'
+    }).formatToParts(value);
+    const dateParts = Object.fromEntries(parts.map(part => [part.type, part.value]));
+    return `${dateParts.year}-${dateParts.month}-${dateParts.day}`;
+}
+
 function createSupabaseNetworkError(message = 'Supabase is temporarily unreachable.') {
     const error = new Error(message);
     error.name = 'SupabaseNetworkError';
@@ -3362,7 +3373,7 @@ const db = {
     async fetchTodayAttendance(employeeId) {
         if (!supabaseClient) return null;
         try {
-            const today = new Date().toISOString().split('T')[0];
+            const today = getRiyadhDateISO();
             const { data, error } = await supabaseClient
                 .from('attendance')
                 .select('*')
@@ -3409,19 +3420,14 @@ const db = {
     async clockIn(employeeId, location) {
         if (!supabaseClient) return { success: false };
         try {
-            const today = new Date().toISOString().split('T')[0];
-            const { data, error } = await supabaseClient
-                .from('attendance')
-                .insert([{ 
-                    employee_id: employeeId, 
-                    date: today,
-                    clock_in_time: new Date().toISOString(),
-                    clock_in_location: location
-                }])
-                .select()
-                .single();
+            const { data, error } = await supabaseClient.rpc('clock_in_with_previous_day_auto_clockout', {
+                p_employee_id: employeeId,
+                p_location: location
+            });
             if (error) throw error;
-            return { success: true, data };
+            const attendance = Array.isArray(data) ? data[0] : data;
+            if (!attendance) throw new Error('Clock-in was not saved.');
+            return { success: true, data: attendance };
         } catch (error) {
             console.error("clockIn Error:", error);
             return { success: false, error };

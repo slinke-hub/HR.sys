@@ -4438,10 +4438,12 @@ async function renderTime() {
     window.attendanceEmployeeCache = employeeMap;
     window.attendancePunchCache = Object.fromEntries((punches || []).map(punch => [punch.id, punch]));
     const dateKey = value => {
-        const date = new Date(value);
-        return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+        const parts = new Intl.DateTimeFormat('en-CA', {
+            timeZone: 'Asia/Riyadh', year: 'numeric', month: '2-digit', day: '2-digit'
+        }).formatToParts(new Date(value));
+        const dateParts = Object.fromEntries(parts.map(part => [part.type, part.value]));
+        return `${dateParts.year}-${dateParts.month}-${dateParts.day}`;
     };
-    const todayKey = dateKey(new Date());
     const initialVisibleCount = punches.length;
     const mapLink = location => {
         const value = String(location || '').trim();
@@ -4455,12 +4457,14 @@ async function renderTime() {
 
     let tableRows = punches.map(p => `
         <tr class="attendance-record-row" data-attendance-date="${dateKey(p.punch_time)}" data-employee-name="${escapeHTML(String(window.formatEmployeeName(employeeMap[p.employee_id]) || '').toLowerCase())}" data-employee-id="${escapeHTML(String(employeeMap[p.employee_id]?.iqama_number || p.employee_id || '').toLowerCase())}">
-            <td>${new Date(p.punch_time).toLocaleDateString()}</td>
-            <td>${new Date(p.punch_time).toLocaleTimeString()}</td>
+            <td>${new Date(p.punch_time).toLocaleDateString(currentLang === 'ar' ? 'ar-SA' : undefined, { timeZone: 'Asia/Riyadh' })}</td>
+            <td>${new Date(p.punch_time).toLocaleTimeString(currentLang === 'ar' ? 'ar-SA' : undefined, { timeZone: 'Asia/Riyadh' })}</td>
             ${canViewAllAttendance ? `<td><strong>${escapeHTML(window.formatEmployeeName(employeeMap[p.employee_id]) || 'Unknown employee')}</strong></td><td>${escapeHTML(employeeMap[p.employee_id]?.iqama_number || p.employee_id)}</td>` : ''}
             <td>${p.punch_type}</td>
             <td><span class="status-badge ${p.punch_type === 'IN' ? 'success' : 'info'}">${p.punch_type}</span></td>
-            <td>${mapLink(p.location)}</td>
+            <td>${p.clock_out_type === 'AUTO'
+                ? `<span class="status-badge info">${currentLang === 'ar' ? 'انصراف تلقائي' : 'Automatic clock-out'}</span>`
+                : mapLink(p.location)}</td>
             ${canViewAllAttendance ? `<td>${p.edited_by ? `<strong>${escapeHTML(window.formatEmployeeName(employeeMap[p.edited_by]) || (currentLang === 'ar' ? 'مسؤول' : 'Administrator'))}</strong>` : '<span class="text-muted">—</span>'}</td>` : ''}
             ${canEditAttendance ? `<td><button type="button" class="icon-btn attendance-edit-button" onclick="openAttendanceEditModal('${escapeHTML(p.id)}')" aria-label="${currentLang === 'ar' ? 'تعديل سجل الحضور' : 'Edit attendance record'}" title="${currentLang === 'ar' ? 'تعديل' : 'Edit'}"><i data-lucide="pencil"></i></button></td>` : ''}
         </tr>
