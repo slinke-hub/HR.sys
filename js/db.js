@@ -902,10 +902,10 @@ const db = {
 
     async signInSession({ email, password } = {}) {
         if (!supabaseClient) return { session: null, user: null, dto: toAuthSessionDto(null), error: new Error('Supabase not initialized') };
-        if (!(await probeSupabaseConnectivity())) {
-            return { session: null, user: null, dto: toAuthSessionDto(null), error: createSupabaseNetworkError('Unable to reach the sign-in service. Please try again.') };
-        }
         try {
+            // Let the actual Auth request determine connectivity. A short
+            // settings preflight can time out on a slow connection while the
+            // sign-in endpoint is still reachable, incorrectly blocking login.
             const { data, error } = await withSupabaseTimeout(
                 supabaseClient.auth.signInWithPassword({ email: String(email || '').trim(), password: String(password || '') }),
                 { data: null, error: createSupabaseNetworkError('Unable to reach the sign-in service. Please try again.') },

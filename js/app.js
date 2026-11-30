@@ -2984,7 +2984,7 @@ window.handleLoginSubmit = async function (e) {
 
     if (error || !user) {
         console.error("Login Error:", error);
-        await db.recordFailedLogin(email);
+        if (!error?.isNetworkError) await db.recordFailedLogin(email);
         showToast(error?.message || t('invalid_credentials'), 'danger');
         return;
     }
