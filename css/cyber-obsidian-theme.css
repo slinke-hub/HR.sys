@@ -371,3 +371,21 @@ html[data-theme="light"] .app-navigation-drawer .navigation-drawer-close {
 html[data-theme="light"] .app-navigation-drawer .navigation-drawer-brand-logo-light {
   filter: brightness(0) invert(1);
 }
+html[data-theme="light"] .app-navigation-drawer .navigation-drawer-header h2 {
+  color: #F5FAFC !important;
+}
+html[data-theme="light"] .app-navigation-drawer .navigation-drawer-group h3 {
+  color: #B8D2D8 !important;
+}
+html[data-theme="light"] .app-navigation-drawer .navigation-drawer-item,
+html[data-theme="light"] .app-navigation-drawer .navigation-drawer-item > span {
+  color: #F5FAFC !important;
+}
+html[data-theme="light"] .app-navigation-drawer .navigation-drawer-item:hover,
+html[data-theme="light"] .app-navigation-drawer .navigation-drawer-item:focus-visible {
+  color: #FFFFFF !important;
+}
+html[data-theme="light"] .app-navigation-drawer .navigation-drawer-item.active,
+html[data-theme="light"] .app-navigation-drawer .navigation-drawer-item[aria-current="page"] {
+  color: #FFFFFF !important;
+}
