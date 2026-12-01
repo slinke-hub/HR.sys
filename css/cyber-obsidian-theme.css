@@ -389,3 +389,30 @@ html[data-theme="light"] .app-navigation-drawer .navigation-drawer-item.active,
 html[data-theme="light"] .app-navigation-drawer .navigation-drawer-item[aria-current="page"] {
   color: #FFFFFF !important;
 }
+
+/* The avatar menu is a light floating surface, so its hover/current states use
+   a pale teal tint with dark teal foreground instead of the sidebar's dark fill. */
+html[data-theme="light"] .profile-dropdown-menu .dropdown-item {
+  color: #111B34 !important;
+  background: transparent;
+}
+html[data-theme="light"] .profile-dropdown-menu .dropdown-item > svg,
+html[data-theme="light"] .profile-dropdown-menu .dropdown-item > i {
+  color: #075E66 !important;
+}
+html[data-theme="light"] .profile-dropdown-menu .dropdown-item:hover,
+html[data-theme="light"] .profile-dropdown-menu .dropdown-item:focus-visible {
+  color: #064B52 !important;
+  background: #EAF7F6 !important;
+}
+html[data-theme="light"] .profile-dropdown-menu .dropdown-item.active,
+html[data-theme="light"] .profile-dropdown-menu .dropdown-item[aria-current="page"] {
+  color: #064B52 !important;
+  background: #DDF0EF !important;
+}
+html[data-theme="light"] .profile-dropdown-menu .dropdown-item:hover > svg,
+html[data-theme="light"] .profile-dropdown-menu .dropdown-item:focus-visible > svg,
+html[data-theme="light"] .profile-dropdown-menu .dropdown-item.active > svg,
+html[data-theme="light"] .profile-dropdown-menu .dropdown-item[aria-current="page"] > svg {
+  color: #064B52 !important;
+}
