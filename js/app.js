@@ -6467,9 +6467,6 @@ async function renderAdminPageAccess() {
     const roleGrantCount = roles.reduce((total, role) => total + availableViews.filter(view => hasRolePerm(role, view.id)).length, 0);
     const departmentGrantCount = depts.reduce((total, department) => total + availableViews.filter(view => hasRolePerm(`DEPT_${department.id}`, view.id)).length, 0);
     const userGrantCount = allProfiles.reduce((total, profile) => total + availableViews.filter(view => hasUserPerm(profile.id, view.id)).length, 0);
-    const configuredPageCount = availableViews.filter(view => roles.some(role => hasRolePerm(role, view.id))
-        || depts.some(department => hasRolePerm(`DEPT_${department.id}`, view.id))
-        || allProfiles.some(profile => hasUserPerm(profile.id, view.id))).length;
     const principalOptions = `<optgroup label="${escapeHTML(localize('Roles', 'الأدوار'))}">${roles.map(role => `<option value="ROLE:${role}">${escapeHTML(formatRole(role))}</option>`).join('')}</optgroup>
         <optgroup label="${escapeHTML(localize('Departments', 'الأقسام'))}">${depts.map(department => `<option value="ROLE:DEPT_${department.id}">${escapeHTML(departmentName(department))}</option>`).join('')}</optgroup>
         <optgroup label="${escapeHTML(localize('Employees', 'الموظفون'))}">${allProfiles.map(profile => `<option value="USER:${profile.id}">${escapeHTML(employeeName(profile))}</option>`).join('')}</optgroup>`;
@@ -6477,30 +6474,29 @@ async function renderAdminPageAccess() {
         core: localize('Essentials', 'الأساسيات'), workforce: localize('Workforce', 'القوى العاملة'),
         business: localize('Business', 'الأعمال'), finance: localize('Finance', 'المالية'), records: localize('Records & assets', 'السجلات والعهد')
     };
-    const renderChip = (type, id, viewId, label, kind, icon) => `<span class="page-access-chip ${kind}"><i data-lucide="${icon}"></i><span>${escapeHTML(label)}</span><button type="button" onclick="handleRevokeAccess('${type}','${id}','${viewId}')" aria-label="${escapeHTML(localize('Remove access for', 'إزالة صلاحية'))} ${escapeHTML(label)}"><i data-lucide="x"></i></button></span>`;
-    const renderViewCard = view => {
-        const roleChips = roles.filter(role => hasRolePerm(role, view.id)).map(role => renderChip('ROLE', role, view.id, formatRole(role), 'role', 'shield')).join('');
-        const departmentChips = depts.filter(department => hasRolePerm(`DEPT_${department.id}`, view.id)).map(department => renderChip('ROLE', `DEPT_${department.id}`, view.id, departmentName(department), 'department', 'building-2')).join('');
-        const userChips = allProfiles.filter(profile => hasUserPerm(profile.id, view.id)).map(profile => renderChip('USER', profile.id, view.id, employeeName(profile), 'employee', 'user-round')).join('');
-        const grantCount = [roleChips, departmentChips, userChips].filter(Boolean).length;
-        const remainingRoles = roles.filter(role => !hasRolePerm(role, view.id));
-        const grantDepartmentOptions = depts.map(department => {
-            const alreadyGranted = hasRolePerm(`DEPT_${department.id}`, view.id);
-            const statusLabel = alreadyGranted ? ` (${localize('Already granted', 'ممنوح مسبقاً')})` : '';
-            return `<option value="ROLE:DEPT_${department.id}"${alreadyGranted ? ' disabled' : ''}>${escapeHTML(departmentName(department) + statusLabel)}</option>`;
-        }).join('');
-        const remainingDepartments = depts.filter(department => !hasRolePerm(`DEPT_${department.id}`, view.id));
-        const remainingUsers = allProfiles.filter(profile => !hasUserPerm(profile.id, view.id));
-        return `<article class="page-access-card" data-page-access-card data-page-label="${escapeHTML(`${view.label} ${view.id}`.toLowerCase())}" data-page-configured="${grantCount ? 'true' : 'false'}">
-            <header class="page-access-card-header"><span class="page-access-card-icon"><i data-lucide="${view.icon}"></i></span><div><h3>${escapeHTML(view.label)}</h3><code>${escapeHTML(view.id)}</code></div><span class="page-access-grant-count">${roles.filter(role => hasRolePerm(role, view.id)).length + depts.filter(department => hasRolePerm(`DEPT_${department.id}`, view.id)).length + allProfiles.filter(profile => hasUserPerm(profile.id, view.id)).length}</span></header>
-            <div class="page-access-chip-list">${roleChips}${departmentChips}${userChips || ''}${!roleChips && !departmentChips && !userChips ? `<p class="page-access-empty">${escapeHTML(localize('No explicit access assigned', 'لم يتم تعيين صلاحية مباشرة'))}</p>` : ''}</div>
-            <label class="page-access-add"><span>${escapeHTML(localize('Grant access', 'منح صلاحية'))}</span><select class="form-control" onchange="handleGrantAccess(this, '${view.id}')"><option value="">${escapeHTML(localize('Choose a role, department, or employee…', 'اختر دوراً أو قسماً أو موظفاً…'))}</option>
-                ${remainingRoles.length ? `<optgroup label="${escapeHTML(localize('Roles', 'الأدوار'))}">${remainingRoles.map(role => `<option value="ROLE:${role}">${escapeHTML(formatRole(role))}</option>`).join('')}</optgroup>` : ''}
-                ${depts.length ? `<optgroup label="${escapeHTML(localize('Departments', 'الأقسام'))}">${grantDepartmentOptions}</optgroup>` : ''}
-                ${remainingUsers.length ? `<optgroup label="${escapeHTML(localize('Employees', 'الموظفون'))}">${remainingUsers.map(profile => `<option value="USER:${profile.id}">${escapeHTML(employeeName(profile))}</option>`).join('')}</optgroup>` : ''}
-            </select></label>
-        </article>`;
+    const workspaceState = window.adminPageAccessWorkspaceState || { tab: 'role', principal: `ROLE:${roles[0]}` };
+    const principalSets = {
+        role: roles.map(role => ({ key: `ROLE:${role}`, name: formatRole(role), subtitle: role === 'ADMIN' ? localize('Full system access', 'صلاحية كاملة للنظام') : localize('Role access', 'صلاحية الدور'), icon: role === 'ADMIN' ? 'crown' : 'briefcase', allowed: availableViews.filter(view => hasRolePerm(role, view.id)).length })),
+        department: depts.map(department => ({ key: `ROLE:DEPT_${department.id}`, name: departmentName(department), subtitle: localize('Department access', 'صلاحية القسم'), icon: 'layers-3', allowed: availableViews.filter(view => hasRolePerm(`DEPT_${department.id}`, view.id)).length })),
+        user: allProfiles.map(profile => ({ key: `USER:${profile.id}`, name: employeeName(profile), subtitle: profile.employee_id || profile.employee_number || profile.role || localize('Individual access', 'صلاحية فردية'), icon: 'user-round', allowed: availableViews.filter(view => hasUserPerm(profile.id, view.id)).length }))
     };
+    const activeSet = principalSets[workspaceState.tab] || principalSets.role;
+    if (!activeSet.some(item => item.key === workspaceState.principal)) workspaceState.principal = activeSet[0]?.key || '';
+    const selectedPrincipal = activeSet.find(item => item.key === workspaceState.principal) || null;
+    const principalAccess = (key, viewId) => {
+        if (key.startsWith('USER:')) return hasUserPerm(key.slice(5), viewId);
+        return hasRolePerm(key.slice(5), viewId);
+    };
+    const renderPrincipalButton = item => `<button type="button" class="page-access-principal${item.key === workspaceState.principal ? ' is-selected' : ''}" data-principal="${escapeHTML(item.key)}" onclick="selectAdminPageAccessPrincipal(this)"><span class="page-access-principal-icon"><i data-lucide="${escapeHTML(item.icon)}"></i></span><span class="page-access-principal-copy"><strong>${escapeHTML(item.name)}</strong><small>${escapeHTML(item.subtitle)}</small></span><span class="page-access-principal-count">${item.allowed} / ${availableViews.length}</span></button>`;
+    const renderSelectedPages = () => Object.keys(groupLabels).map(group => {
+        const views = availableViews.filter(view => view.group === group);
+        if (!views.length) return '';
+        const grantedCount = selectedPrincipal ? views.filter(view => principalAccess(selectedPrincipal.key, view.id)).length : 0;
+        return `<section class="page-access-permission-group"><header><span class="page-access-group-icon"><i data-lucide="${group === 'core' ? 'folder' : group === 'workforce' ? 'users' : group === 'business' ? 'briefcase-business' : group === 'finance' ? 'chart-no-axes-combined' : 'files'}"></i></span><strong>${escapeHTML(groupLabels[group])}</strong><span class="page-access-group-summary">${grantedCount}/${views.length}</span><label class="page-access-switch" title="${escapeHTML(localize('Toggle all pages in this section', 'تبديل كل صفحات هذا القسم'))}"><input type="checkbox" ${grantedCount === views.length ? 'checked' : ''} ${!selectedPrincipal ? 'disabled' : ''} onchange="toggleAdminPageAccessGroup('${group}', this.checked)"><span></span></label><button type="button" class="page-access-collapse" aria-label="${escapeHTML(localize('Expand or collapse', 'توسيع أو طي'))}" onclick="this.closest('.page-access-permission-group').classList.toggle('is-collapsed')"><i data-lucide="chevron-down"></i></button></header><div class="page-access-permission-rows">${views.map(view => `<label class="page-access-permission-row"><span class="page-access-row-icon"><i data-lucide="${escapeHTML(view.icon)}"></i></span><strong>${escapeHTML(view.label)}</strong><span class="page-access-switch"><input type="checkbox" ${selectedPrincipal && principalAccess(selectedPrincipal.key, view.id) ? 'checked' : ''} ${!selectedPrincipal ? 'disabled' : ''} onchange="toggleSelectedAdminPageAccess('${escapeHTML(view.id)}', this.checked)"><span></span></span></label>`).join('')}</div></section>`;
+    }).join('');
+    const matrixPrincipals = [...roles.map(role => ({ id: role, name: formatRole(role) })), ...depts.map(department => ({ id: `DEPT_${department.id}`, name: departmentName(department) }))];
+    const renderMatrix = () => `<div class="page-access-matrix-wrap"><table class="page-access-matrix"><thead><tr><th>${escapeHTML(localize('Page / feature', 'الصفحة / الميزة'))}</th>${matrixPrincipals.map(item => `<th>${escapeHTML(item.name)}</th>`).join('')}</tr></thead><tbody>${availableViews.map(view => `<tr><th><span><i data-lucide="${escapeHTML(view.icon)}"></i>${escapeHTML(view.label)}</span></th>${matrixPrincipals.map(item => `<td><label class="page-access-switch" aria-label="${escapeHTML(item.name)}: ${escapeHTML(view.label)}"><input type="checkbox" ${hasRolePerm(item.id, view.id) ? 'checked' : ''} onchange="toggleMatrixAdminPageAccess('${escapeHTML(item.id)}','${escapeHTML(view.id)}',this.checked)"><span></span></label></td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
+    const renderChip = (type, id, viewId, label, kind, icon) => `<span class="page-access-chip ${kind}"><i data-lucide="${icon}"></i><span>${escapeHTML(label)}</span><button type="button" onclick="handleRevokeAccess('${type}','${id}','${viewId}')" aria-label="${escapeHTML(localize('Remove access for', 'إزالة صلاحية'))} ${escapeHTML(label)}"><i data-lucide="x"></i></button></span>`;
     const renderFeatureCard = feature => {
         const roleChips = roles.filter(role => hasRoleFeatureDisabled(role, feature.id)).map(role => renderChip('FEATURE_ROLE', role, feature.id, formatRole(role), 'role', 'shield-minus')).join('');
         const departmentChips = depts.filter(department => hasRoleFeatureDisabled(`DEPT_${department.id}`, feature.id)).map(department => renderChip('FEATURE_ROLE', `DEPT_${department.id}`, feature.id, departmentName(department), 'department', 'building-2')).join('');
@@ -6510,41 +6506,95 @@ async function renderAdminPageAccess() {
         const remainingUsers = allProfiles.filter(profile => !hasUserFeatureDisabled(profile.id, feature.id));
         return `<article class="page-access-card feature-access-card" data-feature-access-card data-page-label="${escapeHTML(`${feature.label} ${feature.id}`.toLowerCase())}" data-page-configured="${roleChips || departmentChips || userChips ? 'true' : 'false'}"><header class="page-access-card-header"><span class="page-access-card-icon"><i data-lucide="toggle-right"></i></span><div><h3>${escapeHTML(currentLang === 'ar' ? feature.labelAr : feature.label)}</h3><code>${escapeHTML(feature.id)}</code></div></header><div class="page-access-chip-list">${roleChips}${departmentChips}${userChips || `<p class="page-access-empty">${escapeHTML(localize('Enabled by default for everyone', 'مفعلة افتراضياً للجميع'))}</p>`}</div><label class="page-access-add"><span>${escapeHTML(localize('Disable for', 'تعطيل لـ'))}</span><select class="form-control" onchange="handleGrantFeature(this, '${feature.id}')"><option value="">${escapeHTML(localize('Choose a role, department, or employee…', 'اختر دوراً أو قسماً أو موظفاً…'))}</option>${remainingRoles.length ? `<optgroup label="${escapeHTML(localize('Roles', 'الأدوار'))}">${remainingRoles.map(role => `<option value="ROLE:${role}">${escapeHTML(formatRole(role))}</option>`).join('')}</optgroup>` : ''}${remainingDepartments.length ? `<optgroup label="${escapeHTML(localize('Departments', 'الأقسام'))}">${remainingDepartments.map(department => `<option value="ROLE:DEPT_${department.id}">${escapeHTML(departmentName(department))}</option>`).join('')}</optgroup>` : ''}${remainingUsers.length ? `<optgroup label="${escapeHTML(localize('Employees', 'الموظفون'))}">${remainingUsers.map(profile => `<option value="USER:${profile.id}">${escapeHTML(employeeName(profile))}</option>`).join('')}</optgroup>` : ''}</select></label></article>`;
     };
-    const groupsHTML = Object.keys(groupLabels).map(group => `<section class="page-access-group" data-page-access-group><div class="page-access-group-heading"><h2>${escapeHTML(groupLabels[group])}</h2><span>${availableViews.filter(view => view.group === group).length}</span></div><div class="page-access-grid">${availableViews.filter(view => view.group === group).map(renderViewCard).join('')}</div></section>`).join('');
-    const savedFilters = window.adminPageAccessFilterState || { query: '', status: 'all' };
     window.allUserPermsData = allUserPerms;
     window.adminPageAccessRoleData = perms;
     window.adminPageAccessViewIds = availableViews.map(view => view.id);
+    window.adminPageAccessViewGroups = Object.fromEntries(availableViews.map(view => [view.id, view.group]));
     window.adminPageAccessFeatureIds = APP_FEATURE_CATALOG.map(feature => feature.id);
+    const tabs = [['role', 'users-round', 'By Role', 'حسب الدور'], ['department', 'layers-3', 'By Department', 'حسب القسم'], ['user', 'user-round', 'By User', 'حسب المستخدم'], ['matrix', 'layout-grid', 'Page Matrix', 'مصفوفة الصفحات']];
+    const selectedName = selectedPrincipal?.name || localize('Select a role, department, or employee', 'اختر دوراً أو قسماً أو موظفاً');
+    const categoryRoleCount = roles.length + depts.length;
     return `
-        <div class="page-access-workspace fade-in-up">
-            <header class="page-access-hero">
-                <button class="btn btn-secondary btn-sm page-access-back" onclick="renderView('admin')"><i data-lucide="arrow-left"></i>${escapeHTML(localize('Back to Admin', 'العودة إلى الإدارة'))}</button>
-                <div class="page-access-title"><span><i data-lucide="shield-check"></i></span><div><p>${escapeHTML(localize('Administration', 'الإدارة'))}</p><h1>${escapeHTML(localize('Page Access Controls', 'التحكم في صلاحيات الصفحات'))}</h1><small>${escapeHTML(localize('Grant access by role, department, or individual employee.', 'امنح صلاحيات الوصول حسب الدور أو القسم أو الموظف.'))}</small></div></div>
-                <button class="btn btn-secondary page-access-refresh" onclick="renderView('admin_page_access')"><i data-lucide="refresh-cw"></i>${escapeHTML(localize('Refresh data', 'تحديث البيانات'))}</button>
-            </header>
+        <div class="page-access-workspace page-access-reference fade-in-up">
+            <header class="page-access-reference-heading"><div><h1>${escapeHTML(localize('Page Access Controls', 'التحكم في صلاحيات الصفحات'))}</h1><p>${escapeHTML(localize('Manage who can access each page or feature based on roles, departments, or individual users.', 'إدارة صلاحية الوصول إلى الصفحات والميزات حسب الأدوار والأقسام والمستخدمين.'))}</p></div><button class="btn btn-secondary page-access-refresh" onclick="renderView('admin_page_access')"><i data-lucide="refresh-cw"></i>${escapeHTML(localize('Refresh', 'تحديث'))}</button></header>
             <section class="page-access-metrics" aria-label="${escapeHTML(localize('Permission summary', 'ملخص الصلاحيات'))}">
-                <article><i data-lucide="panels-top-left"></i><div><strong>${availableViews.length}</strong><span>${escapeHTML(localize('Available pages', 'الصفحات المتاحة'))}</span></div></article>
-                <article><i data-lucide="circle-check-big"></i><div><strong>${configuredPageCount}</strong><span>${escapeHTML(localize('Configured pages', 'الصفحات المهيأة'))}</span></div></article>
-                <article><i data-lucide="shield"></i><div><strong>${roleGrantCount + departmentGrantCount}</strong><span>${escapeHTML(localize('Group grants', 'صلاحيات المجموعات'))}</span></div></article>
-                <article><i data-lucide="user-round-check"></i><div><strong>${userGrantCount}</strong><span>${escapeHTML(localize('Employee grants', 'صلاحيات الموظفين'))}</span></div></article>
+                <article><i data-lucide="users-round"></i><div><strong>${categoryRoleCount}</strong><span>${escapeHTML(localize('Roles & departments', 'الأدوار والأقسام'))}</span></div></article>
+                <article><i data-lucide="layout-grid"></i><div><strong>${availableViews.length + APP_FEATURE_CATALOG.length}</strong><span>${escapeHTML(localize('Pages / features', 'الصفحات والميزات'))}</span></div></article>
+                <article><i data-lucide="lock-keyhole"></i><div><strong>${roleGrantCount + departmentGrantCount + userGrantCount}</strong><span>${escapeHTML(localize('Access rules', 'قواعد الوصول'))}</span></div></article>
+                <article><i data-lucide="circle-check"></i><div><strong>${escapeHTML(localize('Active', 'نشطة'))}</strong><span>${escapeHTML(localize('Access controls', 'ضوابط الوصول'))}</span></div></article>
             </section>
-            <section class="page-access-bulk card">
-                <div><span class="page-access-section-icon"><i data-lucide="wand-sparkles"></i></span><div><h2>${escapeHTML(localize('Bulk access', 'الصلاحيات الجماعية'))}</h2><p>${escapeHTML(localize('Apply all listed pages to one role, department, or employee.', 'طبّق جميع الصفحات المعروضة على دور أو قسم أو موظف واحد.'))}</p></div></div>
-                <label><span>${escapeHTML(localize('Who should be updated?', 'من الذي تريد تحديثه؟'))}</span><select id="pageAccessBulkPrincipal" class="form-control"><option value="">${escapeHTML(localize('Select access group…', 'اختر مجموعة الوصول…'))}</option>${principalOptions}</select></label>
-                <div class="page-access-bulk-actions"><button type="button" class="btn btn-primary" onclick="handleBulkPageAccess('GRANT')"><i data-lucide="check-check"></i>${escapeHTML(localize('Grant all pages', 'منح كل الصفحات'))}</button><button type="button" class="btn btn-secondary" onclick="handleBulkPageAccess('REVOKE')"><i data-lucide="shield-minus"></i>${escapeHTML(localize('Remove listed pages', 'إزالة الصفحات المعروضة'))}</button></div>
+            <section class="page-access-console card">
+                <nav class="page-access-tabs" role="tablist" aria-label="${escapeHTML(localize('Access control views', 'طرق عرض الصلاحيات'))}">${tabs.map(([id, icon, en, ar]) => `<button type="button" role="tab" aria-selected="${workspaceState.tab === id}" class="${workspaceState.tab === id ? 'is-active' : ''}" onclick="setAdminPageAccessTab('${id}')"><i data-lucide="${icon}"></i>${escapeHTML(localize(en, ar))}</button>`).join('')}</nav>
+                <div class="page-access-console-body" ${workspaceState.tab === 'matrix' ? 'hidden' : ''}>
+                    <aside class="page-access-directory"><header><strong>${escapeHTML(workspaceState.tab === 'role' ? localize('Select Role', 'اختر الدور') : workspaceState.tab === 'department' ? localize('Select Department', 'اختر القسم') : localize('Select User', 'اختر المستخدم'))}</strong><span class="page-access-directory-count">${activeSet.length}</span></header><label class="page-access-directory-search"><i data-lucide="search"></i><input type="search" placeholder="${escapeHTML(localize('Search…', 'بحث…'))}" oninput="filterAdminPageAccessPrincipals(this)"></label><div class="page-access-principal-list">${activeSet.map(renderPrincipalButton).join('')}</div></aside>
+                    <section class="page-access-editor"><header class="page-access-editor-heading"><span class="page-access-editor-icon"><i data-lucide="${selectedPrincipal?.icon || 'shield-check'}"></i></span><div><h2>${escapeHTML(selectedName)}</h2><p>${escapeHTML(workspaceState.tab === 'user' ? localize('Individual page access', 'صلاحية الصفحات للمستخدم') : workspaceState.tab === 'department' ? localize('Department page access', 'صلاحية صفحات القسم') : localize('Role access and configuration permissions', 'صلاحيات الدور وإعداداته'))}</p></div><span class="page-access-editor-spacer"></span><button type="button" class="btn btn-secondary" onclick="toggleAdminPageAccessGroup('all', true)"><i data-lucide="check-check"></i>${escapeHTML(localize('Grant all', 'منح الكل'))}</button></header>
+                        ${selectedPrincipal ? `<div class="page-access-editor-groups">${renderSelectedPages()}</div>` : `<div class="page-access-no-principal"><i data-lucide="users-round"></i><p>${escapeHTML(localize('Choose an entry to manage its page access.', 'اختر عنصراً لإدارة صلاحية صفحاته.'))}</p></div>`}
+                        <details class="page-access-feature-controls"><summary><i data-lucide="settings-2"></i>${escapeHTML(localize('Feature controls', 'التحكم في الميزات'))}<span>${APP_FEATURE_CATALOG.length}</span></summary><p>${escapeHTML(localize('Features are enabled by default. You can disable specific features for a role, department, or employee.', 'الميزات مفعلة افتراضياً. يمكنك تعطيل ميزات محددة لدور أو قسم أو موظف.'))}</p><div class="page-access-feature-list">${APP_FEATURE_CATALOG.map(renderFeatureCard).join('')}</div></details>
+                    </section>
+                </div>
+                <section class="page-access-matrix-panel" ${workspaceState.tab !== 'matrix' ? 'hidden' : ''}><header><div><h2>${escapeHTML(localize('Page access matrix', 'مصفوفة صلاحيات الصفحات'))}</h2><p>${escapeHTML(localize('Each checkbox grants or removes access to the entire page for that role.', 'كل مربع يمنح أو يزيل صلاحية الصفحة بالكامل لهذا الدور.'))}</p></div><label class="page-access-matrix-search"><i data-lucide="search"></i><input type="search" placeholder="${escapeHTML(localize('Search pages…', 'ابحث عن الصفحات…'))}" oninput="filterAdminPageAccessMatrix(this)"></label></header>${renderMatrix()}</section>
             </section>
-            <section class="page-access-toolbar card">
-                <label class="page-access-search"><span>${escapeHTML(localize('Find a page', 'البحث عن صفحة'))}</span><div><i data-lucide="search"></i><input id="pageAccessSearch" class="form-control" type="search" value="${escapeHTML(savedFilters.query || '')}" placeholder="${escapeHTML(localize('Search by page name…', 'ابحث باسم الصفحة…'))}" oninput="filterAdminPageAccess()"></div></label>
-                <label><span>${escapeHTML(localize('Show', 'عرض'))}</span><select id="pageAccessStatusFilter" class="form-control" onchange="filterAdminPageAccess()"><option value="all" ${savedFilters.status === 'all' ? 'selected' : ''}>${escapeHTML(localize('All pages', 'كل الصفحات'))}</option><option value="configured" ${savedFilters.status === 'configured' ? 'selected' : ''}>${escapeHTML(localize('Configured only', 'المهيأة فقط'))}</option><option value="unconfigured" ${savedFilters.status === 'unconfigured' ? 'selected' : ''}>${escapeHTML(localize('Without explicit access', 'بدون صلاحية مباشرة'))}</option></select></label>
-                <div class="page-access-results"><strong id="pageAccessVisibleCount">${availableViews.length}</strong><span>${escapeHTML(localize('pages shown', 'صفحة ظاهرة'))}</span></div>
-            </section>
-                <div id="pageAccessGroups">${groupsHTML}</div>
-                <section class="page-access-group feature-access-section" data-page-access-group><div class="page-access-group-heading"><h2>${escapeHTML(localize('Feature controls', 'التحكم في الميزات'))}</h2><span>${APP_FEATURE_CATALOG.length}</span></div><p class="page-access-help">${escapeHTML(localize('Features are enabled by default. Disable a feature for a role, department, or employee when needed.', 'الميزات مفعلة افتراضياً. عطّل الميزة لدور أو قسم أو موظف عند الحاجة.'))}</p><div class="page-access-grid">${APP_FEATURE_CATALOG.map(renderFeatureCard).join('')}</div></section>
-            <div id="pageAccessNoResults" class="card page-access-no-results" hidden><i data-lucide="search-x"></i><h3>${escapeHTML(localize('No pages found', 'لم يتم العثور على صفحات'))}</h3><p>${escapeHTML(localize('Try another search or filter.', 'جرّب بحثاً أو تصفية مختلفة.'))}</p></div>
+            <details class="page-access-bulk-tools"><summary><i data-lucide="wand-sparkles"></i>${escapeHTML(localize('Bulk access tools', 'أدوات الصلاحيات الجماعية'))}</summary><section class="page-access-bulk card"><div><span class="page-access-section-icon"><i data-lucide="users-round"></i></span><div><h2>${escapeHTML(localize('Update a group or employee', 'تحديث مجموعة أو موظف'))}</h2><p>${escapeHTML(localize('Grant or remove all listed pages at once.', 'منح أو إزالة جميع الصفحات دفعة واحدة.'))}</p></div></div><label><span>${escapeHTML(localize('Choose access group', 'اختر مجموعة الوصول'))}</span><select id="pageAccessBulkPrincipal" class="form-control"><option value="">${escapeHTML(localize('Select…', 'اختر…'))}</option>${principalOptions}</select></label><div class="page-access-bulk-actions"><button type="button" class="btn btn-primary" onclick="handleBulkPageAccess('GRANT')">${escapeHTML(localize('Grant all pages', 'منح جميع الصفحات'))}</button><button type="button" class="btn btn-secondary" onclick="handleBulkPageAccess('REVOKE')">${escapeHTML(localize('Remove all pages', 'إزالة جميع الصفحات'))}</button></div></section></details>
         </div>
     `;
 }
+
+window.setAdminPageAccessTab = function (tab) {
+    const state = window.adminPageAccessWorkspaceState || {};
+    state.tab = ['role', 'department', 'user', 'matrix'].includes(tab) ? tab : 'role';
+    const values = { role: ['EMPLOYEE', 'SUPERVISOR', 'MANAGER', 'HR_MANAGER', 'ADMIN'], department: [], user: [] };
+    if (state.tab === 'role') state.principal = state.principal?.startsWith('ROLE:') && !state.principal.startsWith('ROLE:DEPT_') ? state.principal : `ROLE:${values.role[0]}`;
+    else if (state.tab === 'department' && !state.principal?.startsWith('ROLE:DEPT_')) state.principal = '';
+    else if (state.tab === 'user' && !state.principal?.startsWith('USER:')) state.principal = '';
+    window.adminPageAccessWorkspaceState = state;
+    renderView('admin_page_access');
+};
+
+window.selectAdminPageAccessPrincipal = function (button) {
+    const state = window.adminPageAccessWorkspaceState || { tab: 'role' };
+    state.principal = button?.dataset?.principal || '';
+    window.adminPageAccessWorkspaceState = state;
+    renderView('admin_page_access');
+};
+
+window.filterAdminPageAccessPrincipals = function (input) {
+    const query = String(input?.value || '').trim().toLocaleLowerCase(currentLang === 'ar' ? 'ar' : 'en');
+    document.querySelectorAll('.page-access-principal').forEach(button => { button.hidden = !String(button.textContent || '').toLocaleLowerCase(currentLang === 'ar' ? 'ar' : 'en').includes(query); });
+};
+
+window.filterAdminPageAccessMatrix = function (input) {
+    const query = String(input?.value || '').trim().toLocaleLowerCase(currentLang === 'ar' ? 'ar' : 'en');
+    document.querySelectorAll('.page-access-matrix tbody tr').forEach(row => { row.hidden = !!query && !String(row.cells[0]?.textContent || '').toLocaleLowerCase(currentLang === 'ar' ? 'ar' : 'en').includes(query); });
+};
+
+window.toggleSelectedAdminPageAccess = async function (viewId, allowed) {
+    const principal = window.adminPageAccessWorkspaceState?.principal || '';
+    if (principal.startsWith('USER:')) return window.toggleUserPermission(principal.slice(5), viewId, allowed);
+    if (principal.startsWith('ROLE:')) return window.toggleRolePermission(principal.slice(5), viewId, allowed);
+};
+
+window.toggleAdminPageAccessGroup = async function (group, allowed) {
+    const principal = window.adminPageAccessWorkspaceState?.principal || '';
+    if (!principal) return;
+    const pages = (window.adminPageAccessViewIds || []).filter(id => group === 'all' || window.adminPageAccessViewGroups?.[id] === group);
+    const isUser = principal.startsWith('USER:');
+    const id = principal.slice(isUser ? 5 : 5);
+    const record = isUser ? (window.allUserPermsData || []).find(item => item.user_id === id) : (window.adminPageAccessRoleData || []).find(item => item.role === id);
+    const current = record?.allowed_pages || [];
+    const next = allowed ? [...new Set([...current, ...pages])] : current.filter(page => !pages.includes(page));
+    const result = isUser
+        ? await db.updateUserPermissions(id, next, record?.disabled_features || [], record?.disabled_pages || [])
+        : await db.updateRolePermissions(id, next, record?.disabled_features || [], record?.disabled_pages || []);
+    if (!result?.success) return showToast(currentLang === 'ar' ? 'تعذر تحديث الصلاحيات.' : 'Permission update failed.', 'danger');
+    if (isUser && currentUser?.id === id) await window.loadUserPermissions(id);
+    else if (!isUser) await window.loadRolePermissions();
+    showToast(currentLang === 'ar' ? 'تم تحديث الصلاحيات بنجاح.' : 'Permissions updated successfully.', 'success');
+    renderView('admin_page_access');
+};
+
+window.toggleMatrixAdminPageAccess = async function (role, viewId, allowed) {
+    return window.toggleRolePermission(role, viewId, allowed);
+};
 
 window.filterAdminPageAccess = function () {
     const queryValue = String(document.getElementById('pageAccessSearch')?.value || '').trim();
