@@ -322,3 +322,52 @@ html[data-theme="light"] :where(input, select, textarea, .form-control,
 }
 html[data-theme="light"] :where(input, textarea, select)::placeholder { color: var(--input-placeholder); }
 html[data-theme="light"] :where(a) { color: var(--accent-text); }
+
+/* Keep navigation-drawer copy and icons legible on its dark-teal light-theme
+   surface; scope these foreground tokens to the drawer so the white top bar
+   and ordinary page text retain their normal light-theme colors. */
+html[data-theme="light"] .app-navigation-drawer {
+  --text-primary: #F5FAFC;
+  --text-secondary: #D6E8EB;
+  --text-muted: #B8D2D8;
+  --nav-text: #F5FAFC;
+  --nav-text-muted: #D6E8EB;
+  --nav-item-hover: #104D57;
+  --nav-item-selected: #0C6870;
+  --nav-item-selected-text: #FFFFFF;
+  --border-default: #28616A;
+  --border-subtle: #28616A;
+  color: #F5FAFC;
+}
+html[data-theme="light"] .app-navigation-drawer .navigation-drawer-header h2,
+html[data-theme="light"] .app-navigation-drawer .navigation-drawer-item {
+  color: #F5FAFC;
+}
+html[data-theme="light"] .app-navigation-drawer .navigation-drawer-group h3 {
+  color: #B8D2D8;
+}
+html[data-theme="light"] .app-navigation-drawer .navigation-drawer-item > :is(i, svg) {
+  color: #8BE0D8;
+}
+html[data-theme="light"] .app-navigation-drawer .navigation-drawer-item:hover,
+html[data-theme="light"] .app-navigation-drawer .navigation-drawer-item:focus-visible {
+  color: #FFFFFF;
+  background: #104D57;
+}
+html[data-theme="light"] .app-navigation-drawer .navigation-drawer-item.active,
+html[data-theme="light"] .app-navigation-drawer .navigation-drawer-item[aria-current="page"] {
+  color: #FFFFFF;
+  background: #0C6870;
+}
+html[data-theme="light"] .app-navigation-drawer .navigation-drawer-item.active > :is(i, svg),
+html[data-theme="light"] .app-navigation-drawer .navigation-drawer-item[aria-current="page"] > :is(i, svg) {
+  color: #FFFFFF;
+}
+html[data-theme="light"] .app-navigation-drawer .navigation-drawer-close {
+  color: #075E66;
+  background: #FFFFFF;
+  border-color: #D7E0EB;
+}
+html[data-theme="light"] .app-navigation-drawer .navigation-drawer-brand-logo-light {
+  filter: brightness(0) invert(1);
+}
