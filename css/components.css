@@ -5480,6 +5480,14 @@ input,
   height: 15px;
 }
 
+.attendance-auto-session-date {
+  display: block;
+  margin-top: .2rem;
+  color: var(--color-text-secondary);
+  font-size: .72rem;
+  white-space: nowrap;
+}
+
 .attendance-edit-button {
   width: 34px;
   height: 34px;
