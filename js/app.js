@@ -4444,6 +4444,10 @@ async function renderTime() {
         const dateParts = Object.fromEntries(parts.map(part => [part.type, part.value]));
         return `${dateParts.year}-${dateParts.month}-${dateParts.day}`;
     };
+    const formatAttendanceSessionDate = value => {
+        if (!value || !/^\d{4}-\d{2}-\d{2}$/.test(String(value))) return '';
+        return new Date(`${value}T12:00:00+03:00`).toLocaleDateString(currentLang === 'ar' ? 'ar-SA' : undefined, { timeZone: 'Asia/Riyadh' });
+    };
     const initialVisibleCount = punches.length;
     const mapLink = location => {
         const value = String(location || '').trim();
@@ -4463,7 +4467,7 @@ async function renderTime() {
             <td>${p.punch_type}</td>
             <td><span class="status-badge ${p.punch_type === 'IN' ? 'success' : 'info'}">${p.punch_type}</span></td>
             <td>${p.clock_out_type === 'AUTO'
-                ? `<span class="status-badge info">${currentLang === 'ar' ? 'انصراف تلقائي' : 'Automatic clock-out'}</span>`
+                ? `<span class="status-badge info">${currentLang === 'ar' ? 'انصراف تلقائي' : 'Automatic clock-out'}</span>${p.attendance_date ? `<small class="attendance-auto-session-date">${escapeHTML(t('attendance_auto_session_date'))}: ${escapeHTML(formatAttendanceSessionDate(p.attendance_date))}</small>` : ''}`
                 : mapLink(p.location)}</td>
             ${canViewAllAttendance ? `<td>${p.edited_by ? `<strong>${escapeHTML(window.formatEmployeeName(employeeMap[p.edited_by]) || (currentLang === 'ar' ? 'مسؤول' : 'Administrator'))}</strong>` : '<span class="text-muted">—</span>'}</td>` : ''}
             ${canEditAttendance ? `<td><button type="button" class="icon-btn attendance-edit-button" onclick="openAttendanceEditModal('${escapeHTML(p.id)}')" aria-label="${currentLang === 'ar' ? 'تعديل سجل الحضور' : 'Edit attendance record'}" title="${currentLang === 'ar' ? 'تعديل' : 'Edit'}"><i data-lucide="pencil"></i></button></td>` : ''}

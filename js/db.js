@@ -848,8 +848,8 @@ const db = {
             const { data, error } = await query;
             if (error) throw error;
             return (data || []).flatMap(record => {
-                const punches = [{ id: `${record.id}-in`, attendance_id: record.id, employee_id: record.employee_id, punch_time: record.clock_in_time, punch_type: 'IN', location: record.clock_in_location, edited_by: record.clock_in_edited_by, edited_at: record.clock_in_edited_at }];
-                if (record.clock_out_time) punches.push({ id: `${record.id}-out`, attendance_id: record.id, employee_id: record.employee_id, punch_time: record.clock_out_time, punch_type: 'OUT', location: record.clock_out_location, clock_out_type: record.clock_out_type, overtime_hours: record.overtime_hours, edited_by: record.clock_out_edited_by, edited_at: record.clock_out_edited_at });
+                const punches = [{ id: `${record.id}-in`, attendance_id: record.id, attendance_date: record.date, employee_id: record.employee_id, punch_time: record.clock_in_time, punch_type: 'IN', location: record.clock_in_location, edited_by: record.clock_in_edited_by, edited_at: record.clock_in_edited_at }];
+                if (record.clock_out_time) punches.push({ id: `${record.id}-out`, attendance_id: record.id, attendance_date: record.date, employee_id: record.employee_id, punch_time: record.clock_out_time, punch_type: 'OUT', location: record.clock_out_location, clock_out_type: record.clock_out_type, overtime_hours: record.overtime_hours, edited_by: record.clock_out_edited_by, edited_at: record.clock_out_edited_at });
                 return punches;
             }).sort((a, b) => new Date(b.punch_time) - new Date(a.punch_time));
         } catch (error) {
