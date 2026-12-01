@@ -247,3 +247,78 @@ html[data-theme="dark"] :where(input, select, textarea)::placeholder {
     box-shadow: 0 8px 22px rgba(0, 0, 0, .28);
   }
 }
+
+/* Light-mode palette pass: cool mist canvas, crisp white surfaces, navy text,
+   teal controls, and the reference's dark-teal application sidebar. */
+html[data-theme="light"] :where(body, .app-container, .main-content,
+  .view-container, #viewContainer) {
+  color: var(--text-primary);
+  background-color: var(--bg-app);
+  background-image: none !important;
+}
+
+html[data-theme="light"] :where(.sidebar, .app-navigation-drawer) {
+  color: var(--sidebar-text);
+  background: var(--sidebar-bg) !important;
+  border-color: var(--sidebar-border) !important;
+}
+
+html[data-theme="light"] .sidebar-header { border-color: var(--sidebar-border); }
+html[data-theme="light"] .sidebar-nav .nav-item,
+html[data-theme="light"] .sidebar-nav .nav-item:not(.active):not([aria-current="page"]) {
+  color: var(--sidebar-text-muted);
+}
+html[data-theme="light"] .sidebar-nav .nav-item > :is(i, svg) { color: var(--sidebar-text-muted) !important; }
+html[data-theme="light"] .sidebar-nav .nav-item:hover {
+  color: var(--sidebar-text);
+  background: var(--sidebar-item-hover);
+}
+html[data-theme="light"] .sidebar-nav .nav-item.active,
+html[data-theme="light"] .sidebar-nav .nav-item[aria-current="page"] {
+  color: var(--sidebar-text-active) !important;
+  background: var(--sidebar-item-active) !important;
+  border-color: transparent;
+}
+html[data-theme="light"] .sidebar-nav .nav-item.active > :is(i, svg),
+html[data-theme="light"] .sidebar-nav .nav-item[aria-current="page"] > :is(i, svg) {
+  color: #8BE0D8 !important;
+}
+html[data-theme="light"] .sidebar-nav .nav-item::before { background: #8BE0D8; }
+
+html[data-theme="light"] :where(.topbar, .header-navigation,
+  .header-navigation .header-nav-item, .mobile-navigation-panel) {
+  color: var(--text-primary);
+  border-color: var(--nav-border);
+}
+html[data-theme="light"] .topbar { background: var(--nav-bg); }
+
+html[data-theme="light"] :where(.card, .panel, .section-card, .table-card,
+  .data-card, .dashboard-widget, .request-card, .document-card,
+  .notification-card, .settings-card, .report-card, .project-card,
+  .project-detail-card, .command-center-card, .task-v2-workspace,
+  .task-v2-list-pane, .task-v2-toolbar, .task-pipeline-card,
+  .task-stage-panel, .task-focus-card, .department-manager-card) {
+  color: var(--text-primary);
+  background-color: var(--bg-surface);
+  border-color: var(--border-default);
+}
+
+html[data-theme="light"] :where(.data-table, table) {
+  color: var(--text-primary);
+  border-color: var(--border-default);
+}
+html[data-theme="light"] :where(.data-table thead, .data-table thead tr,
+  .table-header, .table-toolbar, .table-footer, .data-table th, table th) {
+  color: var(--text-primary);
+  background-color: var(--bg-subtle);
+  border-color: var(--border-default);
+}
+
+html[data-theme="light"] :where(input, select, textarea, .form-control,
+  .search-input, .search-field input) {
+  color: var(--input-text);
+  background-color: var(--input-bg);
+  border-color: var(--input-border);
+}
+html[data-theme="light"] :where(input, textarea, select)::placeholder { color: var(--input-placeholder); }
+html[data-theme="light"] :where(a) { color: var(--accent-text); }
