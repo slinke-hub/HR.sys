@@ -1961,3 +1961,135 @@ html[data-platform="android"] .sidebar-nav > .nav-item {
     transition: none;
   }
 }
+
+/* HR dashboard visual treatment based on the supplied dark Arabic reference.
+   This remains dashboard-only: app-wide themes and permission-gated content
+   continue to be controlled by their existing tokens and render conditions. */
+html[data-theme="dark"] body:has(.ui02-dashboard-shell) {
+  --dashboard-bg: #080d15;
+  --dashboard-panel: #0d141e;
+  --dashboard-panel-raised: #111b28;
+  --dashboard-border: #1d2a39;
+  --dashboard-blue: #347cf5;
+  --dashboard-teal: #08b99b;
+  --dashboard-amber: #f5a400;
+  --dashboard-red: #ef5350;
+  --bg-app: var(--dashboard-bg);
+  --bg-surface: var(--dashboard-panel);
+  --bg-surface-elevated: var(--dashboard-panel-raised);
+  --border-default: var(--dashboard-border);
+  --border-subtle: #172231;
+  --brand-primary: var(--dashboard-blue);
+  --brand-primary-hover: #5c95ff;
+  --accent-text: #8bb6ff;
+  --text-primary: #edf3fb;
+  --text-secondary: #a9b8cb;
+  --text-muted: #8091a7;
+}
+
+html[data-theme="dark"] body:has(.ui02-dashboard-shell) #viewContainer {
+  background-color: var(--dashboard-bg);
+  background-image: radial-gradient(ellipse at 50% -20%, rgba(52, 124, 245, .09), transparent 55%) !important;
+  background-size: auto !important;
+}
+
+html[data-theme="dark"] #viewContainer > .page-header:has(+ .ui02-dashboard-shell) {
+  padding: clamp(1.25rem, 2.8vw, 2.4rem) clamp(1rem, 2.5vw, 2.5rem) 1rem;
+  margin: 0;
+  border-bottom: 1px solid var(--dashboard-border);
+  background: linear-gradient(180deg, rgba(13, 20, 30, .96), rgba(8, 13, 21, .86));
+}
+
+html[data-theme="dark"] #viewContainer > .page-header:has(+ .ui02-dashboard-shell) .page-title {
+  font-size: clamp(1.65rem, 2.3vw, 2.35rem);
+  letter-spacing: -.035em;
+}
+
+html[data-theme="dark"] #viewContainer .ui02-dashboard-shell {
+  padding: clamp(1rem, 2.2vw, 2rem);
+}
+
+html[data-theme="dark"] #viewContainer .ui02-dashboard-primary {
+  gap: clamp(1rem, 1.5vw, 1.35rem);
+}
+
+html[data-theme="dark"] #viewContainer .ui02-dashboard-section::before {
+  display: none;
+}
+
+html[data-theme="dark"] #viewContainer .ui02-section-heading {
+  padding-inline: 0;
+}
+
+html[data-theme="dark"] #viewContainer .ui02-section-kicker {
+  color: #8ba0bb;
+  letter-spacing: .12em;
+}
+
+html[data-theme="dark"] #viewContainer :is(.card, .ui02-admin-banner) {
+  border: 1px solid var(--dashboard-border);
+  border-radius: 14px;
+  background: linear-gradient(145deg, rgba(17, 27, 40, .98), rgba(12, 19, 29, .98));
+  box-shadow: 0 12px 28px rgba(0, 0, 0, .2), inset 0 1px 0 rgba(255, 255, 255, .025);
+}
+
+html[data-theme="dark"] #viewContainer :is(.ui02-expiry-card, .ui02-quick-actions,
+  .ui02-dashboard-work-focus, .ui02-dashboard-announcements, .ui02-dashboard-news,
+  .ui02-activity-panel, .ui02-last-login-card, .ui02-rail-note, .ui02-team-widgets) {
+  border-radius: 14px;
+}
+
+html[data-theme="dark"] #viewContainer .ui02-command-card {
+  min-block-size: 7.5rem;
+  border-top-width: 2px;
+  background: linear-gradient(145deg, #111b28, #0d141e);
+  box-shadow: 0 10px 24px rgba(0, 0, 0, .17);
+}
+
+html[data-theme="dark"] #viewContainer .ui02-command-card strong,
+html[data-theme="dark"] #viewContainer .ui02-operating-metrics strong,
+html[data-theme="dark"] #viewContainer .admin-kpi-grid strong {
+  color: #f0f5fc;
+  text-shadow: none;
+}
+
+html[data-theme="dark"] #viewContainer .ui02-command-card--blue { border-top-color: var(--dashboard-blue); }
+html[data-theme="dark"] #viewContainer .ui02-command-card--teal { border-top-color: var(--dashboard-teal); }
+html[data-theme="dark"] #viewContainer .ui02-command-card--amber { border-top-color: var(--dashboard-amber); }
+html[data-theme="dark"] #viewContainer .ui02-command-card--violet { border-top-color: #8e78f5; }
+
+html[data-theme="dark"] #viewContainer .ui02-action-tile {
+  color: #e8f0fc;
+  background: linear-gradient(145deg, rgba(30, 44, 62, .72), rgba(17, 28, 42, .88));
+  border-color: #223246;
+}
+
+html[data-theme="dark"] #viewContainer .ui02-action-tile > :is(i, svg) {
+  color: var(--dashboard-blue);
+}
+
+html[data-theme="dark"] #viewContainer .ui02-action-tile:hover,
+html[data-theme="dark"] #viewContainer .ui02-action-tile:focus-visible {
+  color: #fff;
+  background: rgba(52, 124, 245, .16);
+  border-color: rgba(52, 124, 245, .45);
+}
+
+html[data-theme="dark"] #viewContainer :is(.ui02-news-carousel, .ui02-focus-queue,
+  .employees-radar-visual, .ui02-operating-metrics > div, .admin-kpi-grid > div) {
+  background-color: rgba(8, 13, 21, .56);
+  border-color: #1a2838;
+}
+
+html[data-theme="dark"] #viewContainer :is(.ui02-announcement-panel .announcement-item,
+  .ui02-focus-task, .employees-radar-list li) {
+  border-color: #1a2838;
+}
+
+html[data-theme="dark"] #viewContainer :is(.ui02-dashboard-primary a, .ui02-inline-link) {
+  color: #8bb6ff;
+}
+
+html[data-theme="dark"] #viewContainer :is(.ui02-dashboard-primary a:hover, .ui02-inline-link:hover) {
+  color: #c1d7ff;
+}
