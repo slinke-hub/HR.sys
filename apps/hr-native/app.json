@@ -1,0 +1,23 @@
+{
+  "expo": {
+    "name": "HR.sys Native",
+    "slug": "hr-sys-native",
+    "scheme": "hrsysnative",
+    "version": "0.1.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "light",
+    "plugins": ["expo-router"],
+    "ios": {
+      "bundleIdentifier": "net.muqam.hr.mobile",
+      "supportsTablet": true
+    },
+    "android": {
+      "package": "net.muqam.hr.mobile",
+      "versionCode": 1,
+      "supportsRTL": true
+    },
+    "experiments": {
+      "typedRoutes": true
+    }
+  }
+}

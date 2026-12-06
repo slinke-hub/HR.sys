@@ -1,0 +1,8 @@
+interface:
+  display_name: "Android HR App Builder"
+  short_description: "Build focused HR.sys Expo features"
+  brand_color: "#3157D5"
+  default_prompt: "Use $android-hr-app-builder to implement and locally verify one focused HR.sys native-app feature."
+
+policy:
+  allow_implicit_invocation: true
