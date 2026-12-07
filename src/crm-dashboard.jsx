@@ -3,7 +3,7 @@ import { createRoot } from 'react-dom/client';
 import {
   Activity, BarChart3, BriefcaseBusiness, Building2, CalendarDays,
   CheckCircle2, CircleDollarSign, GripVertical, MoreHorizontal, Plus,
-  Search, Target, Trash2, Users
+  Download, Search, Target, Trash2, Users
 } from 'lucide-react';
 
 const COPY = {
@@ -19,6 +19,7 @@ const COPY = {
     acquisition: 'New Client Acquisition', revenue: 'Revenue by Client Industry', totalPipeline: 'Pipeline value',
     activeClients: 'Active clients', wonDeals: 'Won deals', openDeals: 'Open deals',
     activityLabel: 'Client activity', noAnalytics: 'No client analytics yet',
+    exportDeals: 'Download Excel',
     account: 'account', accounts: 'accounts', today: 'Today', daysAgo: 'days ago', viewDeal: 'View deal', editDeal: 'Edit deal', deleteDeal: 'Delete deal', unassigned: 'Unassigned',
     approvalPending: 'Approval pending', approvalApproved: 'Approved', approvalRejected: 'Needs revision',
     designInProgress: 'In progress', designLate: 'Late', designCompleted: 'Complete',
@@ -36,6 +37,7 @@ const COPY = {
     acquisition: 'اكتساب عملاء جدد', revenue: 'الإيرادات حسب قطاع العميل', totalPipeline: 'قيمة مسار الصفقات',
     activeClients: 'العملاء النشطون', wonDeals: 'الصفقات الفائزة', openDeals: 'الصفقات المفتوحة',
     activityLabel: 'نشاط العميل', noAnalytics: 'لا توجد تحليلات للعملاء بعد',
+    exportDeals: 'تنزيل Excel',
     account: 'حساب', accounts: 'حسابات', today: 'اليوم', daysAgo: 'أيام مضت', viewDeal: 'عرض الصفقة', editDeal: 'تعديل الصفقة', deleteDeal: 'حذف الصفقة', unassigned: 'غير معيّن',
     approvalPending: 'بانتظار الاعتماد', approvalApproved: 'معتمدة', approvalRejected: 'تحتاج تعديلاً',
     designInProgress: 'قيد التنفيذ', designLate: 'متأخر', designCompleted: 'مكتملة',
@@ -85,6 +87,48 @@ function Metric({ icon: Icon, label, value, tone }) {
     <span className={`tw-grid tw-h-10 tw-w-10 tw-place-items-center tw-rounded-xl ${tone}`}><Icon size={19} /></span>
     <span className="tw-grid"><small className="tw-text-[11px] tw-font-semibold tw-text-slate-500">{label}</small><strong className="tw-mt-0.5 tw-text-lg tw-font-black tw-text-slate-900">{value}</strong></span>
   </div>;
+}
+
+function exportCrmDealsToExcel(payload, deals, lang) {
+  const XLSX = window.XLSX;
+  if (!XLSX?.utils || typeof XLSX.writeFile !== 'function') {
+    window.showToast?.(lang === 'ar' ? 'تصدير Excel غير متاح. أعد تحميل الصفحة ثم حاول مرة أخرى.' : 'Excel export is unavailable. Please reload the page and try again.', 'danger');
+    return;
+  }
+
+  const headers = lang === 'ar'
+    ? ['معرّف الصفقة', 'العميل', 'عنوان الصفقة', 'الحالة', 'المبلغ (ر.س)', 'تاريخ الإغلاق', 'مسندة إلى', 'نوع الفعالية', 'تاريخ التواصل الأول', 'وسيلة التواصل', 'كيف تعرف العميل علينا', 'وصف المشروع / العرض الفني']
+    : ['Deal ID', 'Client', 'Deal', 'Status', 'Amount (SAR)', 'Closing Date', 'Assigned To', 'Event Type', 'First Contact Date', 'Contact Via', 'Heard About Us From', 'Technical Presentation / Project Description'];
+
+  const rows = deals.map(deal => {
+    const assignees = Array.isArray(deal.assignees) && deal.assignees.length
+      ? deal.assignees
+      : (deal.assignee ? [deal.assignee] : []);
+    return {
+      [headers[0]]: deal.id || '',
+      [headers[1]]: deal.crm_clients?.name || deal.clientName || '',
+      [headers[2]]: deal.title || '',
+      [headers[3]]: deal.stage || '',
+      [headers[4]]: payload.canViewFinancials && deal.amount != null ? Number(deal.amount) : '',
+      [headers[5]]: deal.closing_date || '',
+      [headers[6]]: assignees.map(person => localizedEmployeeName(person, lang)).filter(Boolean).join(', '),
+      [headers[7]]: deal.event_type || '',
+      [headers[8]]: deal.first_contact_date || '',
+      [headers[9]]: deal.contact_method || '',
+      [headers[10]]: deal.crm_clients?.lead_source || deal.lead_source || '',
+      [headers[11]]: deal.technical_description || ''
+    };
+  });
+
+  const worksheet = XLSX.utils.json_to_sheet(rows, { header: headers });
+  worksheet['!cols'] = headers.map(header => ({
+    wch: Math.min(48, Math.max(header.length + 2, ...rows.map(row => String(row[header] ?? '').length + 2), 12))
+  }));
+  worksheet['!autofilter'] = { ref: worksheet['!ref'] || 'A1' };
+  const workbook = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(workbook, worksheet, lang === 'ar' ? 'صفقات CRM' : 'CRM Deals');
+  const date = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Riyadh', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+  XLSX.writeFile(workbook, 'crm-deals-' + date + '.xlsx');
 }
 
 function DealCard({ deal, lang, canOpenDetails, canDeleteDeals, canViewFinancials }) {
@@ -307,7 +351,7 @@ function CrmDashboard({ payload = {} }) {
   const pipelineValue = openDeals.reduce((sum, deal) => sum + Number(deal.amount || 0), 0);
   return <div dir={lang === 'ar' ? 'rtl' : 'ltr'} lang={lang} className="mogam-crm-react tw-min-w-0 tw-w-full tw-bg-transparent tw-font-sans tw-text-ink">
         <div className="tw-mx-auto tw-w-full tw-max-w-[1800px]">
-          <section className="page-header tw-flex-wrap tw-gap-4"><div className="tw-max-w-3xl"><span className="tw-mb-2 tw-inline-flex tw-items-center tw-gap-1.5 tw-rounded-full tw-bg-blue-50 tw-px-3 tw-py-1 tw-text-[10px] tw-font-black tw-uppercase tw-tracking-[.12em] tw-text-blue-700"><BriefcaseBusiness size={13} />Mogam CRM</span><h1 className="page-title tw-m-0">{text.title}</h1><p className="page-subtitle tw-mb-0 tw-mt-2">{text.subtitle}</p></div><div className="tw-flex tw-w-full tw-flex-wrap tw-items-center tw-justify-end tw-gap-3 sm:tw-w-auto"><label className="search-container crm-dashboard-search tw-m-0 tw-min-w-0 tw-flex-1 sm:tw-w-72 sm:tw-flex-none"><Search size={18} className="search-icon tw-m-0 tw-flex-none" /><input value={query} onChange={event => setQuery(event.target.value)} placeholder={text.search} className="search-input" /></label><button type="button" data-crm-new-deal onClick={() => window.showCRMDealModal?.()} className="btn btn-primary tw-inline-flex tw-min-h-10 tw-items-center tw-justify-center tw-gap-2"><Plus size={17} />{text.newDeal}</button><button type="button" onClick={() => window.showCRMClientModal?.()} className="btn btn-secondary tw-inline-flex tw-min-h-10 tw-items-center tw-justify-center tw-gap-2"><Building2 size={17} />{text.addClient}</button></div></section>
+          <section className="page-header tw-flex-wrap tw-gap-4"><div className="tw-max-w-3xl"><span className="tw-mb-2 tw-inline-flex tw-items-center tw-gap-1.5 tw-rounded-full tw-bg-blue-50 tw-px-3 tw-py-1 tw-text-[10px] tw-font-black tw-uppercase tw-tracking-[.12em] tw-text-blue-700"><BriefcaseBusiness size={13} />Mogam CRM</span><h1 className="page-title tw-m-0">{text.title}</h1><p className="page-subtitle tw-mb-0 tw-mt-2">{text.subtitle}</p></div><div className="tw-flex tw-w-full tw-flex-wrap tw-items-center tw-justify-end tw-gap-3 sm:tw-w-auto"><label className="search-container crm-dashboard-search tw-m-0 tw-min-w-0 tw-flex-1 sm:tw-w-72 sm:tw-flex-none"><Search size={18} className="search-icon tw-m-0 tw-flex-none" /><input value={query} onChange={event => setQuery(event.target.value)} placeholder={text.search} className="search-input" /></label>{payload.canExportCrmDeals && <button type="button" onClick={() => exportCrmDealsToExcel(payload, deals, lang)} className="btn btn-secondary tw-inline-flex tw-min-h-10 tw-items-center tw-justify-center tw-gap-2"><Download size={17} />{text.exportDeals}</button>}<button type="button" data-crm-new-deal onClick={() => window.showCRMDealModal?.()} className="btn btn-primary tw-inline-flex tw-min-h-10 tw-items-center tw-justify-center tw-gap-2"><Plus size={17} />{text.newDeal}</button><button type="button" onClick={() => window.showCRMClientModal?.()} className="btn btn-secondary tw-inline-flex tw-min-h-10 tw-items-center tw-justify-center tw-gap-2"><Building2 size={17} />{text.addClient}</button></div></section>
           <section className="tw-mb-5 tw-grid tw-grid-cols-1 tw-gap-3 sm:tw-grid-cols-2 xl:tw-grid-cols-4">{canViewFinancials && <Metric icon={CircleDollarSign} label={text.totalPipeline} value={`SAR ${money(pipelineValue)}`} tone="tw-bg-blue-50 tw-text-blue-700" />}<Metric icon={Building2} label={text.activeClients} value={payload.clients?.length || new Set(deals.map(deal => deal.clientName)).size} tone="tw-bg-cyan-50 tw-text-cyan-700" /><Metric icon={Target} label={text.openDeals} value={openDeals.length} tone="tw-bg-amber-50 tw-text-amber-700" /><Metric icon={CheckCircle2} label={text.wonDeals} value={wonDeals.length} tone="tw-bg-emerald-50 tw-text-emerald-700" /></section>
           <PipelineBoard lang={lang} deals={filteredDeals} onDealStageChange={handleDealStageChange} canOpenDetails={canOpenDetails} canDeleteDeals={canDeleteDeals} canViewFinancials={canViewFinancials} />
           <section className="tw-mt-5 tw-grid tw-grid-cols-1 tw-gap-4 md:tw-grid-cols-2 2xl:tw-grid-cols-4"><TasksWidget lang={lang} tasks={payload.tasks || []} deals={deals} /><ActivityWidget lang={lang} activity={payload.activity || []} /><AssignmentsWidget lang={lang} deals={deals} users={payload.users || []} /><AnalyticsWidget lang={lang} deals={deals} clients={payload.clients || []} canViewFinancials={canViewFinancials} /></section>

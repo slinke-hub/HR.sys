@@ -14984,6 +14984,10 @@ async function fetchCrmDashboardPayload() {
         ensureBusinessFinancialAccess()
     ]);
 
+    const departmentName = await getCurrentDepartmentName();
+    const canExportCrmDeals = isSalesMarketingAccessProfile()
+        || isSalesMarketingDepartmentName(departmentName);
+
     return {
         lang: currentLang,
         clients: clients || [],
@@ -14997,6 +15001,7 @@ async function fetchCrmDashboardPayload() {
         profile: currentUserProfile || currentUser || {},
         role: currentUserRole || currentUserProfile?.role || '',
         canInteractCrm: await canCurrentUserUseCRM(),
+        canExportCrmDeals,
         canViewFinancials
     };
 }
