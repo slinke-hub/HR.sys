@@ -12,9 +12,8 @@ const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
 for (const mapping of [
   ["key: 'LEAD'", "dbStage: 'LEAD'"],
   ["key: 'CONTACT'", "dbStage: 'QUALIFICATION'"],
-  ["key: 'PRESENTATION'", "dbStage: 'PITCH'"],
+  ["key: 'PRESENTATION'", "dbStage: 'NEGOTIATION'"],
   ["key: 'DISCUSSION'", "dbStage: 'DISCUSSION'"],
-  ["key: 'NEGOTIATION'", "dbStage: 'NEGOTIATION'"],
   ["key: 'WON'", "dbStage: 'WON'"],
   ["key: 'LOST'", "dbStage: 'LOST'"]
 ]) {
@@ -22,9 +21,9 @@ for (const mapping of [
 }
 
 assert.match(source, /\['PITCH', 'PROPOSAL'\]\.includes\(value\).*'PRESENTATION'/s);
-assert.match(source, /dbStage: 'PITCH'[^\n]*historical: true/);
-assert.match(source, /if \(stage\.historical\) return/);
-assert.match(source, /requiresDetails = \['DISCUSSION', 'WON', 'LOST'\]/);
+assert.match(source, /if \(value === 'NEGOTIATION'\) return 'PRESENTATION'/);
+assert.doesNotMatch(source.match(/const STAGES = \[[\s\S]*?\];/)?.[0] || '', /key: 'NEGOTIATION'/);
+assert.match(source, /requiresDetails = \['DISCUSSION', 'NEGOTIATION', 'WON', 'LOST'\]/);
 assert.match(app, /newStage === 'PITCH' \|\| newStage === 'PROPOSAL'[\s\S]*?historical_stage/);
 assert.match(app, /newStage === 'DISCUSSION'\) window\.openCrmPresentationRequest\('QUOTE_PROPOSAL'/);
 assert.match(html, /id="dealQuoteProposalContinue"/);

@@ -7,7 +7,7 @@ const appSource = fs.readFileSync(path.join(__dirname, '..', 'js', 'app.js'), 'u
 const dataSource = fs.readFileSync(path.join(__dirname, '..', 'js', 'data.js'), 'utf8');
 const workflowSource = fs.readFileSync(path.join(__dirname, '..', 'deal_workflow_migration.sql'), 'utf8');
 const migrationSource = fs.readFileSync(path.join(__dirname, '..', 'supabase', 'migrations', '20260905130000_crm_pipeline_stages.sql'), 'utf8');
-const expectedStages = ['LEAD', 'QUALIFICATION', 'PITCH', 'PROPOSAL', 'NEGOTIATION', 'WON', 'LOST'];
+const expectedStages = ['LEAD', 'QUALIFICATION', 'DISCUSSION', 'PITCH', 'PROPOSAL', 'WON', 'LOST'];
 
 const stageDeclaration = appSource.match(/const stages = \[([^\]]+)\];/);
 assert.ok(stageDeclaration, 'CRM stage declaration was not found');
@@ -19,7 +19,11 @@ assert.doesNotMatch(workflowSource, /SET stage = 'APPROVAL'/);
 assert.match(dataSource, /crm_qualification: "Qualification"/);
 assert.match(dataSource, /crm_qualification: "التأهيل"/);
 assert.match(dataSource, /crm_proposal: "Proposal"/);
-assert.match(migrationSource, /CHECK \(stage IN \('LEAD', 'QUALIFICATION', 'PITCH', 'PROPOSAL', 'NEGOTIATION', 'WON', 'LOST'\)\)/);
+assert.doesNotMatch(stageDeclaration[1], /NEGOTIATION/);
+const releaseMigration = fs.readFileSync(path.join(__dirname, '..', 'supabase', 'migrations', '20261209160000_crm_pipeline_and_deal_comments.sql'), 'utf8');
+assert.match(releaseMigration, /CREATE TABLE IF NOT EXISTS public\.crm_deal_watchers/);
+assert.doesNotMatch(releaseMigration, /ALTER TABLE public\.crm_deals DROP CONSTRAINT/);
+assert.doesNotMatch(releaseMigration, /CREATE OR REPLACE FUNCTION public\.enforce_deal_workflow_transition/);
 assert.doesNotMatch(migrationSource, /SET stage = 'APPROVAL'/);
 
 console.log('CRM pipeline stage tests passed.');

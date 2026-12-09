@@ -19,7 +19,7 @@ const approvalRemovalMigration = read('supabase/migrations/20261122100000_crm_re
 
 for (const id of [
   'crmPresentationChoiceModal', 'crmPresentationRequestModal', 'presentationQuoteFile',
-  'presentationClientIdentityFiles', 'presentationProposalDescriptions', 'crmOrderModal',
+  'presentationProposalDescriptions', 'crmOrderModal',
   'orderProjectAssignees', 'orderEventDate', 'orderEventEndDate', 'orderEventStartTime', 'orderInstallationTime',
   'orderUninstallationTime', 'orderClientName', 'orderClientCompany', 'orderClientEmail',
   'orderClientPhone', 'orderLocationUrl', 'orderLocationText',
@@ -62,13 +62,13 @@ assert.match(app, /String\(shifted\.getFullYear\(\)\)\.padStart\(4, '0'\)/, 'Sch
 assert.match(html, /crm-add-proposal-image[^>]*onclick="addProposalImageRow\(\)"/);
 assert.match(html, /id="addProposalImageButton"[^>]*aria-controls="presentationProposalDescriptions"/);
 assert.match(html, /id="presentationProposalDescriptions"[\s\S]*id="addProposalImageButton"/);
-assert.match(html, /id="presentationQuoteFile"[\s\S]*id="presentationClientIdentityFiles"[\s\S]*id="presentationProposalSection"/);
-assert.match(html, /id="presentationClientIdentityFiles"[^>]*accept="\.pdf,application\/pdf,image\/\*"[^>]*multiple/);
+assert.match(html, /id="presentationQuoteFile"[\s\S]*id="presentationProposalSection"/);
+assert.doesNotMatch(html, /presentationClientIdentityFiles|presentationIdentityProjectVisible/);
 assert.match(html, /id="dealAttachmentCategory"[\s\S]*value="QUOTATION"[\s\S]*value="PROPOSAL"[\s\S]*value="QUOTE_PROPOSAL"/);
 assert.doesNotMatch(html.match(/<select id="dealAttachmentCategory"[\s\S]*?<\/select>/)?.[0] || '', /TECHNICAL_PRESENTATION|PHOTO|OTHER/);
 assert.match(html, /onclick="addDealQuoteUploadRow\(\)"/);
 assert.match(html, /onclick="addDealProposalUploadRow\(\)"/);
-assert.match(source, /requiresDetails = \['DISCUSSION', 'WON', 'LOST'\]/);
+assert.match(source, /requiresDetails = \['DISCUSSION', 'NEGOTIATION', 'WON', 'LOST'\]/);
 assert.match(app, /if \(newStage === 'PITCH' \|\| newStage === 'PROPOSAL'\)[\s\S]*?historical_stage/);
 assert.match(app, /documentsSection\.hidden = canonicalDealLifecycleStage\(activeDealWorkflowContext\?\.deal\?\.stage\) === 'LEAD'/);
 assert.match(app, /window\.addProposalImageRow = function/);
@@ -89,7 +89,8 @@ assert.match(app, /function renderDealPresentationAssets\(attachments\)/);
 assert.match(app, /category \|\| ''\)\.toUpperCase\(\) === 'QUOTATION'/);
 assert.match(app, /category \|\| ''\)\.toUpperCase\(\) === 'PROPOSAL'/);
 assert.match(app, /category \|\| ''\)\.toUpperCase\(\) === 'CLIENT_IDENTITY'/);
-assert.match(app, /clientIdentityFiles\.map\(file => \(\{[\s\S]*?category: 'CLIENT_IDENTITY'/);
+assert.doesNotMatch(app.match(/window\.handleCrmPresentationRequestSubmit = async function[\s\S]*?^};/m)?.[0] || '', /clientIdentityFiles|presentationIdentityProjectVisible|category: 'CLIENT_IDENTITY'/);
+assert.match(app, /const clientIdentities = files\.filter\(file => String\(file\.category \|\| ''\)\.toUpperCase\(\) === 'CLIENT_IDENTITY'\)/);
 assert.match(app, /deal-presentation-image-card/);
 assert.match(app, /<figcaption>[\s\S]*file\.description/);
 assert.match(app, /db\.startCrmQuoteProposal\(dealId\)/);

@@ -15071,7 +15071,7 @@ async function renderCRM() {
     /* Legacy CRM markup is retained below temporarily for backwards-compatible
        modal and workflow handlers; the React dashboard above is the active view. */
 
-    const stages = ['LEAD', 'QUALIFICATION', 'PITCH', 'PROPOSAL', 'NEGOTIATION', 'WON', 'LOST'];
+    const stages = ['LEAD', 'QUALIFICATION', 'DISCUSSION', 'PITCH', 'PROPOSAL', 'WON', 'LOST'];
 
     let boardHtml = '';
     stages.forEach(stage => {
@@ -15201,7 +15201,7 @@ const dealLifecycleStages = [
     { stage: 'LEAD', label: 'crm_lead' },
     { stage: 'QUALIFICATION', label: 'crm_contact' },
     { stage: 'DISCUSSION', label: 'crm_discussion' },
-    { stage: 'NEGOTIATION', label: 'crm_negotiation' },
+    { stage: 'NEGOTIATION', label: 'crm_presentation' },
     { stage: 'WON', label: 'crm_won' },
     { stage: 'LOST', label: 'crm_lost' }
 ];
@@ -15775,6 +15775,105 @@ function canContinueDealQuoteProposal(context, workflow, user, profile) {
         && canonicalDealLifecycleStage(deal?.stage) === 'DISCUSSION' && !deal?.design_task_id && !workflow?.designTask && !workflow?.error);
 }
 
+function renderCrmDealCommentTree(comments, parentId = null, depth = 0) {
+    const rows = (comments || []).filter(comment => (comment.parent_comment_id || null) === parentId);
+    return rows.map(comment => {
+        const author = dealEmployeeName(comment.profiles) || (currentLang === 'ar' ? 'عضو الفريق' : 'Team member');
+        const timestamp = comment.created_at
+            ? new Date(comment.created_at).toLocaleString(currentLang === 'ar' ? 'ar-SA' : 'en-US')
+            : '';
+        return `<article class="deal-comment-item" style="--deal-comment-depth:${Math.min(depth, 4)}">
+            <header><strong>${escapeHTML(author)}</strong><time>${escapeHTML(timestamp)}</time></header>
+            <p>${escapeHTML(comment.content || '')}</p>
+            <form class="deal-comment-reply-form" onsubmit="submitCrmDealComment(event,'${escapeHTML(comment.id)}')">
+                <textarea class="form-control" rows="2" maxlength="4000" required aria-label="${currentLang === 'ar' ? 'اكتب رداً' : 'Write a reply'}"></textarea>
+                <button type="submit" class="btn btn-secondary btn-sm">${currentLang === 'ar' ? 'رد' : 'Reply'}</button>
+            </form>
+            ${renderCrmDealCommentTree(comments, comment.id, depth + 1)}
+        </article>`;
+    }).join('');
+}
+
+function renderDealCollaboration(workflow) {
+    const collab = workflow?.collaboration || {};
+    const sectionTitle = document.querySelector('#dealCommentsSection > h3');
+    const commentLabel = document.querySelector('#dealCommentForm label');
+    const commentSubmit = document.getElementById('dealCommentSubmit');
+    if (sectionTitle) sectionTitle.textContent = currentLang === 'ar' ? 'تعليقات الصفقة' : 'Deal comments';
+    if (commentLabel) commentLabel.textContent = currentLang === 'ar' ? 'أضف تعليقاً' : 'Add a comment';
+    if (commentSubmit) commentSubmit.textContent = currentLang === 'ar' ? 'نشر التعليق' : 'Post comment';
+    const commentsHost = document.getElementById('dealCommentsList');
+    const commentForm = document.getElementById('dealCommentForm');
+    const commentInput = document.getElementById('dealCommentInput');
+    const watcherPanel = document.getElementById('dealWatchersPanel');
+    if (commentsHost) {
+        commentsHost.innerHTML = collab.can_comment
+            ? (renderCrmDealCommentTree(collab.comments || []) || `<p class="empty-state-inline">${currentLang === 'ar' ? 'لا توجد تعليقات بعد.' : 'No comments yet.'}</p>`)
+            : `<p class="empty-state-inline">${currentLang === 'ar' ? 'التعليقات متاحة للمكلّف والمراقبين ومدير الموظف أو مشرفه.' : 'Comments are available to the assignee, watchers, and the assignee’s manager or supervisor.'}</p>`;
+    }
+    if (commentForm) commentForm.hidden = collab.can_comment !== true;
+    if (commentInput) commentInput.placeholder = currentLang === 'ar' ? 'اكتب تعليقاً على هذه الصفقة…' : 'Write a comment on this deal…';
+    if (!watcherPanel) return;
+    const watchers = Array.isArray(collab.watchers) ? collab.watchers : [];
+    const watcherIds = new Set(watchers.map(user => String(user.id)));
+    const watcherNames = watchers.length
+        ? watchers.map(user => `<span class="deal-watcher-chip">${escapeHTML(dealEmployeeName(user) || user.full_name || '')}${collab.can_manage_watchers ? `<button type="button" aria-label="${currentLang === 'ar' ? 'إزالة المراقب' : 'Remove watcher'}" onclick="setCrmDealWatcher('${escapeHTML(user.id)}',false)">×</button>` : ''}</span>`).join('')
+        : `<span class="empty-state-inline">${currentLang === 'ar' ? 'لا يوجد مراقبون محددون.' : 'No watchers assigned.'}</span>`;
+    if (!collab.can_manage_watchers) {
+        watcherPanel.hidden = watchers.length === 0;
+        watcherPanel.innerHTML = `<h4>${currentLang === 'ar' ? 'مراقبو الصفقة' : 'Deal watchers'}</h4><div class="deal-watcher-list">${watcherNames}</div>`;
+        return;
+    }
+    const candidates = (activeDealWorkflowContext?.users || [])
+        .filter(user => user.is_active !== false && !watcherIds.has(String(user.id)) && String(user.id) !== String(currentUser?.id))
+        .map(user => `<option value="${escapeHTML(user.id)}">${escapeHTML(dealEmployeeName(user) || user.full_name || '')}</option>`).join('');
+    watcherPanel.hidden = false;
+    watcherPanel.innerHTML = `<h4>${currentLang === 'ar' ? 'مراقبو الصفقة' : 'Deal watchers'}</h4>
+        <div class="deal-watcher-list">${watcherNames}</div>
+        <form class="deal-watcher-add-form" onsubmit="addCrmDealWatcher(event)">
+            <select id="dealWatcherSelect" class="form-control" ${candidates ? '' : 'disabled'}>
+                <option value="">${currentLang === 'ar' ? 'اختر موظفاً' : 'Select an employee'}</option>${candidates}
+            </select>
+            <button type="submit" class="btn btn-secondary btn-sm" ${candidates ? '' : 'disabled'}>${currentLang === 'ar' ? 'إضافة مراقب' : 'Add watcher'}</button>
+        </form>`;
+}
+
+window.submitCrmDealComment = async function (event, parentCommentId = null) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const input = form.querySelector('textarea');
+    const content = String(input?.value || '').trim();
+    if (!content) return;
+    const dealId = document.getElementById('workflowDealId')?.value;
+    const submit = form.querySelector('button[type="submit"]');
+    if (submit) submit.disabled = true;
+    const result = await db.addCrmDealComment(dealId, content, parentCommentId);
+    if (submit) submit.disabled = false;
+    if (!result.success) return showToast(result.error?.message || (currentLang === 'ar' ? 'تعذر حفظ التعليق.' : 'Could not save the comment.'), 'danger');
+    const workflow = await db.fetchDealWorkflow(dealId);
+    renderDealWorkflowContents(workflow);
+    if (window.lucide) window.lucide.createIcons();
+};
+
+window.addCrmDealWatcher = async function (event) {
+    event.preventDefault();
+    const dealId = document.getElementById('workflowDealId')?.value;
+    const userId = document.getElementById('dealWatcherSelect')?.value;
+    if (!userId) return;
+    const result = await db.setCrmDealWatcher(dealId, userId, true);
+    if (!result.success) return showToast(result.error?.message || (currentLang === 'ar' ? 'تعذر إضافة المراقب.' : 'Could not add watcher.'), 'danger');
+    renderDealWorkflowContents(await db.fetchDealWorkflow(dealId));
+    if (window.lucide) window.lucide.createIcons();
+};
+
+window.setCrmDealWatcher = async function (userId, isWatching) {
+    const dealId = document.getElementById('workflowDealId')?.value;
+    const result = await db.setCrmDealWatcher(dealId, userId, isWatching);
+    if (!result.success) return showToast(result.error?.message || (currentLang === 'ar' ? 'تعذر تحديث المراقبين.' : 'Could not update watchers.'), 'danger');
+    renderDealWorkflowContents(await db.fetchDealWorkflow(dealId));
+    if (window.lucide) window.lucide.createIcons();
+};
+
 function renderDealWorkflowContents(workflow) {
     if (activeDealWorkflowContext) activeDealWorkflowContext.workflow = workflow;
     const continueButton = document.getElementById('dealQuoteProposalContinue');
@@ -15852,6 +15951,7 @@ function renderDealWorkflowContents(workflow) {
     document.getElementById('dealActivityList').innerHTML = workflow.activity.length ? workflow.activity.map(item =>
         `<div class="deal-activity-item"><span></span><div><strong>${escapeHTML(String(item.action || '').replace(/_/g, ' '))}</strong><small>${escapeHTML(dealEmployeeName(item.profiles))} · ${new Date(item.created_at).toLocaleString(currentLang === 'ar' ? 'ar-SA' : 'en-US')}</small>${item.note ? `<p>${escapeHTML(item.note)}</p>` : ''}</div></div>`
     ).join('') : `<p class="empty-state-inline">${t('crm_no_activity') || 'No activity recorded yet.'}</p>`;
+    renderDealCollaboration(workflow);
 
     const projectSection = document.getElementById('dealProjectSection');
     const projectStatus = document.getElementById('dealProjectStatus');
@@ -16226,7 +16326,6 @@ window.handleCrmPresentationRequestSubmit = async function (event) {
     const dealId = document.getElementById('presentationRequestDealId').value;
     const requestType = document.getElementById('presentationRequestType').value;
     const quoteFile = document.getElementById('presentationQuoteFile').files[0];
-    const clientIdentityFiles = Array.from(document.getElementById('presentationClientIdentityFiles')?.files || []);
     const proposalEntries = requestType === 'QUOTE_PROPOSAL'
         ? Array.from(form.querySelectorAll('[data-proposal-image-row]')).map(row => ({
             file: row.querySelector('[data-proposal-file]')?.files?.[0] || null,
@@ -16243,14 +16342,8 @@ window.handleCrmPresentationRequestSubmit = async function (event) {
         return showToast(t('crm_proposal_descriptions_required') || 'Add a description for every proposal image.', 'warning');
     }
     const maximumBytes = 15 * 1024 * 1024;
-    if ([quoteFile, ...clientIdentityFiles, ...proposalFiles].some(file => file.size > maximumBytes)) {
+    if ([quoteFile, ...proposalFiles].some(file => file.size > maximumBytes)) {
         return showToast(t('crm_file_too_large') || 'Each file must be 15 MB or smaller.', 'warning');
-    }
-    const isIdentityFileAllowed = file => String(file.type || '') === 'application/pdf'
-        || String(file.type || '').startsWith('image/')
-        || /\.(pdf|png|jpe?g|webp|gif|bmp)$/i.test(String(file.name || ''));
-    if (clientIdentityFiles.some(file => !isIdentityFileAllowed(file))) {
-        return showToast(t('crm_client_identity_invalid') || 'Client identity files must be PDF files or images.', 'warning');
     }
     if (proposalFiles.some(file => !String(file.type || '').startsWith('image/'))) {
         return showToast(t('crm_proposal_images_only') || 'Proposal files must be images.', 'warning');
@@ -16264,16 +16357,9 @@ window.handleCrmPresentationRequestSubmit = async function (event) {
                 description: t('crm_quote_document') || 'Quote document',
                 visibleToProjectAssignee: document.getElementById('presentationQuoteProjectVisible')?.checked === true
             },
-            ...clientIdentityFiles.map(file => ({
-                file,
-                category: 'CLIENT_IDENTITY',
-                description: t('crm_client_identity') || 'Client identity',
-                visibleToProjectAssignee: document.getElementById('presentationIdentityProjectVisible')?.checked === true
-            })),
             ...proposalEntries.map(entry => ({ ...entry, category: 'PROPOSAL' }))
         ];
         const replacement = await db.replaceDealPresentationAttachments(dealId, currentUser.id, replacementEntries, {
-            replaceClientIdentity: clientIdentityFiles.length > 0,
             replaceProposal: requestType === 'QUOTE_PROPOSAL',
             preserveExisting: true
         });

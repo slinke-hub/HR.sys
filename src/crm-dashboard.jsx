@@ -12,7 +12,7 @@ const COPY = {
     search: 'Search where in CRM', role: 'HR & Operations Manager', title: 'Client Relationship Management (CRM)',
     subtitle: 'Manage client relationships, active opportunities, and team follow-up from one workspace.',
     addClient: 'Add Client', newDeal: 'New Deal', pipeline: 'Deals Pipeline', pipelineHint: 'Drag cards to update the relationship stage.',
-    lead: 'Lead', contact: 'Qualification', presentation: 'Historical presentation', discussion: 'Discussion', negotiation: 'Negotiation', won: 'Won', lost: 'Lost',
+    lead: 'Lead', contact: 'Qualification', presentation: 'Presentation', discussion: 'Discussion', negotiation: 'Negotiation', won: 'Won', lost: 'Lost',
     noDeals: 'No deals in this stage', tasks: 'My Assigned Tasks', interactions: 'Client Interaction Logs',
     assignments: 'Employee Assignments', analytics: 'Key Client Analytics', due: 'Due', linkedClient: 'Client',
     noTasks: 'No assigned CRM tasks', noActivity: 'No client activity yet', noAssignments: 'No assignments yet',
@@ -30,7 +30,7 @@ const COPY = {
     search: 'ابحث في إدارة علاقات العملاء', role: 'مدير الموارد البشرية والعمليات', title: 'إدارة علاقات العملاء',
     subtitle: 'إدارة علاقات العملاء والفرص النشطة ومتابعة الفريق من مساحة عمل واحدة.',
     addClient: 'إضافة عميل', newDeal: 'صفقة جديدة', pipeline: 'مسار الصفقات', pipelineHint: 'اسحب البطاقات لتحديث مرحلة العلاقة.',
-    lead: 'عميل محتمل', contact: 'التأهيل', presentation: 'العروض السابقة', discussion: 'المناقشة', negotiation: 'التفاوض', won: 'مكتسبة', lost: 'مفقودة',
+    lead: 'عميل محتمل', contact: 'التأهيل', presentation: 'العرض التقديمي', discussion: 'المناقشة', negotiation: 'التفاوض', won: 'مكتسبة', lost: 'مفقودة',
     noDeals: 'لا توجد صفقات في هذه المرحلة', tasks: 'المهام المعينة لي', interactions: 'سجلات تفاعل العملاء',
     assignments: 'تعيينات الموظفين', analytics: 'تحليلات العملاء الرئيسية', due: 'الاستحقاق', linkedClient: 'العميل',
     noTasks: 'لا توجد مهام CRM معيّنة', noActivity: 'لا يوجد نشاط للعملاء بعد', noAssignments: 'لا توجد تعيينات بعد',
@@ -49,17 +49,16 @@ const STAGES = [
   { key: 'LEAD', dbStage: 'LEAD', label: 'lead', tone: 'tw-bg-sky-500', soft: 'tw-bg-sky-50', border: 'tw-border-sky-200' },
   { key: 'CONTACT', dbStage: 'QUALIFICATION', label: 'contact', tone: 'tw-bg-cyan-500', soft: 'tw-bg-cyan-50', border: 'tw-border-cyan-200' },
   { key: 'DISCUSSION', dbStage: 'DISCUSSION', label: 'discussion', tone: 'tw-bg-indigo-500', soft: 'tw-bg-indigo-50', border: 'tw-border-indigo-200' },
-  { key: 'NEGOTIATION', dbStage: 'NEGOTIATION', label: 'negotiation', tone: 'tw-bg-amber-500', soft: 'tw-bg-amber-50', border: 'tw-border-amber-200' },
+  { key: 'PRESENTATION', dbStage: 'NEGOTIATION', label: 'presentation', tone: 'tw-bg-indigo-500', soft: 'tw-bg-indigo-50', border: 'tw-border-indigo-200' },
   { key: 'WON', dbStage: 'WON', label: 'won', tone: 'tw-bg-emerald-500', soft: 'tw-bg-emerald-50', border: 'tw-border-emerald-200' },
   { key: 'LOST', dbStage: 'LOST', label: 'lost', tone: 'tw-bg-slate-500', soft: 'tw-bg-slate-50', border: 'tw-border-slate-200' },
-  { key: 'PRESENTATION', dbStage: 'PITCH', label: 'presentation', historical: true, tone: 'tw-bg-slate-500', soft: 'tw-bg-slate-50', border: 'tw-border-slate-200' }
 ];
 
 const normalizeStage = stage => {
   const value = String(stage || 'LEAD').toUpperCase();
   if (['CONTACTED', 'QUALIFICATION'].includes(value)) return 'CONTACT';
   if (['PITCH', 'PROPOSAL'].includes(value)) return 'PRESENTATION';
-  if (value === 'NEGOTIATION') return 'NEGOTIATION';
+  if (value === 'NEGOTIATION') return 'PRESENTATION';
   return value;
 };
 const money = value => new Intl.NumberFormat('en-SA', { maximumFractionDigits: 0 }).format(Number(value || 0));
@@ -201,13 +200,13 @@ function PipelineBoard({ lang, deals, onDealStageChange, canOpenDetails, canDele
     const deal = deals.find(item => String(item.id) === String(dealId));
     if (!deal) return;
     const oldStage = deal.stage;
-    if (oldStage === stage.dbStage) return;
+    if (oldStage === stage.dbStage || normalizeStage(oldStage) === stage.key) return;
     const workflowRequired = oldStage === 'DISCUSSION' && stage.dbStage === 'NEGOTIATION';
     if (workflowRequired) {
       await window.dropDeal?.(event.nativeEvent, stage.dbStage);
       return;
     }
-    const requiresDetails = ['DISCUSSION', 'WON', 'LOST'].includes(stage.dbStage);
+    const requiresDetails = ['DISCUSSION', 'NEGOTIATION', 'WON', 'LOST'].includes(stage.dbStage);
     const canMoveImmediately = !requiresDetails;
     if (canMoveImmediately) onDealStageChange(dealId, stage.dbStage);
     const result = await window.dropDeal?.(event.nativeEvent, stage.dbStage);
@@ -221,8 +220,8 @@ function PipelineBoard({ lang, deals, onDealStageChange, canOpenDetails, canDele
     <div id="crmDealPipelineBoard" className="tw-flex tw-snap-x tw-gap-4 tw-overflow-x-auto tw-pb-2 [scrollbar-width:thin]">
       {STAGES.filter(stage => !stage.historical || deals.some(deal => normalizeStage(deal.stage) === stage.key)).map(stage => {
         const stageDeals = deals.filter(deal => normalizeStage(deal.stage) === stage.key);
-        return <section key={stage.key} id={`crm-col-${stage.dbStage}`} onDragOver={event => event.preventDefault()} onDrop={event => handleDrop(event, stage)} className={`kanban-col tw-min-h-[390px] tw-w-[286px] tw-flex-none tw-snap-start tw-rounded-2xl tw-border tw-p-3 ${stage.soft} ${stage.border}`}>
-          <header className="tw-mb-3 tw-flex tw-items-center tw-justify-between tw-gap-2 tw-px-1"><h3 id={`crm-header-${stage.dbStage}`} className="tw-m-0 tw-flex tw-items-center tw-gap-2 tw-text-xs tw-font-black tw-uppercase tw-tracking-[.08em] tw-text-slate-700"><i className={`tw-h-2.5 tw-w-2.5 tw-rounded-full ${stage.tone}`} />{text[stage.label]}</h3><span className="tw-grid tw-h-6 tw-min-w-6 tw-place-items-center tw-rounded-full tw-bg-white tw-px-1.5 tw-text-[10px] tw-font-black tw-text-slate-600 tw-shadow-sm">{stageDeals.length}</span></header>
+        return <section key={stage.key} id={`crm-col-${stage.key}`} onDragOver={event => event.preventDefault()} onDrop={event => handleDrop(event, stage)} className={`kanban-col tw-min-h-[390px] tw-w-[286px] tw-flex-none tw-snap-start tw-rounded-2xl tw-border tw-p-3 ${stage.soft} ${stage.border}`}>
+          <header className="tw-mb-3 tw-flex tw-items-center tw-justify-between tw-gap-2 tw-px-1"><h3 id={`crm-header-${stage.key}`} className="tw-m-0 tw-flex tw-items-center tw-gap-2 tw-text-xs tw-font-black tw-uppercase tw-tracking-[.08em] tw-text-slate-700"><i className={`tw-h-2.5 tw-w-2.5 tw-rounded-full ${stage.tone}`} />{text[stage.label]}</h3><span className="tw-grid tw-h-6 tw-min-w-6 tw-place-items-center tw-rounded-full tw-bg-white tw-px-1.5 tw-text-[10px] tw-font-black tw-text-slate-600 tw-shadow-sm">{stageDeals.length}</span></header>
           <div data-crm-stage-cards className="tw-min-h-[320px]">{stageDeals.map(deal => <DealCard key={deal.id} deal={deal} lang={lang} canOpenDetails={canOpenDetails} canDeleteDeals={canDeleteDeals} canViewFinancials={canViewFinancials} />)}{stageDeals.length === 0 && <div data-crm-stage-empty className="tw-grid tw-min-h-32 tw-place-items-center tw-rounded-2xl tw-border tw-border-dashed tw-border-slate-300 tw-bg-white/50 tw-p-4 tw-text-center tw-text-xs tw-text-slate-400">{text.noDeals}</div>}</div>
         </section>;
       })}
