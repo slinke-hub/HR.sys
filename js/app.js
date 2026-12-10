@@ -18211,6 +18211,13 @@ function normalizeEmployeeRequestStatus(value) {
     return status;
 }
 
+function compareEmployeeRequestStatusPriority(leftStatus, rightStatus) {
+    const leftIsPending = normalizeEmployeeRequestStatus(leftStatus) === 'PENDING';
+    const rightIsPending = normalizeEmployeeRequestStatus(rightStatus) === 'PENDING';
+    if (leftIsPending === rightIsPending) return 0;
+    return leftIsPending ? -1 : 1;
+}
+
 async function renderEmployeeRequestsWithApprovalHistory() {
     const normalizedRole = String(currentUserRole || '').toUpperCase();
     // Reuse the application's canonical role check so executive/system-admin
@@ -18327,6 +18334,8 @@ async function renderEmployeeRequestsWithApprovalHistory() {
 
     // Default to approval-date order, with requests lacking a recorded approval date last.
     allRequests.sort((a, b) => {
+        const pendingPriority = compareEmployeeRequestStatusPriority(a.status, b.status);
+        if (pendingPriority !== 0) return pendingPriority;
         const aApproval = getRequestFinalApproval(a.workflow, a.status, profileRecords).sortDate;
         const bApproval = getRequestFinalApproval(b.workflow, b.status, profileRecords).sortDate;
         if (!aApproval && !bApproval) return new Date(b.created_at) - new Date(a.created_at);
@@ -18645,6 +18654,8 @@ window.filterRequests = function () {
         row.style.display = matchSearch && matchDate && matchApprover && matchApprovalFrom && matchApprovalTo && matchType && matchStatus ? '' : 'none';
     });
     rows.sort((a, b) => {
+        const pendingPriority = compareEmployeeRequestStatusPriority(a.dataset.status, b.dataset.status);
+        if (pendingPriority !== 0) return pendingPriority;
         const left = a.dataset.approvalDate || '';
         const right = b.dataset.approvalDate || '';
         if (!left && !right) return 0;
