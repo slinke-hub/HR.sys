@@ -1009,14 +1009,21 @@ window.renderRequests = async () => {
     `;
 };
 
-window.showNewRequestModal = async () => {
-    const canEdit = window.canCurrentUserEditContracts(currentUserProfile);
-    const users = await db.fetchUsers();
+window.showNewRequestModal = async (ownRequestOnly = false) => {
+    if (!currentUser?.id) return;
+    const selfOnly = ownRequestOnly === true;
+    window.requestModalSelfOnly = selfOnly;
+    const canEdit = !selfOnly && window.canCurrentUserEditContracts(currentUserProfile);
+    const signedInProfile = currentUserProfile?.id === currentUser.id ? currentUserProfile : currentUser;
+    const users = selfOnly ? [signedInProfile] : await db.fetchUsers();
     
     const empSelect = document.getElementById('requestEmployeeId');
     empSelect.innerHTML = users.map(u => `<option value="${u.id}" ${u.id === currentUser.id ? 'selected' : ''}>${window.formatEmployeeName(u) || u.email}</option>`).join('');
     
-    if (!canEdit) {
+    if (selfOnly) {
+        empSelect.value = currentUser.id;
+        empSelect.disabled = true;
+    } else if (!canEdit) {
         empSelect.value = currentUser.id;
         empSelect.disabled = true;
     } else {
@@ -1135,7 +1142,9 @@ window.handleCreateRequest = async (e) => {
     if (!window.requireFeature('request_edit', currentLang === 'ar' ? 'إنشاء الطلبات معطل لحسابك.' : 'Creating requests is disabled for your account.')) return;
     e.preventDefault();
     if (!currentUser) return;
-    const empId = document.getElementById('requestEmployeeId').value;
+    const empId = window.requestModalSelfOnly === true
+        ? currentUser.id
+        : document.getElementById('requestEmployeeId').value;
     const reqType = document.getElementById('requestType').value;
     const leaveType = reqType === 'Leave Request' ? document.getElementById('requestLeaveType').value : null;
     const isShortLeave = reqType === 'Leave Request' && leaveType === 'Short Leave';
@@ -1180,6 +1189,7 @@ window.handleCreateRequest = async (e) => {
     if (res?.success) {
         showToast(t('toast_request_submitted_successfully'), "success");
         document.getElementById('requestModal').classList.remove('active');
+        window.requestModalSelfOnly = false;
         renderView('requests');
     } else {
         showToast(res.error?.message || t('toast_failed_to_submit_request'), "danger");
@@ -18397,6 +18407,7 @@ async function renderEmployeeRequestsWithApprovalHistory() {
                 <h1 class="page-title">${t('req_all')}</h1>
                 <p class="page-subtitle">${t('req_sub')}</p>
             </div>
+            ${isAdmin ? `<button type="button" class="btn-primary" data-testid="admin-new-employee-request" onclick="showNewRequestModal(true)"><i data-lucide="file-signature"></i> ${t('leave_new_req') || t('ui_new_request') || 'New Request'}</button>` : ''}
         </div>
         
         <div class="dashboard-grid fade-in-up" style="margin-bottom: 2rem;">
