@@ -16373,7 +16373,7 @@ window.handleCrmPresentationRequestSubmit = async function (event) {
         window.setCrmDealStageLocally?.(dealId, nextStage);
         window.closeCrmPresentationRequestModal();
         showToast(advanceToNegotiation
-            ? taskDetailText('Deal moved to Negotiation. The Quote & Proposal task was assigned to MQ-08.', 'نُقلت الصفقة إلى التفاوض وأُسندت مهمة عرض السعر والمقترح إلى MQ-08.')
+            ? taskDetailText('Deal moved to Negotiation. Quote & Proposal documents were submitted.', 'نُقلت الصفقة إلى التفاوض وتم تقديم مستندات عرض السعر والمقترح.')
             : taskDetailText('Quote & Proposal task created.', 'تم إنشاء مهمة عرض السعر والمقترح.'), 'success');
         void window.refreshCrmDashboardInBackground?.();
         if (advanceToNegotiation && result.taskId && isMq08Profile()) {
@@ -16709,7 +16709,13 @@ window.handleOrderSubmit = async (event) => {
         await db.triggerWebhooks('deal_won', { deal_id: dealId, project_id: result.data });
         void window.refreshCrmDashboardInBackground?.();
     } catch (error) {
-        showToast(error?.message || t('crm_project_create_failed') || 'Failed to create the project.', 'danger');
+        const errorMessage = String(error?.message || '');
+        const message = /Upload a proposal document first/i.test(errorMessage)
+            ? (t('crm_proposal_document_required') || 'Upload the proposal document.')
+            : /Upload a quote document first/i.test(errorMessage)
+                ? (t('crm_quote_required_message') || 'Upload the quote document.')
+                : errorMessage || t('crm_project_create_failed') || 'Failed to create the project.';
+        showToast(message, 'danger');
         if (oldStage) window.setCrmDealStageLocally?.(dealId, oldStage);
     } finally {
         submitButton.disabled = false;

@@ -25,11 +25,15 @@ assert.match(app, /status === 'completed'[\s\S]*openCrmDesignCompletionModal\(ta
 assert.match(app, /db\.uploadTaskAttachment\(task\.id, currentUser\.id, file\)/);
 assert.match(app, /submission_links: uploadedReferences/);
 assert.match(app, /window\.removeCrmDesignCompletionFile = function/);
-assert.match(app, /db\.addTaskComment\([\s\S]*Completed Design files submitted for CRM approval\./);
+// The current submission modal records the uploaded Quote & Proposal files in
+// the existing task comment thread; the older Design-only wording was removed.
+assert.match(app, /db\.addTaskComment\([\s\S]*Completed Quote & Proposal files submitted\./);
 assert.match(app, /window\.handleCrmDesignAdminApproveAll = async function/);
 assert.match(app, /db\.decideCrmDesignTaskApprovals\(pending\.map\(step => step\.id\), 'APPROVED'/);
-assert.match(app, /crm-design-review-files/);
-assert.match(app, /Completed Design files/);
+// Review attachments are now resolved from task_attachments records rather
+// than the retired Design-review bucket.
+assert.match(db, /from\('task_attachments'\)[\s\S]*?\.in\('file_url', submissionReferences\)/);
+assert.match(app, /taskDetailText\('Choose completed design files/);
 assert.match(app, /openDealImagePreview\(this\)/);
 assert.match(app, /notification\.event_type === 'crm_design_task_approval_requested'[\s\S]*renderView\('approvals'\)[\s\S]*setApprovalsTab\?\.\('crm'\)[\s\S]*openDealWorkflowModal/);
 

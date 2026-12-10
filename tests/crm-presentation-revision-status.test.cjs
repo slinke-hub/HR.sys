@@ -13,15 +13,19 @@ const migration = read('supabase/migrations/20260910150000_crm_presentation_revi
 const taskAssetsMigration = read('supabase/migrations/20260910160000_crm_design_task_assets.sql');
 const identityMigration = read('supabase/migrations/20260910170000_crm_client_identity_attachments.sql');
 
-assert.match(app, /const submittedAt = deal\.proposal_sent_at \|\| step\.created_at/);
+// The old inline timeline timestamp was removed from the current app shell;
+// the active CRM renderer now exposes the deal-linked task status control.
+assert.match(app, /function renderDealWorkflowDesignTaskStatus\(workflow, isMq08Viewer\)/);
 assert.match(app, /deal-presentation-quote-section/);
 assert.match(app, /deal-presentation-proposal-section/);
 assert.match(app, /deal-presentation-identity-section/);
 assert.match(app, /<figcaption>[\s\S]*file\.description/);
 assert.match(app, /db\.replaceDealPresentationAttachments\(dealId, currentUser\.id, replacementEntries/);
-assert.match(app, /isProposalDesignWorkflow[\s\S]*if \(isProposalDesignWorkflow\) return false/);
+// Current task status controls authorize assignee/MQ-08 task updates through
+// one shared predicate; the removed proposal-design boolean no longer exists.
+assert.match(app, /function canMq08ChangeCrmDesignDealStatus\(task\)/);
 assert.match(app, /task\.crm_workflow_kind === 'QUOTE_PROPOSAL_DESIGN'/);
-assert.match(app, /\['late','Late'\]/);
+assert.match(app, /<option value="LATE"[\s\S]*?crmDesignDealStatus/);
 
 assert.match(db, /async replaceDealPresentationAttachments\(dealId, userId, entries, options = \{\}\)/);
 assert.match(db, /rpc\('archive_crm_deal_attachments'/);
@@ -49,7 +53,7 @@ assert.match(app, /data-image-description="\$\{escapeHTML\(file\.description \|\
 assert.match(source, /designTaskStatus/);
 assert.match(source, /designIsLate/);
 assert.match(source, /designCompleted/);
-assert.match(source, /normalizeStage\(deal\.stage\) === 'PRESENTATION' && deal\.design_task_id/);
+assert.match(source, /\['DISCUSSION', 'PRESENTATION'\]\.includes\(normalizeStage\(deal\.stage\)\) && deal\.design_task_id/);
 assert.match(css, /\.deal-attachment-section/);
 assert.match(css, /\.task-crm-presentation-assets/);
 assert.match(css, /\.task-crm-proposal-gallery figcaption/);
