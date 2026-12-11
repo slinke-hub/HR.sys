@@ -105,8 +105,18 @@ export interface Project {
 export type AuthoritativeProjectDto = Omit<Project, 'health_status' | 'progress_percent' | 'reason_codes'> & ProjectOperationalState;
 
 /** Secure Client detail embeds only Project summaries carrying server state. */
+export interface CrmClientCreatorDto {
+  full_name?: string | null;
+  display_name_ar?: string | null;
+}
+
+export interface CrmClientAssigneeDto extends CrmClientCreatorDto {
+  id: string;
+  emp_index?: number | string | null;
+}
+
 export interface ClientDetailsDto {
-  client: Record<string, unknown>;
+  client: Client;
   deals: unknown[];
   projects: AuthoritativeProjectDto[];
 }
@@ -114,9 +124,16 @@ export interface ClientDetailsDto {
 export interface Client {
   id: string;
   name: string;
+  status?: string | null;
+  created_at?: string | null;
   company?: string | null;
   email?: string | null;
   phone?: string | null;
+  assigned_to?: string | null;
+  assigned_employee?: CrmClientAssigneeDto | null;
+  lead_source?: string | null;
+  created_by?: string | null;
+  created_by_employee?: CrmClientCreatorDto | null;
 }
 
 export interface ClientGrowthScoreboardTeam {

@@ -14875,10 +14875,10 @@ async function renderClients() {
 
     let tableRows = clients.length ? clients.map(c => `
         <tr id="client-row-${c.id}">
-            <td>${c.name}</td>
-            <td>${c.company || '-'}</td>
-            <td>${c.email || '-'}</td>
-            <td>${c.phone || '-'}</td>
+            <td><strong>${escapeHTML(c.name || '')}</strong><br>${renderCrmClientCreatorBadge(c)}</td>
+            <td>${escapeHTML(c.company || '-')}</td>
+            <td>${escapeHTML(c.email || '-')}</td>
+            <td>${escapeHTML(c.phone || '-')}</td>
             <td>${escapeHTML(c.lead_source || '—')}</td>
             <td>
                 ${!isMq25 ? `
@@ -15115,6 +15115,18 @@ window.loadClientGrowthScoreboard = async function () {
     lucide.createIcons({ attrs: { 'aria-hidden': 'true' } });
 };
 
+function renderCrmClientCreatorBadge(client) {
+    const formattedName = window.formatEmployeeName?.(client?.created_by_employee) || '';
+    const creatorName = formattedName.toLocaleLowerCase() === 'unknown' ? '' : formattedName;
+    const hasRecordedAttribution = Object.prototype.hasOwnProperty.call(client || {}, 'created_by');
+    const label = creatorName
+        ? `${t('crm_added_by') || 'Added by'} ${creatorName}`
+        : hasRecordedAttribution && !client.created_by
+            ? (t('crm_legacy_client') || 'Legacy client')
+            : (t('crm_unknown_creator') || 'Unknown creator');
+    return `<span class="crm-client-creator-tag" dir="auto">${escapeHTML(label)}</span>`;
+}
+
 async function renderOrders() {
     const orders = await db.fetchOrders();
     window.currentOrdersList = orders;
@@ -15196,11 +15208,27 @@ async function fetchCrmDashboardPayload() {
     const departmentName = await getCurrentDepartmentName();
     const canExportCrmDeals = isSalesMarketingAccessProfile()
         || isSalesMarketingDepartmentName(departmentName);
+    const clientsById = new Map((clients || []).map(client => [String(client.id), client]));
+    const dealsWithClientCreators = (deals || []).map(deal => {
+        const client = clientsById.get(String(deal.client_id || ''));
+        if (!client) return deal;
+        const creatorFields = Object.prototype.hasOwnProperty.call(client, 'created_by')
+            ? { created_by: client.created_by, created_by_employee: client.created_by_employee || null }
+            : {};
+        return {
+            ...deal,
+            crm_clients: {
+                ...(deal.crm_clients || {}),
+                name: deal.crm_clients?.name || client.name,
+                ...creatorFields
+            }
+        };
+    });
 
     return {
         lang: currentLang,
         clients: clients || [],
-        deals: deals || [],
+        deals: dealsWithClientCreators,
         users: users || [],
         tasks: (tasks || []).filter(task => {
             const assigneeIds = Array.isArray(task.assignee_ids) ? task.assignee_ids : [];
@@ -15630,6 +15658,8 @@ window.openDealWorkflowModal = async function (dealId) {
     document.getElementById('workflowDealId').value = dealId;
     document.getElementById('dealWorkflowName').textContent = deal.title;
     const clientName = deal.crm_clients?.name || (t('crm_unassigned') || 'Unassigned');
+    const clientForAttribution = (window.pendingCrmDashboardPayload?.clients || [])
+        .find(client => String(client.id) === String(deal.client_id || '')) || deal.crm_clients || null;
     const assigneeIds = Array.isArray(deal.assignee_ids) && deal.assignee_ids.length
         ? deal.assignee_ids.map(String)
         : (deal.assigned_to ? [String(deal.assigned_to)] : []);
@@ -15651,6 +15681,7 @@ window.openDealWorkflowModal = async function (dealId) {
     const summary = document.getElementById('dealWorkflowSummary');
     if (summary) {
         summary.innerHTML = summaryFields.map(([label, value]) => `<div><dt>${escapeHTML(label)}</dt><dd>${escapeHTML(value)}</dd></div>`).join('')
+            + (clientForAttribution ? `<div class="deal-workflow-summary-wide"><dt>${escapeHTML(t('crm_client_attribution') || 'Client attribution')}</dt><dd>${renderCrmClientCreatorBadge(clientForAttribution)}</dd></div>` : '')
             + `<div class="deal-workflow-summary-wide deal-presentation-summary"><dt>${escapeHTML(t('crm_technical_description') || 'Technical Presentation / Project Description')}</dt><dd id="dealPresentationAssetsSummary" class="deal-presentation-assets"></dd></div>`;
     }
     activeDealWorkflowContext = { deal, users, workflow, canUseCrm, selectedStage: canonicalDealLifecycleStage(deal.stage) };
@@ -17689,6 +17720,7 @@ window.handleClientBusinessCardUpload = async function (file) {
 window.showCRMClientModal = (client = null, openCardPicker = false) => {
     const newDealBtn = document.getElementById('crmClientNewDealBtn');
     const cardSection = document.getElementById('crmClientBusinessCardSection');
+    const creatorAttribution = document.getElementById('crmClientCreatorAttribution');
     resetClientBusinessCardImport(true);
     if (client) {
         document.getElementById('crmClientId').value = client.id;
@@ -17701,6 +17733,10 @@ window.showCRMClientModal = (client = null, openCardPicker = false) => {
         document.getElementById('crmClientSubmitBtn').innerHTML = `<i data-lucide="save" style="margin-right: 6px; width: 18px; height: 18px; vertical-align: middle;"></i> ${t('html_save_changes')}`;
         if (newDealBtn) newDealBtn.style.display = 'inline-flex';
         if (cardSection) cardSection.hidden = true;
+        if (creatorAttribution) {
+            creatorAttribution.innerHTML = renderCrmClientCreatorBadge(client);
+            creatorAttribution.hidden = false;
+        }
     } else {
         document.getElementById('crmClientId').value = '';
         document.getElementById('crmClientName').value = '';
@@ -17712,6 +17748,10 @@ window.showCRMClientModal = (client = null, openCardPicker = false) => {
         document.getElementById('crmClientSubmitBtn').innerHTML = `<i data-lucide="save" style="margin-right: 6px; width: 18px; height: 18px; vertical-align: middle;"></i> ${t('btn_create_client')}`;
         if (newDealBtn) newDealBtn.style.display = 'none';
         if (cardSection) cardSection.hidden = false;
+        if (creatorAttribution) {
+            creatorAttribution.innerHTML = '';
+            creatorAttribution.hidden = true;
+        }
     }
     document.getElementById('crmClientModal').classList.add('show');
     if (window.lucide) window.lucide.createIcons();

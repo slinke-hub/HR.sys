@@ -1,16 +1,20 @@
 BEGIN;
 
--- Keep creator IDs out of crm_clients: authenticated CRM users have a broad
--- SELECT grant on that table. Existing client rows intentionally receive no
--- attribution because their creator cannot be established from CRM data.
-CREATE TABLE IF NOT EXISTS public.crm_client_attributions (
-  client_id uuid PRIMARY KEY REFERENCES public.crm_clients(id) ON DELETE CASCADE,
-  created_by uuid REFERENCES public.profiles(id) ON DELETE SET NULL,
-  created_at timestamptz NOT NULL
-);
-
-ALTER TABLE public.crm_client_attributions ENABLE ROW LEVEL SECURITY;
-REVOKE ALL ON TABLE public.crm_client_attributions FROM PUBLIC, anon, authenticated;
+-- Migration 20261211130000 establishes the authoritative, server-captured
+-- creator field. Fail closed if this migration is run out of order.
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1
+    FROM information_schema.columns
+    WHERE table_schema = 'public'
+      AND table_name = 'crm_clients'
+      AND column_name = 'created_by'
+  ) THEN
+    RAISE EXCEPTION 'CRM client creator migration must be applied first' USING ERRCODE = '55000';
+  END IF;
+END;
+$$;
 
 CREATE TABLE IF NOT EXISTS public.crm_client_attribution_control (
   singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),
@@ -23,67 +27,11 @@ INSERT INTO public.crm_client_attribution_control(singleton)
 VALUES (true)
 ON CONFLICT (singleton) DO NOTHING;
 
-CREATE INDEX IF NOT EXISTS crm_client_attributions_period_creator_idx
-  ON public.crm_client_attributions(created_at, created_by);
-CREATE INDEX IF NOT EXISTS crm_client_attributions_creator_period_idx
-  ON public.crm_client_attributions(created_by, created_at);
+CREATE INDEX IF NOT EXISTS crm_clients_creator_created_at_idx
+  ON public.crm_clients(created_by, created_at);
 
-COMMENT ON TABLE public.crm_client_attributions IS
-  'Private server-captured client creator attribution; historical records without reliable creator data are intentionally absent.';
-
-CREATE OR REPLACE FUNCTION public.create_crm_client_secure(p_client jsonb)
-RETURNS jsonb
-LANGUAGE plpgsql
-SECURITY DEFINER
-SET search_path = public, pg_temp
-AS $$
-DECLARE
-  v_client public.crm_clients%ROWTYPE;
-  v_name text := NULLIF(BTRIM(COALESCE(p_client->>'name', '')), '');
-  v_assigned_to uuid := NULLIF(p_client->>'assigned_to', '')::uuid;
-  v_status text := UPPER(BTRIM(COALESCE(NULLIF(p_client->>'status', ''), 'ACTIVE')));
-  v_lead_source text := NULLIF(BTRIM(COALESCE(p_client->>'lead_source', '')), '');
-BEGIN
-  IF auth.uid() IS NULL OR NOT public.can_access_crm(auth.uid()) THEN
-    RAISE EXCEPTION 'CRM access denied' USING ERRCODE = '42501';
-  END IF;
-  IF v_name IS NULL OR char_length(v_name) > 200 THEN
-    RAISE EXCEPTION 'Client name is required and must be 200 characters or fewer' USING ERRCODE = '22023';
-  END IF;
-  IF char_length(v_status) > 40 THEN
-    RAISE EXCEPTION 'Client status is invalid' USING ERRCODE = '22023';
-  END IF;
-  IF v_lead_source IS NOT NULL AND v_lead_source NOT IN (
-    'Social media', 'WhatsApp', 'Google', 'Instagram', 'TikTok',
-    'Facebook', 'LinkedIn', 'Indeed', 'Through old client', 'Muqam website'
-  ) THEN
-    RAISE EXCEPTION 'Client lead source is invalid' USING ERRCODE = '22023';
-  END IF;
-  IF v_assigned_to IS NOT NULL AND NOT EXISTS (
-    SELECT 1 FROM public.profiles profile
-    WHERE profile.id = v_assigned_to AND profile.is_active IS DISTINCT FROM false
-  ) THEN
-    RAISE EXCEPTION 'Client assignee is invalid' USING ERRCODE = '22023';
-  END IF;
-
-  INSERT INTO public.crm_clients(name, email, phone, company, status, assigned_to, lead_source)
-  VALUES (
-    v_name,
-    NULLIF(BTRIM(p_client->>'email'), ''),
-    NULLIF(BTRIM(p_client->>'phone'), ''),
-    NULLIF(BTRIM(p_client->>'company'), ''),
-    v_status,
-    v_assigned_to,
-    v_lead_source
-  )
-  RETURNING * INTO v_client;
-
-  INSERT INTO public.crm_client_attributions(client_id, created_by, created_at)
-  VALUES (v_client.id, auth.uid(), v_client.created_at);
-
-  RETURN public.crm_client_dto(v_client);
-END;
-$$;
+COMMENT ON TABLE public.crm_client_attribution_control IS
+  'Tracks when reliable server-captured client creator attribution became available for complete-period comparisons.';
 
 CREATE OR REPLACE FUNCTION public.get_crm_client_growth_scoreboard(
   p_period_start timestamptz,
@@ -170,10 +118,10 @@ BEGIN
       (profile.is_active IS DISTINCT FROM false AND public.can_access_crm(profile.id))
       OR EXISTS (
         SELECT 1
-        FROM public.crm_client_attributions attribution
-        WHERE attribution.created_by = profile.id
-          AND attribution.created_at >= v_previous_start
-          AND attribution.created_at < p_period_end
+        FROM public.crm_clients client
+        WHERE client.created_by = profile.id
+          AND client.created_at >= v_previous_start
+          AND client.created_at < p_period_end
       )
     )
   ),
@@ -191,17 +139,16 @@ BEGIN
            employee.department_name,
            employee.department_name_ar,
            COUNT(client.id) FILTER (
-             WHERE attribution.created_at >= p_period_start AND attribution.created_at < p_period_end
+             WHERE client.created_at >= p_period_start AND client.created_at < p_period_end
            )::integer AS new_clients,
            COUNT(client.id) FILTER (
-             WHERE attribution.created_at >= v_previous_start AND attribution.created_at < p_period_start
+             WHERE client.created_at >= v_previous_start AND client.created_at < p_period_start
            )::integer AS previous_new_clients
     FROM eligible_profiles employee
-    LEFT JOIN public.crm_client_attributions attribution
-      ON attribution.created_by = employee.id
-     AND attribution.created_at >= v_previous_start
-     AND attribution.created_at < p_period_end
-    LEFT JOIN public.crm_clients client ON client.id = attribution.client_id
+    LEFT JOIN public.crm_clients client
+      ON client.created_by = employee.id
+     AND client.created_at >= v_previous_start
+     AND client.created_at < p_period_end
     WHERE p_department_id IS NULL OR employee.department_id = p_department_id
     GROUP BY employee.id, employee.full_name, employee.display_name_ar,
              employee.department_id, employee.department_name, employee.department_name_ar
