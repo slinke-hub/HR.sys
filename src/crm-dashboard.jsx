@@ -12,6 +12,7 @@ const COPY = {
     search: 'Search where in CRM', role: 'HR & Operations Manager', title: 'Client Relationship Management (CRM)',
     subtitle: 'Manage client relationships, active opportunities, and team follow-up from one workspace.',
     addClient: 'Add Client', newDeal: 'New Deal', pipeline: 'Deals Pipeline', pipelineHint: 'Drag cards to update the relationship stage.',
+    addedBy: 'Added by', legacyClient: 'Legacy client', unknownCreator: 'Unknown creator',
     lead: 'Lead', contact: 'Qualification', presentation: 'Presentation', discussion: 'Discussion', negotiation: 'Negotiation', won: 'Won', lost: 'Lost',
     noDeals: 'No deals in this stage', tasks: 'My Assigned Tasks', interactions: 'Client Interaction Logs',
     assignments: 'Employee Assignments', analytics: 'Key Client Analytics', due: 'Due', linkedClient: 'Client',
@@ -30,6 +31,7 @@ const COPY = {
     search: 'ابحث في إدارة علاقات العملاء', role: 'مدير الموارد البشرية والعمليات', title: 'إدارة علاقات العملاء',
     subtitle: 'إدارة علاقات العملاء والفرص النشطة ومتابعة الفريق من مساحة عمل واحدة.',
     addClient: 'إضافة عميل', newDeal: 'صفقة جديدة', pipeline: 'مسار الصفقات', pipelineHint: 'اسحب البطاقات لتحديث مرحلة العلاقة.',
+    addedBy: 'أُضيف بواسطة', legacyClient: 'عميل قديم', unknownCreator: 'المنشئ غير معروف',
     lead: 'عميل محتمل', contact: 'التأهيل', presentation: 'العرض التقديمي', discussion: 'المناقشة', negotiation: 'التفاوض', won: 'مكتسبة', lost: 'مفقودة',
     noDeals: 'لا توجد صفقات في هذه المرحلة', tasks: 'المهام المعينة لي', interactions: 'سجلات تفاعل العملاء',
     assignments: 'تعيينات الموظفين', analytics: 'تحليلات العملاء الرئيسية', due: 'الاستحقاق', linkedClient: 'العميل',
@@ -79,6 +81,19 @@ function EmployeeName({ profile, lang }) {
     {profile?.avatar_url ? <img className="tw-h-6 tw-w-6 tw-flex-none tw-rounded-full tw-object-cover" src={profile.avatar_url} alt="" /> : <Users size={14} className="tw-flex-none tw-text-blue-600" />}
     <span className="tw-break-words tw-text-start tw-leading-4">{name}</span>
   </span>;
+}
+
+function ClientCreatorBadge({ client, lang }) {
+  if (!client) return null;
+  const text = COPY[lang];
+  const name = localizedEmployeeName(client.created_by_employee, lang);
+  const hasRecordedAttribution = Object.prototype.hasOwnProperty.call(client, 'created_by');
+  const label = name
+    ? `${text.addedBy} ${name}`
+    : hasRecordedAttribution && !client.created_by
+      ? text.legacyClient
+      : text.unknownCreator;
+  return <span className="crm-client-creator-tag" dir="auto">{label}</span>;
 }
 
 function Metric({ icon: Icon, label, value, tone }) {
@@ -171,7 +186,7 @@ function DealCard({ deal, lang, canOpenDetails, canDeleteDeals, canViewFinancial
     <div className="tw-flex tw-items-start tw-gap-2">
       <GripVertical size={16} className="tw-mt-0.5 tw-flex-none tw-cursor-grab tw-text-slate-300 group-hover:tw-text-blue-400" />
       <div className="tw-min-w-0 tw-flex-1">
-        <div className="tw-flex tw-items-start tw-justify-between tw-gap-2"><h4 className="tw-m-0 tw-line-clamp-2 tw-text-sm tw-font-extrabold tw-leading-5 tw-text-slate-900">{clientName}</h4></div>
+        <div className="tw-flex tw-items-start tw-justify-between tw-gap-2"><div className="tw-grid tw-min-w-0 tw-gap-1"><h4 className="tw-m-0 tw-line-clamp-2 tw-text-sm tw-font-extrabold tw-leading-5 tw-text-slate-900">{clientName}</h4><ClientCreatorBadge client={deal.crm_clients} lang={lang} /></div></div>
         <p className="tw-mb-3 tw-mt-1.5 tw-line-clamp-2 tw-min-h-9 tw-text-xs tw-leading-[18px] tw-text-slate-500">{details}</p>
         {workflowBadge && <span className={`tw-mb-2 tw-inline-flex tw-rounded-full tw-px-2 tw-py-1 tw-text-[9px] tw-font-black ${workflowBadge.classes}`}>{workflowBadge.label}</span>}
         <div className="tw-flex tw-items-center tw-justify-between tw-gap-2 tw-border-t tw-border-slate-100 tw-pt-3">

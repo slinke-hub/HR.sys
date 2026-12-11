@@ -182,3 +182,25 @@
   display: block;
   background: linear-gradient(180deg, var(--chart-series-1), var(--chart-series-2));
 }
+
+.crm-client-creator-tag {
+  display: inline-flex;
+  align-items: center;
+  width: fit-content;
+  max-width: 100%;
+  border: 1px solid color-mix(in srgb, var(--brand-primary) 24%, transparent);
+  border-radius: 999px;
+  padding: 0.2rem 0.55rem;
+  background: linear-gradient(115deg, var(--brand-primary-soft), var(--info-soft));
+  color: var(--brand-primary);
+  box-shadow: 0 2px 8px color-mix(in srgb, var(--brand-primary) 10%, transparent);
+  font-size: 0.7rem;
+  font-weight: 700;
+  line-height: 1.35;
+  text-align: start;
+  unicode-bidi: plaintext;
+}
+
+.crm-client-creator-detail {
+  margin: 0 0 1rem;
+}
