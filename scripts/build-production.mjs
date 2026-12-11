@@ -8,6 +8,7 @@ const productionRef = 'bbbetcdioiaozdjkvwxu';
 const stagingRef = 'jcfyyxsuspukcmybyhjj';
 const productionOrigin = `https://${productionRef}.supabase.co`;
 const stagingOrigin = `https://${stagingRef}.supabase.co`;
+const stagingStorageOrigin = `https://${stagingRef}.storage.supabase.co`;
 const assetDirectories = ['css', 'images', 'js', 'templates'];
 const rootFiles = ['index.html', 'manifest.json', 'offline.html', 'sw.js'];
 
@@ -38,7 +39,8 @@ const cspMatch = sourceIndex.match(cspMetaPattern);
 if (!cspMatch) throw new Error('Content-Security-Policy meta tag was not found.');
 const productionCsp = cspMatch[2]
   .replaceAll(` ${stagingOrigin}`, '')
-  .replaceAll(` wss://${stagingRef}.supabase.co`, '');
+  .replaceAll(` wss://${stagingRef}.supabase.co`, '')
+  .replaceAll(` ${stagingStorageOrigin}`, '');
 if (productionCsp.includes(stagingRef)) throw new Error('Staging project reference remains in the production CSP.');
 if (!productionCsp.includes(productionOrigin)) throw new Error('Production Supabase origin is missing from the production CSP.');
 const productionIndex = sourceIndex

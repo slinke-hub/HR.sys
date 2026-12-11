@@ -6,6 +6,7 @@ const stagingRef = 'jcfyyxsuspukcmybyhjj';
 const productionRef = 'bbbetcdioiaozdjkvwxu';
 const productionOrigin = `https://${productionRef}.supabase.co`;
 const stagingOrigin = `https://${stagingRef}.supabase.co`;
+const productionStorageOrigin = `https://${productionRef}.storage.supabase.co`;
 const projectRoot = resolve(import.meta.dirname, '..');
 const outputRoot = resolveBuildOutput(projectRoot, 'www');
 
@@ -42,7 +43,8 @@ const cspMatch = sourceIndex.match(cspMetaPattern);
 if (!cspMatch) throw new Error('Content-Security-Policy meta tag was not found.');
 const stagingCsp = cspMatch[2]
   .replaceAll(` ${productionOrigin}`, '')
-  .replaceAll(` wss://${productionRef}.supabase.co`, '');
+  .replaceAll(` wss://${productionRef}.supabase.co`, '')
+  .replaceAll(` ${productionStorageOrigin}`, '');
 if (stagingCsp.includes(productionRef) || !stagingCsp.includes(stagingOrigin)) {
   throw new Error('Preview CSP failed the staging-only target check.');
 }
