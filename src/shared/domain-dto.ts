@@ -2,6 +2,7 @@ import type {
   ActivityRecord,
   AuthoritativeProjectDto,
   Client,
+  ClientGrowthScoreboardDto,
   Deal,
   FileAttachment,
   Notification,
@@ -127,6 +128,50 @@ export const toClientDto = (client: Partial<Client> | null | undefined) => clien
   email: client.email ?? null,
   phone: client.phone ?? null,
 }) : null;
+
+export const toClientGrowthScoreboardDto = (
+  value: Partial<ClientGrowthScoreboardDto> | null | undefined,
+): ClientGrowthScoreboardDto | null => {
+  if (!value) return null;
+  const count = (input: unknown) => Number.isFinite(Number(input)) ? Math.max(0, Number(input)) : 0;
+  return {
+    period_start: String(value.period_start || ''),
+    period_end: String(value.period_end || ''),
+    previous_period_start: String(value.previous_period_start || ''),
+    previous_period_end: String(value.previous_period_end || ''),
+    attribution_tracking_started_at: String(value.attribution_tracking_started_at || ''),
+    current_period_attribution_complete: value.current_period_attribution_complete === true,
+    previous_period_attribution_complete: value.previous_period_attribution_complete === true,
+    selected_period_complete: value.selected_period_complete === true,
+    comparison_available: value.comparison_available === true,
+    new_clients: count(value.new_clients),
+    previous_new_clients: value.comparison_available === true ? count(value.previous_new_clients) : null,
+    change: value.comparison_available === true && Number.isFinite(Number(value.change)) ? Number(value.change) : null,
+    verified_clients: value.verified_metric_available === true && Number.isFinite(Number(value.verified_clients))
+      ? count(value.verified_clients)
+      : null,
+    verified_metric_available: value.verified_metric_available === true,
+    teams: Array.isArray(value.teams) ? value.teams.map(team => ({
+      id: String(team.id || ''),
+      name: String(team.name || ''),
+      name_ar: team.name_ar ?? null,
+    })).filter(team => team.id) : [],
+    employees: Array.isArray(value.employees) ? value.employees.map(employee => ({
+      employee_id: String(employee.employee_id || ''),
+      full_name: employee.full_name ?? null,
+      display_name_ar: employee.display_name_ar ?? null,
+      department_id: employee.department_id ?? null,
+      department_name: employee.department_name ?? null,
+      department_name_ar: employee.department_name_ar ?? null,
+      new_clients: count(employee.new_clients),
+      previous_new_clients: value.comparison_available === true ? count(employee.previous_new_clients) : null,
+      change: value.comparison_available === true && Number.isFinite(Number(employee.change)) ? Number(employee.change) : null,
+      verified_clients: value.verified_metric_available === true && Number.isFinite(Number(employee.verified_clients))
+        ? count(employee.verified_clients)
+        : null,
+    })).filter(employee => employee.employee_id) : [],
+  };
+};
 
 export const toEmployeeDto = (profile: Partial<UserProfile> | null | undefined) => profile ? ({
   id: profile.id,

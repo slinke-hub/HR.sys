@@ -375,6 +375,11 @@ function applyBusinessFinancialVisibility(container = document) {
 }
 window.canCurrentUserViewBusinessFinancials = canCurrentUserViewBusinessFinancials;
 const isTaskAdmin = () => isAdminRole(currentUserRole);
+const canCurrentUserViewClientGrowthScoreboard = () => {
+    const roles = [currentUserRole, currentUserProfile?.role, currentUserProfile?.job_title].map(normalizeAccessValue);
+    return roles.some(isAdminRole) || roles.includes('HR MANAGER');
+};
+window.canCurrentUserViewClientGrowthScoreboard = canCurrentUserViewClientGrowthScoreboard;
 const canAssignTasksCompanyWide = () => isTaskAdmin() || isExecutiveAdminProfile();
 const getTaskAssignmentDirectory = () => {
     const cachedUsers = Array.isArray(window.taskAllUsersCache) ? window.taskAllUsersCache : [];
@@ -14865,6 +14870,8 @@ window.showDepartmentCatalogModal = departmentName => {
 async function renderClients() {
     const clients = await db.fetchClients();
     const isMq25 = currentUser && currentUser.emp_index == 25;
+    const canViewGrowthScoreboard = canCurrentUserViewClientGrowthScoreboard();
+    const currentMonth = getClientGrowthRiyadhMonth();
 
     let tableRows = clients.length ? clients.map(c => `
         <tr id="client-row-${c.id}">
@@ -14893,7 +14900,15 @@ async function renderClients() {
                 <button class="btn btn-primary" onclick="showCRMClientModal()"><i data-lucide="plus"></i> ${t('ui_new_client') || 'New Client'}</button>
             </div>
         </div>
-        
+
+        <div class="client-workspace-tabs" role="tablist" aria-label="${escapeHTML(t('crm_clients_tabs') || 'Client views')}">
+            <button type="button" class="client-workspace-tab active" id="clientDirectoryTab" role="tab" aria-selected="true" aria-controls="clientDirectoryPanel" onclick="window.switchClientWorkspaceTab('directory', this)">${escapeHTML(t('crm_client_directory_tab') || 'Client directory')}</button>
+            ${canViewGrowthScoreboard ? `
+            <button type="button" class="client-workspace-tab" id="clientGrowthTab" role="tab" aria-selected="false" aria-controls="clientGrowthPanel" onclick="window.switchClientWorkspaceTab('growth', this)">${escapeHTML(t('crm_growth_scoreboard_tab') || 'Growth scoreboard')}</button>
+            ` : ''}
+        </div>
+
+        <section class="client-workspace-panel" id="clientDirectoryPanel" role="tabpanel" aria-labelledby="clientDirectoryTab">
         <div class="card">
             <div class="table-responsive">
                 <table class="data-table">
@@ -14913,8 +14928,192 @@ async function renderClients() {
                 </table>
             </div>
         </div>
+        </section>
+
+        ${canViewGrowthScoreboard ? `<section class="client-workspace-panel" id="clientGrowthPanel" role="tabpanel" aria-labelledby="clientGrowthTab" hidden>
+            <div class="client-growth-toolbar card">
+                <label class="form-group">
+                    <span class="form-label">${escapeHTML(t('crm_growth_period') || 'Period')}</span>
+                    <input class="form-control" type="month" id="clientGrowthPeriod" value="${escapeHTML(currentMonth)}" onchange="window.loadClientGrowthScoreboard()">
+                </label>
+                <label class="form-group">
+                    <span class="form-label">${escapeHTML(t('crm_growth_team') || 'Team')}</span>
+                    <select class="form-control" id="clientGrowthTeam" onchange="window.loadClientGrowthScoreboard()">
+                        <option value="">${escapeHTML(t('crm_growth_all_teams') || 'All teams')}</option>
+                    </select>
+                </label>
+            </div>
+            <div id="clientGrowthState" class="client-growth-state" role="status" aria-live="polite"></div>
+            <div id="clientGrowthContent" hidden></div>
+        </section>` : ''}
     `;
 }
+
+function getClientGrowthRiyadhMonth(now = new Date()) {
+    const parts = new Intl.DateTimeFormat('en-CA', {
+        timeZone: 'Asia/Riyadh', year: 'numeric', month: '2-digit'
+    }).formatToParts(now);
+    const values = Object.fromEntries(parts.map(part => [part.type, part.value]));
+    return `${values.year}-${values.month}`;
+}
+
+function getClientGrowthPeriodBounds(monthValue) {
+    const match = /^(\d{4})-(0[1-9]|1[0-2])$/.exec(String(monthValue || ''));
+    const [year, month] = match ? [Number(match[1]), Number(match[2])] : getClientGrowthRiyadhMonth().split('-').map(Number);
+    const nextMonth = month === 12 ? { year: year + 1, month: 1 } : { year, month: month + 1 };
+    const pad = value => String(value).padStart(2, '0');
+    return {
+        start: `${year}-${pad(month)}-01T00:00:00+03:00`,
+        end: `${nextMonth.year}-${pad(nextMonth.month)}-01T00:00:00+03:00`
+    };
+}
+
+window.switchClientWorkspaceTab = function (tab, button) {
+    const directory = document.getElementById('clientDirectoryPanel');
+    const growth = document.getElementById('clientGrowthPanel');
+    const directoryTab = document.getElementById('clientDirectoryTab');
+    const growthTab = document.getElementById('clientGrowthTab');
+    if (!directory || !directoryTab) return;
+    if (tab === 'directory') {
+        directory.hidden = false;
+        directoryTab.classList.add('active');
+        directoryTab.setAttribute('aria-selected', 'true');
+        if (growth && growthTab) {
+            growth.hidden = true;
+            growthTab.classList.remove('active');
+            growthTab.setAttribute('aria-selected', 'false');
+        }
+        (button || directoryTab).focus?.();
+        return;
+    }
+    if (tab !== 'growth' || !canCurrentUserViewClientGrowthScoreboard() || !growth || !growthTab) return;
+    directory.hidden = true;
+    growth.hidden = false;
+    directoryTab.classList.remove('active');
+    growthTab.classList.add('active');
+    directoryTab.setAttribute('aria-selected', 'false');
+    growthTab.setAttribute('aria-selected', 'true');
+    (button || growthTab).focus?.();
+    window.loadClientGrowthScoreboard();
+};
+
+window.loadClientGrowthScoreboard = async function () {
+    if (!canCurrentUserViewClientGrowthScoreboard()) return;
+    const state = document.getElementById('clientGrowthState');
+    const content = document.getElementById('clientGrowthContent');
+    const periodInput = document.getElementById('clientGrowthPeriod');
+    const teamSelect = document.getElementById('clientGrowthTeam');
+    if (!state || !content || !periodInput || !teamSelect) return;
+
+    const text = (key, fallback) => t(key) || fallback;
+    const period = getClientGrowthPeriodBounds(periodInput.value);
+    state.hidden = false;
+    state.className = 'client-growth-state is-loading';
+    state.textContent = text('crm_growth_loading', 'Loading client growth data…');
+    content.hidden = true;
+
+    const result = await db.fetchClientGrowthScoreboard(period.start, period.end, teamSelect.value || null);
+    if (!result?.success || !result.data) {
+        console.warn('Client growth scoreboard could not be loaded:', result?.error?.message || result?.error || 'Unknown error');
+        state.className = 'client-growth-state is-error';
+        state.textContent = text('crm_growth_error', 'Client growth data could not be loaded. Please try again.');
+        return;
+    }
+
+    const data = result.data;
+    const previousSelection = teamSelect.value;
+    const teams = Array.isArray(data.teams) ? data.teams : [];
+    teamSelect.innerHTML = `<option value="">${escapeHTML(text('crm_growth_all_teams', 'All teams'))}</option>${teams.map(team => {
+        const label = currentLang === 'ar' ? (team.name_ar || team.name) : team.name;
+        return `<option value="${escapeHTML(team.id)}">${escapeHTML(label || '')}</option>`;
+    }).join('')}`;
+    if (teams.some(team => String(team.id) === previousSelection)) teamSelect.value = previousSelection;
+
+    const locale = currentLang === 'ar' ? 'ar-SA-u-ca-gregory' : 'en';
+    const dateLabel = value => {
+        const date = new Date(value);
+        return Number.isNaN(date.getTime()) ? '' : new Intl.DateTimeFormat(locale, {
+            timeZone: 'Asia/Riyadh', month: 'long', year: 'numeric'
+        }).format(date);
+    };
+    const trackingDateLabel = value => {
+        const date = new Date(value);
+        return Number.isNaN(date.getTime()) ? '' : new Intl.DateTimeFormat(locale, {
+            timeZone: 'Asia/Riyadh', dateStyle: 'medium'
+        }).format(date);
+    };
+    const signed = value => value == null ? '—' : Number(value) > 0 ? `+${Number(value)}` : Number(value) < 0 ? `−${Math.abs(Number(value))}` : '0';
+    const employees = Array.isArray(data.employees) ? [...data.employees] : [];
+    const sortName = employee => currentLang === 'ar'
+        ? (employee.display_name_ar || employee.full_name || '')
+        : (employee.full_name || '');
+    const ordered = employees.sort((a, b) => Number(b.new_clients || 0) - Number(a.new_clients || 0)
+        || String(sortName(a)).localeCompare(String(sortName(b)), currentLang === 'ar' ? 'ar' : 'en')
+        || String(a.employee_id).localeCompare(String(b.employee_id)));
+    let rank = 0;
+    let lastCount = null;
+    const rows = ordered.map((employee, index) => {
+        const newCount = Number(employee.new_clients || 0);
+        if (newCount !== lastCount) rank = index + 1;
+        lastCount = newCount;
+        const employeeName = window.formatEmployeeName(employee) || employee.full_name || '—';
+        const delta = data.comparison_available === true ? Number(employee.change || 0) : null;
+        return `<tr>
+            <td class="client-growth-rank">${rank}</td>
+            <th scope="row">${escapeHTML(employeeName)}</th>
+            <td>${newCount}</td>
+            <td><span class="client-growth-unavailable" aria-label="${escapeHTML(text('crm_growth_verified_unavailable', 'Verification definition is not configured'))}">—</span></td>
+            <td><span class="client-growth-change ${delta > 0 ? 'is-positive' : delta < 0 ? 'is-negative' : ''}">${escapeHTML(signed(delta))}</span></td>
+        </tr>`;
+    }).join('');
+    const comparisonAvailable = data.comparison_available === true;
+    const summaryChange = comparisonAvailable ? Number(data.change || 0) : null;
+    const hasPeriodRecords = ordered.some(employee => Number(employee.new_clients || 0) > 0 || Number(employee.previous_new_clients || 0) > 0);
+    const emptyMessage = ordered.length === 0
+        ? text('crm_growth_no_employees', 'No employees are available in this team.')
+        : text('crm_growth_no_records', 'No attributed client records were found for these periods.');
+    const tableEmpty = !ordered.length || !hasPeriodRecords
+        ? `<tr><td colspan="5"><div class="client-growth-empty"><i data-lucide="users-round" aria-hidden="true"></i><strong>${escapeHTML(emptyMessage)}</strong></div></td></tr>`
+        : rows;
+    const historyNotes = [];
+    if (data.current_period_attribution_complete !== true) {
+        const beforeTracking = new Date(data.period_end) <= new Date(data.attribution_tracking_started_at);
+        historyNotes.push(`${text(beforeTracking ? 'crm_growth_tracking_before_period' : 'crm_growth_tracking_within_period', beforeTracking
+            ? 'Creator tracking began after this period; historical records have no reliable creator attribution.'
+            : 'Creator tracking began during this period; earlier records are excluded.')}${trackingDateLabel(data.attribution_tracking_started_at) ? ` (${trackingDateLabel(data.attribution_tracking_started_at)})` : ''}`);
+    }
+    if (data.selected_period_complete !== true) {
+        historyNotes.push(text('crm_growth_period_in_progress', 'The selected month has not ended. Period change will be available after it closes.'));
+    } else if (!comparisonAvailable) {
+        historyNotes.push(text('crm_growth_comparison_unavailable', 'Change from the previous period is unavailable until creator tracking covers both full periods.'));
+    }
+
+    content.innerHTML = `
+        <div class="client-growth-summary">
+            <article class="card client-growth-metric"><span>${escapeHTML(text('crm_growth_new_clients', 'New clients'))}</span><strong>${Number(data.new_clients || 0)}</strong><small>${escapeHTML(dateLabel(data.period_start))} · ${escapeHTML(text('crm_growth_attributed_only', 'Known creators only'))}</small></article>
+            <article class="card client-growth-metric"><span>${escapeHTML(text('crm_growth_verified_clients', 'Verified clients'))}</span><strong>—</strong><small>${escapeHTML(text('crm_growth_verified_unavailable', 'Verification definition is not configured'))}</small></article>
+            <article class="card client-growth-metric"><span>${escapeHTML(text('crm_growth_period_change', 'Change from previous period'))}</span><strong class="client-growth-change ${summaryChange > 0 ? 'is-positive' : summaryChange < 0 ? 'is-negative' : ''}">${escapeHTML(signed(summaryChange))}</strong><small>${escapeHTML(text('crm_growth_previous_period', 'Previous period'))}: ${comparisonAvailable ? Number(data.previous_new_clients || 0) : '—'} · ${escapeHTML(dateLabel(data.previous_period_start))}</small></article>
+        </div>
+        <div class="client-growth-definition-notes">
+            <p><i data-lucide="info" aria-hidden="true"></i>${escapeHTML(text('crm_growth_attribution_note', 'Records without a reliably recorded creator are excluded from employee rankings.'))}</p>
+            <p><i data-lucide="list-checks" aria-hidden="true"></i>${escapeHTML(text('crm_growth_record_count_note', 'Counts are client records. No duplicate or incomplete-client rule is configured, so records are not filtered for either condition.'))}</p>
+            <p><i data-lucide="badge-help" aria-hidden="true"></i>${escapeHTML(text('crm_growth_verification_note', 'Verified-client counts will appear after HR defines an authoritative verification rule.'))}</p>
+            ${historyNotes.map(note => `<p><i data-lucide="clock-3" aria-hidden="true"></i>${escapeHTML(note)}</p>`).join('')}
+        </div>
+        <div class="card client-growth-table-card">
+            <div class="client-growth-table-heading"><div><h2>${escapeHTML(text('crm_growth_ranked_title', 'Employee ranking'))}</h2><p>${escapeHTML(text('crm_growth_rank_help', 'Ties share a rank; employees with the same count are listed alphabetically. Change is the count difference from the previous period.'))}</p></div></div>
+            <div class="table-responsive"><table class="data-table client-growth-table"><thead><tr>
+                <th scope="col">${escapeHTML(text('crm_growth_rank', 'Rank'))}</th>
+                <th scope="col">${escapeHTML(text('crm_growth_employee', 'Employee'))}</th>
+                <th scope="col">${escapeHTML(text('crm_growth_new_clients', 'New clients'))}</th>
+                <th scope="col">${escapeHTML(text('crm_growth_verified_clients', 'Verified clients'))}</th>
+                <th scope="col">${escapeHTML(text('crm_growth_change', 'Change'))}</th>
+            </tr></thead><tbody>${tableEmpty}</tbody></table></div>
+        </div>`;
+    state.hidden = true;
+    content.hidden = false;
+    lucide.createIcons({ attrs: { 'aria-hidden': 'true' } });
+};
 
 function renderCrmClientCreatorBadge(client) {
     const formattedName = window.formatEmployeeName?.(client?.created_by_employee) || '';

@@ -3911,6 +3911,21 @@ const db = {
             return [];
         }
     },
+    async fetchClientGrowthScoreboard(periodStart, periodEnd, departmentId = null) {
+        if (!supabaseClient) return { success: false, error: new Error('Database connection is unavailable.') };
+        try {
+            const { data, error } = await supabaseClient.rpc('get_crm_client_growth_scoreboard', {
+                p_period_start: periodStart,
+                p_period_end: periodEnd,
+                p_department_id: departmentId || null
+            });
+            if (error) throw error;
+            return { success: true, data: applyI18nGetters(data) };
+        } catch (error) {
+            console.error('fetchClientGrowthScoreboard Error:', error);
+            return { success: false, error };
+        }
+    },
     async fetchContractDocument(documentId) {
         if (!supabaseClient || !documentId) return null;
         try {
