@@ -104,6 +104,11 @@
             list: search => db.fetchClients(search || ''),
             search: search => db.fetchClients(search || ''),
             details: id => db.fetchClientDetails(requireId(id, 'Client')),
+            growthScoreboard: (periodStart, periodEnd, departmentId) => db.fetchClientGrowthScoreboard(
+                requireId(periodStart, 'Period start'),
+                requireId(periodEnd, 'Period end'),
+                departmentId ? requireId(departmentId, 'Team') : null
+            ),
             create: payload => db.createClient(payload || {}),
             update: (id, payload) => db.updateClient(requireId(id, 'Client'), payload || {}),
             delete: id => db.deleteClient(requireId(id, 'Client')),

@@ -1,6 +1,7 @@
 import type {
   Client,
   ClientDetailsDto,
+  ClientGrowthScoreboardDto,
   Deal,
   AuthoritativeProjectDto,
   ServiceResult,
@@ -99,6 +100,7 @@ export interface HrDomainAdapter {
   fetchProjectOperationalSummary?: (id: string) => Promise<ServiceResult<ProjectOperationalSummary>>;
   fetchProjectCompletionReadiness?: (id: string) => Promise<ServiceResult<ProjectCompletionReadiness>>;
   fetchClients?: (search?: string) => Promise<Client[]>;
+  fetchClientGrowthScoreboard?: (periodStart: string, periodEnd: string, departmentId?: string | null) => Promise<ServiceResult<ClientGrowthScoreboardDto>>;
   fetchClientDetails?: (id: string) => Promise<ClientDetailsDto | null>;
   createClient?: (payload: Record<string, unknown>) => Promise<ServiceResult<Client>>;
   updateClient?: (id: string, payload: Record<string, unknown>) => Promise<ServiceResult<Client>>;
@@ -221,6 +223,12 @@ export const createHrDomainServices = (adapter: HrDomainAdapter) => ({
     list: (search = '') => requireAdapter(adapter, 'fetchClients')(String(search || '').trim()),
     search: (search = '') => requireAdapter(adapter, 'fetchClients')(String(search || '').trim()),
     details: (id: string) => requireAdapter(adapter, 'fetchClientDetails')(requireId(id, 'Client')),
+    growthScoreboard: (periodStart: string, periodEnd: string, departmentId?: string | null) =>
+      requireAdapter(adapter, 'fetchClientGrowthScoreboard')(
+        requireId(periodStart, 'Period start'),
+        requireId(periodEnd, 'Period end'),
+        departmentId ? requireId(departmentId, 'Team') : null,
+      ),
     create: (payload: Record<string, unknown>) => requireAdapter(adapter, 'createClient')(payload || {}),
     update: (id: string, payload: Record<string, unknown>) => requireAdapter(adapter, 'updateClient')(requireId(id, 'Client'), payload || {}),
     delete: (id: string) => requireAdapter(adapter, 'deleteClient')(requireId(id, 'Client')),

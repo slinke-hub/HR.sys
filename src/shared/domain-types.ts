@@ -119,6 +119,46 @@ export interface Client {
   phone?: string | null;
 }
 
+export interface ClientGrowthScoreboardTeam {
+  id: string;
+  name: string;
+  name_ar?: string | null;
+}
+
+export interface ClientGrowthScoreboardEmployee {
+  employee_id: string;
+  full_name?: string | null;
+  display_name_ar?: string | null;
+  department_id?: string | null;
+  department_name?: string | null;
+  department_name_ar?: string | null;
+  new_clients: number;
+  previous_new_clients: number | null;
+  change: number | null;
+  /** Null until HR defines and configures an authoritative verification rule. */
+  verified_clients: number | null;
+}
+
+export interface ClientGrowthScoreboardDto {
+  period_start: string;
+  period_end: string;
+  previous_period_start: string;
+  previous_period_end: string;
+  attribution_tracking_started_at: string;
+  current_period_attribution_complete: boolean;
+  previous_period_attribution_complete: boolean;
+  selected_period_complete: boolean;
+  comparison_available: boolean;
+  new_clients: number;
+  previous_new_clients: number | null;
+  change: number | null;
+  /** Null until HR defines and configures an authoritative verification rule. */
+  verified_clients: number | null;
+  verified_metric_available: boolean;
+  teams: ClientGrowthScoreboardTeam[];
+  employees: ClientGrowthScoreboardEmployee[];
+}
+
 export interface TaskComment {
   id: string;
   task_id: string;
