@@ -38,6 +38,7 @@ function renderRuntimeIndicator() {
 renderRuntimeIndicator();
 
 const SUPABASE_REQUEST_TIMEOUT_MS = 10000;
+const SUPABASE_STORAGE_REQUEST_TIMEOUT_MS = 120000;
 const SUPABASE_CONNECTIVITY_TIMEOUT_MS = 1800;
 let supabaseNetworkAvailable = true;
 let supabaseNetworkFailureAt = 0;
@@ -73,7 +74,15 @@ function isSupabaseNetworkError(error) {
 
 function fetchSupabaseWithTimeout(input, init = {}) {
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), SUPABASE_REQUEST_TIMEOUT_MS);
+    const requestUrl = typeof input === 'string' ? input : input?.url || '';
+    let isStorageRequest = false;
+    try {
+        isStorageRequest = new URL(requestUrl, SUPABASE_URL).pathname.startsWith('/storage/v1/object/');
+    } catch (_) {
+        isStorageRequest = false;
+    }
+    const timeoutMs = isStorageRequest ? SUPABASE_STORAGE_REQUEST_TIMEOUT_MS : SUPABASE_REQUEST_TIMEOUT_MS;
+    const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
     const upstreamSignal = init.signal;
     const abortFromUpstream = () => controller.abort(upstreamSignal.reason);
     if (upstreamSignal) {
@@ -179,6 +188,12 @@ const ALLOWED_STORAGE_MIME_TYPES = new Set([
     'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
     'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
 ]);
+const CRM_PRESENTATION_MIME_TYPES = new Set([
+    'application/pdf',
+    'application/vnd.ms-excel',
+    'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    'image/jpeg'
+]);
 const signedStorageUrlCache = new Map();
 const isMissingRpcError = error => {
     const code = String(error?.code || '');
@@ -209,7 +224,20 @@ function parseStorageReference(value) {
     }
 }
 
-function validateStorageUploadFile(file, label = 'Attachment') {
+function getStorageUploadMimeType(file) {
+    const type = String(file?.type || '').trim().toLowerCase();
+    if (type && type !== 'application/octet-stream') return type;
+    const extension = String(file?.name || '').match(/\.([a-z0-9]+)$/i)?.[1]?.toLowerCase() || '';
+    return ({
+        pdf: 'application/pdf',
+        jpg: 'image/jpeg',
+        jpeg: 'image/jpeg',
+        xls: 'application/vnd.ms-excel',
+        xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+    })[extension] || type;
+}
+
+function validateStorageUploadFile(file, label = 'Attachment', additionalAllowedMimeTypes = []) {
     if (!file) return new Error(`${label} is required.`);
     const size = Number(file.size);
     if (Number.isFinite(size) && (size < 0 || size > MAX_STORAGE_UPLOAD_BYTES)) {
@@ -219,8 +247,8 @@ function validateStorageUploadFile(file, label = 'Attachment') {
     if (/\.(exe|com|bat|cmd|scr|js|vbs|ps1|sh|dll)(\.|$)/i.test(name)) {
         return new Error('Executable attachments are not allowed.');
     }
-    const type = String(file.type || '').toLowerCase();
-    if (type && !ALLOWED_STORAGE_MIME_TYPES.has(type)) {
+    const type = getStorageUploadMimeType(file);
+    if (type && !ALLOWED_STORAGE_MIME_TYPES.has(type) && !additionalAllowedMimeTypes.includes(type)) {
         return new Error('This file type is not allowed.');
     }
     return null;
@@ -4516,13 +4544,17 @@ const db = {
             const rows = [];
             for (const entry of entries || []) {
                 if (!entry?.file || !replacementCategories.includes(String(entry.category || '').toUpperCase())) continue;
-                const validationError = validateStorageUploadFile(entry.file, 'Deal attachment');
+                const validationError = validateStorageUploadFile(entry.file, 'Deal attachment', [...CRM_PRESENTATION_MIME_TYPES]);
                 if (validationError) throw validationError;
+                const fileType = getStorageUploadMimeType(entry.file);
+                if (!CRM_PRESENTATION_MIME_TYPES.has(fileType)) {
+                    throw new Error('Quote and proposal files must be PDF, Excel, or JPEG.');
+                }
                 const safeName = String(entry.file.name || 'file').replace(/[^a-zA-Z0-9._-]/g, '_');
                 const path = `${dealId}/${Date.now()}-${crypto.randomUUID()}-${safeName}`;
                 const { error: uploadError } = await supabaseClient.storage
                     .from('crm-deal-files')
-                    .upload(path, entry.file, { upsert: false });
+                    .upload(path, entry.file, { upsert: false, contentType: fileType });
                 if (uploadError) throw uploadError;
                 uploadedPaths.push(path);
                 rows.push({
@@ -4530,7 +4562,7 @@ const db = {
                     category: String(entry.category || '').toUpperCase(),
                     file_name: entry.file.name,
                     file_url: createStorageReference('crm-deal-files', path),
-                    file_type: entry.file.type || null,
+                    file_type: fileType,
                     file_size: Number(entry.file.size) || null,
                     description: entry.description || null,
                     uploaded_by: userId,

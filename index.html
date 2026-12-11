@@ -261,7 +261,10 @@
                         <option value="Facebook" data-i18n="crm_source_facebook">Facebook</option>
                         <option value="LinkedIn" data-i18n="crm_source_linkedin">LinkedIn</option>
                         <option value="Indeed" data-i18n="crm_source_indeed">Indeed</option>
-                        <option value="Through old client" data-i18n="crm_source_old_client">Through old client</option>
+                        <option value="Tweeter" data-i18n="crm_source_tweeter">Tweeter</option>
+                        <option value="YouTube" data-i18n="crm_source_youtube">YouTube</option>
+                        <option value="Old client" data-i18n="crm_source_old_client">Old client</option>
+                        <option value="Through old client" data-i18n="crm_source_old_client_legacy">Through old client</option>
                         <option value="Muqam website" data-i18n="crm_source_muqam_website">Muqam website</option>
                     </select>
                 </div>
@@ -289,7 +292,7 @@
                     </div>
                     <div class="form-group" style="margin-bottom: 0;">
                         <label class="form-label"><i data-lucide="building-2" style="width: 14px; height: 14px; margin-right: 4px; vertical-align: middle;"></i> <span data-i18n="crm_client">Client</span> *</label>
-                        <select id="crmDealClient" class="form-control" required></select>
+                        <select id="crmDealClient" class="form-control" required onchange="syncCrmDealLeadSourceFromClient(this)"></select>
                     </div>
                 </div>
                 <div class="dashboard-grid" style="grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 1rem; margin-bottom: 1rem;">
@@ -324,7 +327,20 @@
                     </div>
                     <div class="form-group" style="margin-bottom: 0;">
                         <label class="form-label"><i data-lucide="rss" style="width: 14px; height: 14px; margin-right: 4px; vertical-align: middle;"></i> <span data-i18n="crm_heard_from">Heard About Us From</span></label>
-                        <input type="text" id="crmDealLeadSource" class="form-control">
+                        <select id="crmDealLeadSource" class="form-control">
+                            <option value="" data-i18n="crm_select_lead_source">Select a source...</option>
+                            <option value="WhatsApp" data-i18n="crm_source_whatsapp">WhatsApp</option>
+                            <option value="Social media" data-i18n="crm_source_social_media">Social media</option>
+                            <option value="TikTok" data-i18n="crm_source_tiktok">TikTok</option>
+                            <option value="Instagram" data-i18n="crm_source_instagram">Instagram</option>
+                            <option value="Facebook" data-i18n="crm_source_facebook">Facebook</option>
+                            <option value="LinkedIn" data-i18n="crm_source_linkedin">LinkedIn</option>
+                            <option value="Indeed" data-i18n="crm_source_indeed">Indeed</option>
+                            <option value="Tweeter" data-i18n="crm_source_tweeter">Tweeter</option>
+                            <option value="Google" data-i18n="crm_source_google">Google</option>
+                            <option value="Old client" data-i18n="crm_source_old_client">Old client</option>
+                            <option value="YouTube" data-i18n="crm_source_youtube">YouTube</option>
+                        </select>
                     </div>
                 </div>
                 <div class="form-group" style="margin-bottom: 1rem;">
@@ -374,17 +390,17 @@
                 <input type="hidden" id="presentationRequestType">
                 <section class="crm-request-file-section">
                     <label class="form-label" for="presentationQuoteFile" data-i18n="crm_quote_document">Quote document *</label>
-                    <input id="presentationQuoteFile" class="form-control" type="file" accept=".pdf,.doc,.docx,.xls,.xlsx,image/*" required>
+                    <input id="presentationQuoteFile" class="form-control" type="file" accept=".pdf,.xls,.xlsx,.jpg,.jpeg,application/pdf,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,image/jpeg" required>
                     <label class="attachment-sharing-choice"><input id="presentationQuoteProjectVisible" type="checkbox"><span data-i18n="attachment_share_project_file">Allow the project assignee to view and download this file</span></label>
                 </section>
                 <section id="presentationProposalSection" class="crm-request-file-section" hidden>
                     <div class="crm-proposal-section-heading">
-                        <label class="form-label" data-i18n="crm_proposal_images">Proposal images *</label>
+                        <label class="form-label" data-i18n="crm_proposal_files">Proposal files *</label>
                     </div>
-                    <small data-i18n="crm_proposal_images_help">Upload one or more images and add a description for each image.</small>
+                    <small data-i18n="crm_proposal_files_help">Upload one or more PDF, Excel, or JPEG files and add a description for each.</small>
                     <div id="presentationProposalDescriptions" class="crm-proposal-description-list"></div>
                     <button id="addProposalImageButton" type="button" class="btn btn-secondary crm-add-proposal-image" aria-controls="presentationProposalDescriptions" onclick="addProposalImageRow()">
-                        <i data-lucide="plus"></i><span data-i18n="crm_add_proposal_image">Add proposal image</span>
+                        <i data-lucide="plus"></i><span data-i18n="crm_add_proposal_file">Add proposal file</span>
                     </button>
                 </section>
                 <button id="sendPresentationApprovalBtn" type="submit" class="btn btn-primary crm-request-submit"><i data-lucide="send"></i><span>Create task</span></button>
@@ -559,11 +575,11 @@
                     </section>
                     <section id="dealProposalUploadSection" class="deal-attachment-upload-section" hidden>
                         <div class="deal-attachment-upload-section-heading">
-                            <h4 data-i18n="crm_proposal_images_title">Proposal images</h4>
+                            <h4 data-i18n="crm_proposal_images_title">Proposal files</h4>
                         </div>
                         <div id="dealProposalUploadRows" class="deal-attachment-upload-rows"></div>
                         <button type="button" class="btn btn-secondary deal-attachment-add-button" aria-controls="dealProposalUploadRows" onclick="addDealProposalUploadRow()">
-                            <i data-lucide="plus"></i><span data-i18n="crm_add_proposal_image">Add proposal image</span>
+                            <i data-lucide="plus"></i><span data-i18n="crm_add_proposal_file">Add proposal file</span>
                         </button>
                     </section>
                     <button id="dealAttachmentUploadButton" class="btn btn-primary deal-attachment-submit" type="submit"><i data-lucide="upload"></i> <span data-i18n="crm_upload_all">Upload files</span></button>
