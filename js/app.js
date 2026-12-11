@@ -4983,7 +4983,14 @@ async function prepareTeamworkTaskDetail(task) {
                     </div>
                 </article>`;
             }).join('')}</div></section>` : ''}
-            ${crmProposalImages.length ? `<section class="task-crm-asset-group"><h4><i data-lucide="images"></i>${taskDetailText('Proposal images', 'صور المقترح')}</h4><div class="task-crm-proposal-gallery">${crmProposalImages.map(file => `<figure><button type="button" data-image-url="${escapeHTML(safeExternalUrl(file.file_url))}" data-image-name="${escapeHTML(file.file_name || '')}" data-image-description="${escapeHTML(file.description || '')}" onclick="openDealImagePreview(this)" aria-label="${escapeHTML(taskDetailText('Open proposal image', 'فتح صورة المقترح'))}"><img src="${escapeHTML(safeExternalUrl(file.file_url))}" alt="${escapeHTML(file.description || file.file_name || taskDetailText('Proposal image', 'صورة المقترح'))}" loading="lazy"></button><figcaption><p>${escapeHTML(file.description || taskDetailText('No description provided.', 'لم تتم إضافة وصف.'))}</p><small>${escapeHTML(file.file_name || '')}</small></figcaption></figure>`).join('')}</div></section>` : ''}
+            ${crmProposalImages.length ? `<section class="task-crm-asset-group"><h4><i data-lucide="files"></i>${taskDetailText('Proposal files', 'ملفات المقترح')}</h4><div class="task-crm-quote-files">${crmProposalImages.map(file => {
+                const url = safeExternalUrl(file.file_url);
+                const name = file.file_name || taskDetailText('Proposal file', 'ملف المقترح');
+                const isJpeg = String(file.file_type || '').toLowerCase() === 'image/jpeg' || /\.(jpe?g)(?:\?|$)/i.test(String(url)) || /\.(jpe?g)$/i.test(String(name));
+                return isJpeg
+                    ? `<figure class="task-crm-proposal-image"><button type="button" data-image-url="${escapeHTML(url)}" data-image-name="${escapeHTML(name)}" data-image-description="${escapeHTML(file.description || '')}" onclick="openDealImagePreview(this)" aria-label="${escapeHTML(taskDetailText('Open proposal image', 'فتح صورة المقترح'))}"><img src="${escapeHTML(url)}" alt="${escapeHTML(file.description || name)}" loading="lazy"></button><figcaption><p>${escapeHTML(file.description || taskDetailText('No description provided.', 'لم تتم إضافة وصف.'))}</p><small>${escapeHTML(name)}</small></figcaption></figure>`
+                    : `<article><i data-lucide="file-spreadsheet"></i><span><strong>${escapeHTML(name)}</strong>${file.description ? `<small>${escapeHTML(file.description)}</small>` : ''}</span><a class="btn btn-secondary btn-sm" href="${escapeHTML(url)}" target="_blank" rel="noopener">${taskDetailText('Open', 'فتح')}</a><button type="button" class="btn btn-secondary btn-sm" data-download-url="${escapeHTML(file.file_url)}" data-file-name="${escapeHTML(name)}" onclick="downloadCrmAttachment(this)">${taskDetailText('Download', 'تنزيل')}</button></article>`;
+            }).join('')}</div></section>` : ''}
         </section>` : '';
         const canUploadFiles = canInteractWithTask(task);
         content.innerHTML = `
@@ -15953,16 +15960,23 @@ function renderDealPresentationAssets(attachments) {
         }).join('')}</div>
     </section>` : '';
     const proposalSection = proposalImages.length ? `<section class="deal-presentation-group deal-presentation-proposal-section">
-        <h4><i data-lucide="images"></i>${escapeHTML(t('crm_uploaded_proposal_images') || 'Proposal images')}</h4>
-        <div class="deal-presentation-gallery">${proposalImages.map(file => `<figure class="deal-presentation-image-card">
-            <button type="button" class="deal-presentation-image-link" data-image-url="${escapeHTML(file.file_url)}" data-image-description="${escapeHTML(file.description || '')}" data-image-name="${escapeHTML(file.file_name || '')}" onclick="openDealImagePreview(this)" aria-label="${escapeHTML(t('crm_open_image') || 'Open image preview')}">
-                <img src="${escapeHTML(file.file_url)}" alt="${escapeHTML(file.description || file.file_name || (t('crm_proposal_image') || 'Proposal image'))}" loading="lazy">
-            </button>
-            <figcaption>
-                <p>${escapeHTML(file.description || (t('crm_no_image_description') || 'No description provided.'))}</p>
-                <small>${escapeHTML(file.file_name || '')}</small>
-            </figcaption>
-        </figure>`).join('')}</div>
+        <h4><i data-lucide="files"></i>${escapeHTML(t('crm_uploaded_proposal_files') || 'Proposal files')}</h4>
+        <div class="deal-presentation-gallery">${proposalImages.map(file => {
+            const isJpeg = String(file.file_type || '').toLowerCase() === 'image/jpeg' || /\.(jpe?g)(?:\?|$)/i.test(String(file.file_url || '')) || /\.(jpe?g)$/i.test(String(file.file_name || ''));
+            return isJpeg ? `<figure class="deal-presentation-image-card">
+                <button type="button" class="deal-presentation-image-link" data-image-url="${escapeHTML(file.file_url)}" data-image-description="${escapeHTML(file.description || '')}" data-image-name="${escapeHTML(file.file_name || '')}" onclick="openDealImagePreview(this)" aria-label="${escapeHTML(t('crm_open_image') || 'Open image preview')}">
+                    <img src="${escapeHTML(file.file_url)}" alt="${escapeHTML(file.description || file.file_name || (t('crm_proposal_image') || 'Proposal image'))}" loading="lazy">
+                </button>
+                <figcaption><p>${escapeHTML(file.description || (t('crm_no_image_description') || 'No description provided.'))}</p><small>${escapeHTML(file.file_name || '')}</small></figcaption>
+            </figure>` : `<article class="deal-presentation-quote">
+                <i data-lucide="file-spreadsheet"></i>
+                <span><strong>${escapeHTML(file.file_name || (t('crm_proposal_file') || 'Proposal file'))}</strong>${file.description ? `<small>${escapeHTML(file.description)}</small>` : ''}</span>
+                <div class="deal-presentation-file-actions">
+                    <a class="btn btn-secondary btn-sm" href="${escapeHTML(file.file_url)}" target="_blank" rel="noopener"><i data-lucide="external-link"></i>${escapeHTML(t('crm_open_file') || 'Open file')}</a>
+                    <button type="button" class="btn btn-secondary btn-sm" data-download-url="${escapeHTML(file.file_url)}" data-file-name="${escapeHTML(file.file_name || '')}" onclick="downloadCrmAttachment(this)"><i data-lucide="download"></i>${escapeHTML(taskDetailText('Download', 'تنزيل'))}</button>
+                </div>
+            </article>`;
+        }).join('')}</div>
     </section>` : '';
     container.innerHTML = quoteSection + identitySection + proposalSection;
 }
@@ -16261,6 +16275,31 @@ window.deleteCrmDealAttachment = function (attachmentId) {
     );
 };
 
+const CRM_PRESENTATION_FILE_ACCEPT = '.pdf,.xls,.xlsx,.jpg,.jpeg,application/pdf,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,image/jpeg';
+const CRM_PRESENTATION_FILE_TYPES = new Set([
+    'application/pdf',
+    'application/vnd.ms-excel',
+    'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    'image/jpeg'
+]);
+
+function getCrmPresentationFileType(file) {
+    const suppliedType = String(file?.type || '').trim().toLowerCase();
+    if (suppliedType && suppliedType !== 'application/octet-stream') return suppliedType;
+    const extension = String(file?.name || '').match(/\.([a-z0-9]+)$/i)?.[1]?.toLowerCase() || '';
+    return ({
+        pdf: 'application/pdf',
+        jpg: 'image/jpeg',
+        jpeg: 'image/jpeg',
+        xls: 'application/vnd.ms-excel',
+        xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+    })[extension] || suppliedType;
+}
+
+function isAllowedCrmPresentationFile(file) {
+    return CRM_PRESENTATION_FILE_TYPES.has(getCrmPresentationFileType(file));
+}
+
 let dealAttachmentUploadRowCounter = 0;
 
 function updateDealAttachmentUploadRowControls(kind) {
@@ -16275,11 +16314,11 @@ function updateDealAttachmentUploadRowControls(kind) {
         row.querySelector('[data-deal-attachment-file-label]')?.setAttribute('for', inputId);
         const fileTitle = row.querySelector('[data-deal-attachment-file-title]');
         if (fileTitle) fileTitle.textContent = isProposal
-            ? `${t('crm_proposal_image') || 'Proposal image'} ${number} *`
+            ? `${t('crm_proposal_file') || 'Proposal file'} ${number} *`
             : `${t('crm_quote_document_label') || 'Quote document'} ${number} *`;
         const descriptionTitle = row.querySelector('[data-deal-attachment-description-title]');
         if (descriptionTitle) descriptionTitle.textContent = isProposal
-            ? `${t('crm_image_description') || 'Image description'} ${number} *`
+            ? `${t('crm_proposal_file_description') || 'Proposal file description'} ${number} *`
             : `${t('crm_quote_description') || 'Quote description'} ${number}`;
         const selectedFile = row.querySelector('[data-deal-attachment-selected-file]');
         if (selectedFile) selectedFile.textContent = input?.files?.[0]?.name || (t('crm_no_file_selected') || 'No file selected');
@@ -16293,11 +16332,11 @@ function appendDealAttachmentUploadRow(kind, shouldScroll = true) {
     const container = document.getElementById(isProposal ? 'dealProposalUploadRows' : 'dealQuoteUploadRows');
     if (!container) return;
     const rowId = ++dealAttachmentUploadRowCounter;
-    const accept = isProposal ? 'image/*' : '.pdf,.doc,.docx,.xls,.xlsx,image/*';
+    const accept = CRM_PRESENTATION_FILE_ACCEPT;
     container.insertAdjacentHTML('beforeend', `<article class="deal-attachment-upload-row" data-deal-attachment-upload-row="${rowId}" data-upload-kind="${kind}">
         <div class="deal-attachment-upload-row-heading">
-            <strong>${escapeHTML(isProposal ? (t('crm_proposal_image') || 'Proposal image') : (t('crm_quote_document_label') || 'Quote document'))}</strong>
-            <button type="button" class="btn btn-icon deal-attachment-remove-button" data-remove-deal-attachment-row onclick="removeDealAttachmentUploadRow(this, '${kind}')" aria-label="${escapeHTML(isProposal ? (t('crm_remove_proposal_image') || 'Remove image') : (t('crm_remove_quote_document') || 'Remove quote document'))}"><i data-lucide="trash-2"></i></button>
+            <strong>${escapeHTML(isProposal ? (t('crm_proposal_file') || 'Proposal file') : (t('crm_quote_document_label') || 'Quote document'))}</strong>
+            <button type="button" class="btn btn-icon deal-attachment-remove-button" data-remove-deal-attachment-row onclick="removeDealAttachmentUploadRow(this, '${kind}')" aria-label="${escapeHTML(isProposal ? (t('crm_remove_proposal_file') || 'Remove file') : (t('crm_remove_quote_document') || 'Remove quote document'))}"><i data-lucide="trash-2"></i></button>
         </div>
         <label data-deal-attachment-file-label>
             <span class="form-label" data-deal-attachment-file-title></span>
@@ -16388,10 +16427,10 @@ window.handleDealAttachmentUpload = async function (event) {
         return showToast(t('crm_quote_files_required') || 'Upload every added quote document.', 'warning');
     }
     if (needsProposal && (!proposalEntries.length || proposalEntries.some(entry => !entry.file))) {
-        return showToast(t('crm_proposal_images_required') || 'Upload every added proposal image.', 'warning');
+        return showToast(t('crm_proposal_files_required') || 'Upload every added proposal file.', 'warning');
     }
     if (needsProposal && proposalEntries.some(entry => !entry.description)) {
-        return showToast(t('crm_proposal_descriptions_required') || 'Add a description for every proposal image.', 'warning');
+        return showToast(t('crm_proposal_descriptions_required') || 'Add a description for every proposal file.', 'warning');
     }
     const allEntries = [
         ...quoteEntries.map(entry => ({ ...entry, category: 'QUOTATION' })),
@@ -16400,8 +16439,8 @@ window.handleDealAttachmentUpload = async function (event) {
     if (allEntries.some(entry => entry.file.size > 15 * 1024 * 1024)) {
         return showToast(t('crm_file_too_large') || 'Each file must be 15 MB or smaller.', 'warning');
     }
-    if (proposalEntries.some(entry => !String(entry.file.type || '').startsWith('image/'))) {
-        return showToast(t('crm_proposal_images_only') || 'Proposal files must be images.', 'warning');
+    if (allEntries.some(entry => !isAllowedCrmPresentationFile(entry.file))) {
+        return showToast(t('crm_presentation_files_only') || 'Quote and proposal files must be PDF, Excel, or JPEG.', 'warning');
     }
     const button = document.getElementById('dealAttachmentUploadButton');
     button.disabled = true;
@@ -16508,9 +16547,9 @@ window.updateProposalImageRowControls = function () {
         input.id = inputId;
         row.querySelector('[data-proposal-file-label]')?.setAttribute('for', inputId);
         const fileTitle = row.querySelector('[data-proposal-file-title]');
-        if (fileTitle) fileTitle.textContent = input.files?.[0]?.name || `${t('crm_proposal_image') || 'Proposal image'} ${number}`;
+        if (fileTitle) fileTitle.textContent = input.files?.[0]?.name || `${t('crm_proposal_file') || 'Proposal file'} ${number}`;
         const descriptionTitle = row.querySelector('[data-proposal-description-title]');
-        if (descriptionTitle) descriptionTitle.textContent = `${t('crm_image_description') || 'Image description'} ${number} *`;
+        if (descriptionTitle) descriptionTitle.textContent = `${t('crm_proposal_file_description') || 'Proposal file description'} ${number} *`;
         const removeButton = row.querySelector('[data-remove-proposal-image]');
         if (removeButton) removeButton.hidden = rows.length === 1;
     });
@@ -16523,11 +16562,11 @@ window.addProposalImageRow = function (shouldScroll = true) {
     container.insertAdjacentHTML('beforeend', `<div class="crm-proposal-description-item" data-proposal-image-row="${rowId}">
         <div class="crm-proposal-item-heading">
             <div class="crm-proposal-file-preview"><i data-lucide="image"></i><strong data-proposal-file-title></strong></div>
-            <button type="button" class="btn btn-icon crm-remove-proposal-image" data-remove-proposal-image onclick="removeProposalImageRow(this)" aria-label="${escapeHTML(t('crm_remove_proposal_image') || 'Remove image')}"><i data-lucide="trash-2"></i></button>
+            <button type="button" class="btn btn-icon crm-remove-proposal-image" data-remove-proposal-image onclick="removeProposalImageRow(this)" aria-label="${escapeHTML(t('crm_remove_proposal_file') || 'Remove file')}"><i data-lucide="trash-2"></i></button>
         </div>
-        <label data-proposal-file-label><span>${escapeHTML(t('crm_proposal_image') || 'Proposal image')} *</span><input class="form-control" type="file" accept="image/*" data-proposal-file required onchange="updateProposalImageFileName(this)"></label>
+        <label data-proposal-file-label><span>${escapeHTML(t('crm_proposal_file') || 'Proposal file')} *</span><input class="form-control" type="file" accept="${CRM_PRESENTATION_FILE_ACCEPT}" data-proposal-file required onchange="updateProposalImageFileName(this)"></label>
         <label><span data-proposal-description-title></span><textarea class="form-control" data-proposal-description rows="2" required></textarea></label>
-        <label class="attachment-sharing-choice"><input type="checkbox" data-proposal-project-visible><span>${escapeHTML(taskDetailText('Allow the project assignee to view and download this image', 'السماح للمكلّف بالمشروع بعرض هذه الصورة وتنزيلها'))}</span></label>
+        <label class="attachment-sharing-choice"><input type="checkbox" data-proposal-project-visible><span>${escapeHTML(taskDetailText('Allow the project assignee to view and download this file', 'السماح للمكلّف بالمشروع بعرض هذا الملف وتنزيله'))}</span></label>
     </div>`);
     window.updateProposalImageRowControls();
     if (window.lucide) window.lucide.createIcons();
@@ -16576,17 +16615,17 @@ window.handleCrmPresentationRequestSubmit = async function (event) {
     const proposalFiles = proposalEntries.map(entry => entry.file).filter(Boolean);
     if (!quoteFile) return showToast(t('crm_quote_required_message') || 'Upload the quote document.', 'warning');
     if (requestType === 'QUOTE_PROPOSAL' && (!proposalEntries.length || proposalEntries.some(entry => !entry.file))) {
-        return showToast(t('crm_proposal_images_required') || 'Upload at least one proposal image.', 'warning');
+        return showToast(t('crm_proposal_files_required') || 'Upload at least one proposal file.', 'warning');
     }
     if (requestType === 'QUOTE_PROPOSAL' && proposalEntries.some(entry => !entry.description)) {
-        return showToast(t('crm_proposal_descriptions_required') || 'Add a description for every proposal image.', 'warning');
+        return showToast(t('crm_proposal_descriptions_required') || 'Add a description for every proposal file.', 'warning');
     }
     const maximumBytes = 15 * 1024 * 1024;
     if ([quoteFile, ...proposalFiles].some(file => file.size > maximumBytes)) {
         return showToast(t('crm_file_too_large') || 'Each file must be 15 MB or smaller.', 'warning');
     }
-    if (proposalFiles.some(file => !String(file.type || '').startsWith('image/'))) {
-        return showToast(t('crm_proposal_images_only') || 'Proposal files must be images.', 'warning');
+    if ([quoteFile, ...proposalFiles].some(file => !isAllowedCrmPresentationFile(file))) {
+        return showToast(t('crm_presentation_files_only') || 'Quote and proposal files must be PDF, Excel, or JPEG.', 'warning');
     }
     button.disabled = true;
     try {
@@ -17767,7 +17806,24 @@ window.openCRMDealForClient = async () => {
     window.closeCRMClientModal();
     await window.showCRMDealModal();
     const clientSelect = document.getElementById('crmDealClient');
-    if (clientSelect && clientId) clientSelect.value = clientId;
+    if (clientSelect && clientId) {
+        clientSelect.value = clientId;
+        window.syncCrmDealLeadSourceFromClient(clientSelect);
+    }
+};
+
+window.syncCrmDealLeadSourceFromClient = function (clientSelect) {
+    const sourceSelect = document.getElementById('crmDealLeadSource');
+    if (!sourceSelect) return;
+    const clientId = clientSelect?.value || '';
+    const option = Array.from(clientSelect?.options || []).find(item => item.value === clientId);
+    const source = option?.dataset?.leadSource || '';
+    if (source && !Array.from(sourceSelect.options).some(item => item.value === source)) {
+        const legacyOption = new Option(source, source);
+        legacyOption.dataset.legacy = 'true';
+        sourceSelect.add(legacyOption);
+    }
+    sourceSelect.value = source || '';
 };
 
 window.editClient = async (id) => {
@@ -17837,7 +17893,7 @@ window.showCRMDealModal = async (id = null, isViewOnly = false) => {
     const clients = await db.fetchClients();
     const select = document.getElementById('crmDealClient');
     select.innerHTML = `<option value="">${t('crm_select_client')}</option>` +
-        clients.map(c => `<option value="${c.id}">${c.name} (${c.company})</option>`).join('');
+        clients.map(c => `<option value="${escapeHTML(c.id)}" data-lead-source="${escapeHTML(c.lead_source || '')}">${escapeHTML(c.name)} (${escapeHTML(c.company || '')})</option>`).join('');
 
     const users = await db.fetchUsers();
     const assigneeSelect = document.getElementById('crmDealAssignee');
@@ -17876,13 +17932,20 @@ window.showCRMDealModal = async (id = null, isViewOnly = false) => {
         if (deal) {
             document.getElementById('crmDealTitle').value = deal.title || '';
             document.getElementById('crmDealClient').value = deal.client_id || '';
+            window.syncCrmDealLeadSourceFromClient(document.getElementById('crmDealClient'));
             document.getElementById('crmDealAmount').value = canCurrentUserViewBusinessFinancials() ? (deal.amount ?? '') : '';
             document.getElementById('crmDealClosingDate').value = deal.closing_date || '';
 
             if (document.getElementById('crmDealEventType')) document.getElementById('crmDealEventType').value = deal.event_type || '';
             if (document.getElementById('crmDealFirstContactDate')) document.getElementById('crmDealFirstContactDate').value = deal.first_contact_date || '';
             if (document.getElementById('crmDealContactMethod')) document.getElementById('crmDealContactMethod').value = deal.contact_method || '';
-            if (document.getElementById('crmDealLeadSource')) document.getElementById('crmDealLeadSource').value = deal.lead_source || '';
+            const dealLeadSource = document.getElementById('crmDealLeadSource');
+            if (dealLeadSource) {
+                if (deal.lead_source && !Array.from(dealLeadSource.options).some(option => option.value === deal.lead_source)) {
+                    dealLeadSource.add(new Option(deal.lead_source, deal.lead_source));
+                }
+                dealLeadSource.value = deal.lead_source || dealLeadSource.value || '';
+            }
             document.getElementById('crmDealTechnicalDescription').value = deal.technical_description || '';
 
             if (assigneeSelect) {
