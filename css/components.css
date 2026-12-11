@@ -3317,6 +3317,9 @@ button.btn-icon [data-lucide] {
 .crm-remove-proposal-image { flex: 0 0 auto; color: var(--color-danger); }
 .crm-remove-proposal-image[hidden] { display: none; }
 .crm-request-submit, .crm-open-project-button { width: 100%; justify-content: center; }
+.crm-presentation-upload-status { display:grid; gap:.45rem; margin:.85rem 0; color:var(--color-text-secondary); font-size:.82rem; }
+.crm-presentation-upload-status[hidden] { display:none; }
+.crm-presentation-upload-status progress { width:100%; height:.55rem; accent-color:var(--color-primary); }
 
 .crm-lost-deal-summary-modal {
   width: min(560px, calc(100vw - 2rem));

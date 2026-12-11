@@ -16497,6 +16497,12 @@ window.closeCrmPresentationRequestModal = function () {
     document.getElementById('crmPresentationRequestModal').classList.remove('show');
     document.getElementById('crmPresentationRequestForm')?.reset();
     document.getElementById('presentationProposalDescriptions').innerHTML = '';
+    const uploadStatus = document.getElementById('crmPresentationUploadStatus');
+    if (uploadStatus) uploadStatus.hidden = true;
+    const uploadStatusText = document.getElementById('crmPresentationUploadStatusText');
+    if (uploadStatusText) uploadStatusText.textContent = '';
+    const uploadProgress = document.getElementById('crmPresentationUploadProgress');
+    if (uploadProgress) uploadProgress.value = 0;
     pendingCrmPresentationAdvanceToNegotiation = false;
 };
 
@@ -16521,6 +16527,12 @@ window.openCrmPresentationRequest = function (requestType, dealId = null, option
     document.querySelector('#sendPresentationApprovalBtn span').textContent = pendingCrmPresentationAdvanceToNegotiation
         ? taskDetailText('Upload and move to Negotiation', 'ارفع وانقل إلى التفاوض')
         : taskDetailText('Create task', 'إنشاء المهمة');
+    const uploadStatus = document.getElementById('crmPresentationUploadStatus');
+    if (uploadStatus) uploadStatus.hidden = true;
+    const uploadStatusText = document.getElementById('crmPresentationUploadStatusText');
+    if (uploadStatusText) uploadStatusText.textContent = '';
+    const uploadProgress = document.getElementById('crmPresentationUploadProgress');
+    if (uploadProgress) uploadProgress.value = 0;
     document.getElementById('crmPresentationRequestModal').classList.add('show');
     updateTranslations();
     if (window.lucide) window.lucide.createIcons();
@@ -16627,7 +16639,20 @@ window.handleCrmPresentationRequestSubmit = async function (event) {
     if ([quoteFile, ...proposalFiles].some(file => !isAllowedCrmPresentationFile(file))) {
         return showToast(t('crm_presentation_files_only') || 'Quote and proposal files must be PDF, Excel, or JPEG.', 'warning');
     }
+    const submitLabel = button.querySelector('span');
+    const originalSubmitLabel = submitLabel?.textContent || taskDetailText('Create task', 'إنشاء المهمة');
+    const uploadStatus = document.getElementById('crmPresentationUploadStatus');
+    const uploadStatusText = document.getElementById('crmPresentationUploadStatusText');
+    const uploadProgress = document.getElementById('crmPresentationUploadProgress');
+    const setUploadStatus = (message, percent = 0) => {
+        if (!uploadStatus) return;
+        uploadStatus.hidden = false;
+        if (uploadStatusText) uploadStatusText.textContent = message;
+        if (uploadProgress) uploadProgress.value = Math.max(0, Math.min(100, percent));
+    };
     button.disabled = true;
+    setUploadStatus(taskDetailText('Preparing secure upload…', 'جارٍ تجهيز الرفع الآمن…'));
+    if (submitLabel) submitLabel.textContent = taskDetailText('Uploading…', 'جارٍ الرفع…');
     try {
         const replacementEntries = [
             {
@@ -16640,9 +16665,22 @@ window.handleCrmPresentationRequestSubmit = async function (event) {
         ];
         const replacement = await db.replaceDealPresentationAttachments(dealId, currentUser.id, replacementEntries, {
             replaceProposal: requestType === 'QUOTE_PROPOSAL',
-            preserveExisting: true
+            preserveExisting: true,
+            onProgress: progress => {
+                const fileProgress = progress.bytesTotal ? progress.bytesUploaded / progress.bytesTotal : 1;
+                const overallPercent = Math.round(((progress.fileIndex - 1 + fileProgress) / progress.fileCount) * 100);
+                const progressMessage = currentLang === 'ar'
+                    ? `جارٍ رفع الملف ${progress.fileIndex} من ${progress.fileCount} — ${overallPercent}%`
+                    : `Uploading file ${progress.fileIndex} of ${progress.fileCount} — ${overallPercent}%`;
+                setUploadStatus(progressMessage, overallPercent);
+                if (submitLabel) submitLabel.textContent = currentLang === 'ar'
+                    ? `جارٍ الرفع ${overallPercent}%`
+                    : `Uploading ${overallPercent}%`;
+            }
         });
         if (!replacement.success) throw replacement.error || new Error(t('crm_upload_failed') || 'Upload failed');
+        setUploadStatus(taskDetailText('Files uploaded. Creating the task…', 'تم رفع الملفات. جارٍ إنشاء المهمة…'), 100);
+        if (submitLabel) submitLabel.textContent = taskDetailText('Creating task…', 'جارٍ إنشاء المهمة…');
         const advanceToNegotiation = pendingCrmPresentationAdvanceToNegotiation;
         const result = advanceToNegotiation
             ? await db.startCrmQuoteProposalAndAdvance(dealId)
@@ -16659,9 +16697,12 @@ window.handleCrmPresentationRequestSubmit = async function (event) {
             await window.openTaskDetailsModal(result.taskId);
         }
     } catch (error) {
+        if (uploadStatusText) uploadStatusText.textContent = error?.message || taskDetailText('Upload failed. Check your connection and retry.', 'فشل الرفع. تحقق من اتصالك وحاول مرة أخرى.');
+        if (uploadProgress) uploadProgress.value = 0;
         showToast(error?.message || t('crm_approval_start_failed') || 'Unable to start approval.', 'danger');
     } finally {
         button.disabled = false;
+        if (submitLabel) submitLabel.textContent = originalSubmitLabel;
     }
 };
 

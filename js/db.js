@@ -254,6 +254,127 @@ function validateStorageUploadFile(file, label = 'Attachment', additionalAllowed
     return null;
 }
 
+const CRM_RESUMABLE_UPLOAD_CHUNK_BYTES = 6 * 1024 * 1024;
+const CRM_RESUMABLE_UPLOAD_RETRY_DELAYS_MS = [0, 1000, 3000, 7000, 15000];
+
+function encodeTusMetadataValue(value) {
+    const bytes = new TextEncoder().encode(String(value ?? ''));
+    let binary = '';
+    bytes.forEach(byte => { binary += String.fromCharCode(byte); });
+    return btoa(binary);
+}
+
+function getSupabaseStorageUploadUrl() {
+    const projectUrl = new URL(SUPABASE_URL);
+    const directStorageMatch = projectUrl.hostname.match(/^([a-z0-9-]+)\.supabase\.co$/i);
+    if (directStorageMatch) projectUrl.hostname = `${directStorageMatch[1]}.storage.supabase.co`;
+    projectUrl.pathname = '/storage/v1/upload/resumable';
+    projectUrl.search = '';
+    return projectUrl.toString();
+}
+
+async function fetchTusRequest(url, init = {}) {
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), SUPABASE_STORAGE_REQUEST_TIMEOUT_MS);
+    try {
+        return await fetch(url, { ...init, signal: controller.signal });
+    } catch (error) {
+        if (error?.name === 'AbortError') throw createSupabaseNetworkError('The file upload timed out. Check your connection and try again.');
+        throw error;
+    } finally {
+        clearTimeout(timeoutId);
+    }
+}
+
+async function getTusUploadOffset(uploadUrl, headers) {
+    const response = await fetchTusRequest(uploadUrl, {
+        method: 'HEAD',
+        headers: { ...headers, 'Tus-Resumable': '1.0.0' }
+    });
+    if (!response.ok) {
+        const details = await response.text().catch(() => '');
+        throw new Error(details || `Unable to resume the file upload (HTTP ${response.status}).`);
+    }
+    const offset = Number(response.headers.get('Upload-Offset'));
+    if (!Number.isFinite(offset) || offset < 0) throw new Error('The file upload server returned an invalid resume position.');
+    return offset;
+}
+
+async function uploadCrmPresentationFileResumable(bucket, path, file, contentType, onProgress) {
+    const { data: authData, error: authError } = await supabaseClient.auth.getSession();
+    if (authError) throw authError;
+    const accessToken = authData?.session?.access_token;
+    if (!accessToken) throw new Error('Your session expired. Sign in again and retry the upload.');
+
+    const headers = {
+        apikey: SUPABASE_ANON_KEY,
+        Authorization: `Bearer ${accessToken}`,
+        'x-upsert': 'false'
+    };
+    const metadata = [
+        ['bucketName', bucket],
+        ['objectName', path],
+        ['contentType', contentType],
+        ['cacheControl', '3600']
+    ].map(([key, value]) => `${key} ${encodeTusMetadataValue(value)}`).join(',');
+    const createResponse = await fetchTusRequest(getSupabaseStorageUploadUrl(), {
+        method: 'POST',
+        headers: {
+            ...headers,
+            'Tus-Resumable': '1.0.0',
+            'Upload-Length': String(file.size),
+            'Upload-Metadata': metadata
+        }
+    });
+    if (!createResponse.ok) {
+        const details = await createResponse.text().catch(() => '');
+        throw new Error(details || `Unable to start the file upload (HTTP ${createResponse.status}).`);
+    }
+    const uploadLocation = createResponse.headers.get('Location');
+    if (!uploadLocation) throw new Error('The file upload server did not return an upload location.');
+    const uploadUrl = new URL(uploadLocation, getSupabaseStorageUploadUrl()).toString();
+
+    let offset = 0;
+    let retryIndex = 0;
+    while (offset < file.size) {
+        const chunkEnd = Math.min(offset + CRM_RESUMABLE_UPLOAD_CHUNK_BYTES, file.size);
+        try {
+            const response = await fetchTusRequest(uploadUrl, {
+                method: 'PATCH',
+                headers: {
+                    ...headers,
+                    'Tus-Resumable': '1.0.0',
+                    'Upload-Offset': String(offset),
+                    'Content-Type': 'application/offset+octet-stream'
+                },
+                body: file.slice(offset, chunkEnd)
+            });
+            if (!response.ok) {
+                const details = await response.text().catch(() => '');
+                throw new Error(details || `File upload failed (HTTP ${response.status}).`);
+            }
+            const nextOffset = Number(response.headers.get('Upload-Offset'));
+            if (!Number.isFinite(nextOffset) || nextOffset <= offset || nextOffset > file.size) {
+                throw new Error('The file upload server returned an invalid progress position.');
+            }
+            offset = nextOffset;
+            retryIndex = 0;
+            onProgress?.(offset, file.size);
+        } catch (error) {
+            if (retryIndex >= CRM_RESUMABLE_UPLOAD_RETRY_DELAYS_MS.length - 1) throw error;
+            const delay = CRM_RESUMABLE_UPLOAD_RETRY_DELAYS_MS[++retryIndex];
+            if (delay) await new Promise(resolve => setTimeout(resolve, delay));
+            // A chunk can reach Storage even when its response is lost. Ask the
+            // TUS server for the authoritative offset before retrying it.
+            offset = await getTusUploadOffset(uploadUrl, headers);
+            if (offset > file.size) throw new Error('The file upload server returned an invalid resume position.');
+            onProgress?.(offset, file.size);
+        }
+    }
+
+    return createStorageReference(bucket, path);
+}
+
 if (window.hrRuntimeConfigError) {
     console.error(window.hrRuntimeConfigError);
 } else if (SUPABASE_URL && SUPABASE_ANON_KEY) {
@@ -4542,8 +4663,9 @@ const db = {
         let insertedRows = [];
         try {
             const rows = [];
-            for (const entry of entries || []) {
-                if (!entry?.file || !replacementCategories.includes(String(entry.category || '').toUpperCase())) continue;
+            const uploadEntries = (entries || []).filter(entry => entry?.file
+                && replacementCategories.includes(String(entry.category || '').toUpperCase()));
+            for (const [fileIndex, entry] of uploadEntries.entries()) {
                 const validationError = validateStorageUploadFile(entry.file, 'Deal attachment', [...CRM_PRESENTATION_MIME_TYPES]);
                 if (validationError) throw validationError;
                 const fileType = getStorageUploadMimeType(entry.file);
@@ -4552,10 +4674,16 @@ const db = {
                 }
                 const safeName = String(entry.file.name || 'file').replace(/[^a-zA-Z0-9._-]/g, '_');
                 const path = `${dealId}/${Date.now()}-${crypto.randomUUID()}-${safeName}`;
-                const { error: uploadError } = await supabaseClient.storage
-                    .from('crm-deal-files')
-                    .upload(path, entry.file, { upsert: false, contentType: fileType });
-                if (uploadError) throw uploadError;
+                await uploadCrmPresentationFileResumable('crm-deal-files', path, entry.file, fileType, (bytesUploaded, bytesTotal) => {
+                    options.onProgress?.({
+                        fileIndex: fileIndex + 1,
+                        fileCount: uploadEntries.length,
+                        fileName: entry.file.name,
+                        bytesUploaded,
+                        bytesTotal,
+                        percent: bytesTotal ? Math.round((bytesUploaded / bytesTotal) * 100) : 100
+                    });
+                });
                 uploadedPaths.push(path);
                 rows.push({
                     deal_id: dealId,

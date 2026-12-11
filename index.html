@@ -39,7 +39,7 @@
     <!-- CSS -->
     <link rel="stylesheet" href="css/variables.css?v=2026120101">
     <link rel="stylesheet" href="css/layout.css?v=2026100801">
-    <link rel="stylesheet" href="css/components.css?v=2026121201">
+    <link rel="stylesheet" href="css/components.css?v=2026121202">
     <link rel="stylesheet" href="css/task-manager-mobile-final.css?v=2026111904">
     <link rel="stylesheet" href="css/hr-suite-beta.css?v=2026100408">
     <link rel="stylesheet" href="css/android.css?v=2026090702">
@@ -403,6 +403,10 @@
                         <i data-lucide="plus"></i><span data-i18n="crm_add_proposal_file">Add proposal file</span>
                     </button>
                 </section>
+                <div id="crmPresentationUploadStatus" class="crm-presentation-upload-status" role="status" aria-live="polite" hidden>
+                    <progress id="crmPresentationUploadProgress" max="100" value="0"></progress>
+                    <span id="crmPresentationUploadStatusText"></span>
+                </div>
                 <button id="sendPresentationApprovalBtn" type="submit" class="btn btn-primary crm-request-submit"><i data-lucide="send"></i><span>Create task</span></button>
             </form>
         </div>
@@ -1727,7 +1731,7 @@
     <script defer src="js/document-ocr.js?v=2026091503"></script>
     <script defer src="js/runtime-config-resolver.js?v=2026100201"></script>
     <script defer src="runtime-config.js"></script>
-    <script defer src="js/db.js?v=2026121201"></script>
+    <script defer src="js/db.js?v=2026121202"></script>
     <script defer src="js/shared-services.js?v=2026121201"></script>
     <script defer src="js/data.js?v=2026121201"></script>
     <script defer src="js/contract.js?v=1788202890003"></script>
@@ -1737,7 +1741,7 @@
     <script defer src="js/enterprise-beta.js"></script>
     <script defer src="js/whatsapp-mock-data.js"></script>
     <script defer src="js/whatsapp-inbox.js"></script>
-    <script defer src="js/app.js?v=2026121201"></script>
+    <script defer src="js/app.js?v=2026121202"></script>
 
     <!-- Payroll Log Sales Modal -->
     <div class="modal" id="payrollLogSalesModal">
