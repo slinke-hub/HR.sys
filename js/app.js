@@ -380,6 +380,7 @@ const canCurrentUserViewClientGrowthScoreboard = () => {
     return roles.some(isAdminRole) || roles.includes('HR MANAGER');
 };
 window.canCurrentUserViewClientGrowthScoreboard = canCurrentUserViewClientGrowthScoreboard;
+const canCurrentUserReviewClientVerification = () => canCurrentUserViewClientGrowthScoreboard();
 const canAssignTasksCompanyWide = () => isTaskAdmin() || isExecutiveAdminProfile();
 const getTaskAssignmentDirectory = () => {
     const cachedUsers = Array.isArray(window.taskAllUsersCache) ? window.taskAllUsersCache : [];
@@ -14887,14 +14888,16 @@ async function renderClients() {
             <td>${escapeHTML(c.email || '-')}</td>
             <td>${escapeHTML(c.phone || '-')}</td>
             <td>${escapeHTML(c.lead_source || '—')}</td>
+            <td>${renderClientVerificationBadge(c)}</td>
             <td>
                 ${!isMq25 ? `
                 <button class="btn btn-icon" onclick="editClient('${c.id}')"><i data-lucide="edit-2"></i></button>
                 <button class="btn btn-icon" style="color:var(--color-danger);" onclick="deleteClient('${c.id}')"><i data-lucide="trash-2"></i></button>
+                ${canCurrentUserReviewClientVerification() ? `<button class="btn btn-secondary btn-sm" onclick="window.openCRMClientVerification('${c.id}')">${escapeHTML(t('crm_verify_review_action') || 'Review verification')}</button>` : ''}
                 ` : `<span style="font-size:0.75rem; color:var(--color-text-secondary);"><i data-lucide="shield" style="width:14px; height:14px; vertical-align:middle; margin-right:4px;"></i>Add-only access</span>`}
             </td>
         </tr>
-    `).join('') : `<tr><td colspan="6" style="text-align:center;">${t('ui_no_clients') || 'No clients found'}</td></tr>`;
+    `).join('') : `<tr><td colspan="7" style="text-align:center;">${t('ui_no_clients') || 'No clients found'}</td></tr>`;
 
     return `
         <div class="page-header" style="display:flex; justify-content:space-between; align-items:center;">
@@ -14926,6 +14929,7 @@ async function renderClients() {
                             <th>${t('ui_email')}</th>
                             <th>${t('ui_phone')}</th>
                             <th>${t('crm_heard_from') || 'Heard About Us From'}</th>
+                            <th>${t('crm_verify_status_heading') || 'Verification'}</th>
                             <th>${t('ui_actions')}</th>
                         </tr>
                     </thead>
@@ -15065,17 +15069,18 @@ window.loadClientGrowthScoreboard = async function () {
         lastCount = newCount;
         const employeeName = window.formatEmployeeName(employee) || employee.full_name || '—';
         const delta = data.comparison_available === true ? Number(employee.change || 0) : null;
+        const verifiedCount = data.verified_metric_available === true ? Number(employee.verified_clients || 0) : null;
         return `<tr>
             <td class="client-growth-rank">${rank}</td>
             <th scope="row">${escapeHTML(employeeName)}</th>
             <td>${newCount}</td>
-            <td><span class="client-growth-unavailable" aria-label="${escapeHTML(text('crm_growth_verified_unavailable', 'Verification definition is not configured'))}">—</span></td>
+            <td>${verifiedCount === null ? `<span class="client-growth-unavailable">—</span>` : verifiedCount}</td>
             <td><span class="client-growth-change ${delta > 0 ? 'is-positive' : delta < 0 ? 'is-negative' : ''}">${escapeHTML(signed(delta))}</span></td>
         </tr>`;
     }).join('');
     const comparisonAvailable = data.comparison_available === true;
     const summaryChange = comparisonAvailable ? Number(data.change || 0) : null;
-    const hasPeriodRecords = ordered.some(employee => Number(employee.new_clients || 0) > 0 || Number(employee.previous_new_clients || 0) > 0);
+    const hasPeriodRecords = ordered.some(employee => Number(employee.new_clients || 0) > 0 || Number(employee.previous_new_clients || 0) > 0 || Number(employee.verified_clients || 0) > 0);
     const emptyMessage = ordered.length === 0
         ? text('crm_growth_no_employees', 'No employees are available in this team.')
         : text('crm_growth_no_records', 'No attributed client records were found for these periods.');
@@ -15098,13 +15103,13 @@ window.loadClientGrowthScoreboard = async function () {
     content.innerHTML = `
         <div class="client-growth-summary">
             <article class="card client-growth-metric"><span>${escapeHTML(text('crm_growth_new_clients', 'New clients'))}</span><strong>${Number(data.new_clients || 0)}</strong><small>${escapeHTML(dateLabel(data.period_start))} · ${escapeHTML(text('crm_growth_attributed_only', 'Known creators only'))}</small></article>
-            <article class="card client-growth-metric"><span>${escapeHTML(text('crm_growth_verified_clients', 'Verified clients'))}</span><strong>—</strong><small>${escapeHTML(text('crm_growth_verified_unavailable', 'Verification definition is not configured'))}</small></article>
+            <article class="card client-growth-metric"><span>${escapeHTML(text('crm_growth_verified_clients', 'Verified clients'))}</span><strong>${data.verified_metric_available === true ? Number(data.verified_clients || 0) : '—'}</strong><small>${escapeHTML(text('crm_growth_verification_note', 'Counts currently verified client records reviewed during this selected period, credited to the original creator.'))}</small></article>
             <article class="card client-growth-metric"><span>${escapeHTML(text('crm_growth_period_change', 'Change from previous period'))}</span><strong class="client-growth-change ${summaryChange > 0 ? 'is-positive' : summaryChange < 0 ? 'is-negative' : ''}">${escapeHTML(signed(summaryChange))}</strong><small>${escapeHTML(text('crm_growth_previous_period', 'Previous period'))}: ${comparisonAvailable ? Number(data.previous_new_clients || 0) : '—'} · ${escapeHTML(dateLabel(data.previous_period_start))}</small></article>
         </div>
         <div class="client-growth-definition-notes">
             <p><i data-lucide="info" aria-hidden="true"></i>${escapeHTML(text('crm_growth_attribution_note', 'Records without a reliably recorded creator are excluded from employee rankings.'))}</p>
             <p><i data-lucide="list-checks" aria-hidden="true"></i>${escapeHTML(text('crm_growth_record_count_note', 'Counts are client records. No duplicate or incomplete-client rule is configured, so records are not filtered for either condition.'))}</p>
-            <p><i data-lucide="badge-help" aria-hidden="true"></i>${escapeHTML(text('crm_growth_verification_note', 'Verified-client counts will appear after HR defines an authoritative verification rule.'))}</p>
+            <p><i data-lucide="badge-check" aria-hidden="true"></i>${escapeHTML(text('crm_growth_verification_note', 'Counts currently verified client records reviewed during this selected period, credited to the original creator.'))}</p>
             ${historyNotes.map(note => `<p><i data-lucide="clock-3" aria-hidden="true"></i>${escapeHTML(note)}</p>`).join('')}
         </div>
         <div class="card client-growth-table-card">
@@ -15133,6 +15138,148 @@ function renderCrmClientCreatorBadge(client) {
             : (t('crm_unknown_creator') || 'Unknown creator');
     return `<span class="crm-client-creator-tag" dir="auto">${escapeHTML(label)}</span>`;
 }
+
+function renderClientVerificationBadge(client) {
+    const status = String(client?.verification_status || 'UNVERIFIED').toUpperCase();
+    const labels = {
+        VERIFIED: t('crm_verify_status_verified') || 'Verified',
+        NEEDS_CORRECTION: t('crm_verify_status_needs_correction') || 'Needs correction',
+        UNVERIFIED: t('crm_verify_status_unverified') || 'Unverified'
+    };
+    const reviewerProfile = {
+        full_name: client?.verified_by_name,
+        display_name_ar: client?.verified_by_name_ar
+    };
+    const reviewer = reviewerProfile.full_name || reviewerProfile.display_name_ar
+        ? window.formatEmployeeName?.(reviewerProfile) || reviewerProfile.full_name || reviewerProfile.display_name_ar
+        : '';
+    const reviewedAt = client?.verified_at ? new Intl.DateTimeFormat(currentLang === 'ar' ? 'ar-SA' : 'en', {
+        timeZone: 'Asia/Riyadh', dateStyle: 'medium'
+    }).format(new Date(client.verified_at)) : '';
+    const detail = status === 'VERIFIED' && reviewer
+        ? `<small class="crm-client-verification-meta">${escapeHTML(reviewer)}${reviewedAt ? ` · ${escapeHTML(reviewedAt)}` : ''}</small>`
+        : '';
+    return `<span class="crm-client-verification-status is-${status.toLowerCase().replace(/[^a-z_]/g, '')}">${escapeHTML(labels[status] || labels.UNVERIFIED)}</span>${detail}`;
+}
+
+window.openCRMClientVerification = async function (clientId) {
+    if (!canCurrentUserReviewClientVerification()) {
+        showToast(t('crm_verify_access_denied') || 'You are not authorized to review client verification.', 'danger');
+        return;
+    }
+    const clients = await db.fetchClients();
+    const client = clients.find(item => String(item.id) === String(clientId));
+    if (!client) {
+        showToast(t('crm_verify_client_missing') || 'Client could not be loaded.', 'danger');
+        return;
+    }
+    const historyResult = await db.fetchClientVerificationHistory(clientId);
+    if (!historyResult?.success) {
+        showToast(t('crm_verify_history_error') || 'Review history could not be loaded.', 'danger');
+        return;
+    }
+    document.getElementById('crmClientVerificationModal')?.remove();
+    const statusLabels = {
+        VERIFIED: t('crm_verify_status_verified') || 'Verified',
+        NEEDS_CORRECTION: t('crm_verify_status_needs_correction') || 'Needs correction',
+        UNVERIFIED: t('crm_verify_status_unverified') || 'Unverified'
+    };
+    const locale = currentLang === 'ar' ? 'ar-SA' : 'en';
+    const history = historyResult.data.map(event => {
+        const reviewerProfile = { full_name: event.reviewer_name, display_name_ar: event.reviewer_name_ar };
+        const reviewerName = reviewerProfile.full_name || reviewerProfile.display_name_ar
+            ? window.formatEmployeeName?.(reviewerProfile) || reviewerProfile.full_name || reviewerProfile.display_name_ar
+            : t('crm_verify_unknown_reviewer') || 'Unknown reviewer';
+        const date = event.reviewed_at ? new Intl.DateTimeFormat(locale, { timeZone: 'Asia/Riyadh', dateStyle: 'medium', timeStyle: 'short' }).format(new Date(event.reviewed_at)) : '—';
+        const checks = [
+            `${event.name_confirmed ? '✓' : '○'} ${t('crm_verify_check_name') || 'Name'}`,
+            `${event.contact_confirmed ? '✓' : '○'} ${t('crm_verify_check_contact') || 'Working contact'}`,
+            `${event.identity_confirmed ? '✓' : '○'} ${t('crm_verify_check_identity') || 'Company / individual identity'}`
+        ].join(' · ');
+        return `<li class="crm-verification-history-item"><strong>${escapeHTML(statusLabels[event.status] || event.status)}</strong><span>${escapeHTML(reviewerName)} · ${escapeHTML(date)}</span><small>${escapeHTML(checks)}</small>${event.note ? `<p>${escapeHTML(event.note)}</p>` : ''}</li>`;
+    }).join('');
+    const modal = document.createElement('div');
+    modal.className = 'modal show crm-client-verification-modal';
+    modal.id = 'crmClientVerificationModal';
+    modal.setAttribute('role', 'dialog');
+    modal.setAttribute('aria-modal', 'true');
+    modal.setAttribute('aria-labelledby', 'crmClientVerificationTitle');
+    modal.innerHTML = `
+      <div class="modal-content crm-verification-modal-content">
+        <div class="modal-header"><div><h2 id="crmClientVerificationTitle">${escapeHTML(t('crm_verify_modal_title') || 'Review client verification')}</h2><p>${escapeHTML(client.name || '')}${client.company ? ` · ${escapeHTML(client.company)}` : ''}</p></div>
+          <button type="button" class="close-modal" aria-label="${escapeHTML(t('ui_close') || 'Close')}" onclick="window.closeCRMClientVerification()"><i data-lucide="x" aria-hidden="true"></i></button>
+        </div>
+        <form onsubmit="window.submitCRMClientVerification(event, '${escapeHTML(clientId)}')">
+          <div class="modal-body">
+            <p class="crm-verification-guidance">${escapeHTML(t('crm_verify_guidance') || 'Review the client name, a working contact method, and company or individual identity. This status is separate from deal outcome and client ownership.')}</p>
+            <label class="form-group"><span class="form-label">${escapeHTML(t('crm_verify_outcome') || 'Review outcome')}</span>
+              <select class="form-control" name="status" onchange="window.toggleCRMVerificationChecks(this)">
+                <option value="VERIFIED" ${client.verification_status === 'VERIFIED' ? 'selected' : ''}>${escapeHTML(statusLabels.VERIFIED)}</option>
+                <option value="NEEDS_CORRECTION" ${client.verification_status === 'NEEDS_CORRECTION' ? 'selected' : ''}>${escapeHTML(statusLabels.NEEDS_CORRECTION)}</option>
+              </select>
+            </label>
+            <fieldset class="crm-verification-checklist" id="crmVerificationChecklist"><legend>${escapeHTML(t('crm_verify_checklist') || 'Verification checklist')}</legend>
+              <label><input type="checkbox" name="nameConfirmed"> ${escapeHTML(t('crm_verify_check_name') || 'Client name is confirmed')}</label>
+              <label><input type="checkbox" name="contactConfirmed"> ${escapeHTML(t('crm_verify_check_contact') || 'Working contact method is confirmed')}</label>
+              <label><input type="checkbox" name="identityConfirmed"> ${escapeHTML(t('crm_verify_check_identity') || 'Company or individual identity is confirmed')}</label>
+            </fieldset>
+            <label class="form-group"><span class="form-label">${escapeHTML(t('crm_verify_note') || 'Review note')}</span><textarea class="form-control" name="note" maxlength="500" rows="3" placeholder="${escapeHTML(t('crm_verify_note_hint') || 'Required when corrections are needed; keep it brief and factual.')}"></textarea></label>
+            <section class="crm-verification-history"><h3>${escapeHTML(t('crm_verify_history') || 'Review history')}</h3>${history ? `<ol>${history}</ol>` : `<p>${escapeHTML(t('crm_verify_no_history') || 'No reviews recorded yet.')}</p>`}</section>
+          </div>
+          <div class="modal-footer"><button type="button" class="btn btn-secondary" onclick="window.closeCRMClientVerification()">${escapeHTML(t('ui_cancel') || 'Cancel')}</button><button type="submit" class="btn btn-primary">${escapeHTML(t('crm_verify_save') || 'Save review')}</button></div>
+        </form>
+      </div>`;
+    document.body.appendChild(modal);
+    window.toggleCRMVerificationChecks(modal.querySelector('[name="status"]'));
+    window.lucide?.createIcons();
+};
+
+window.toggleCRMVerificationChecks = function (select) {
+    const checklist = document.getElementById('crmVerificationChecklist');
+    const isVerified = select?.value === 'VERIFIED';
+    if (checklist) {
+        checklist.hidden = !isVerified;
+        checklist.querySelectorAll('input[type="checkbox"]').forEach(input => { input.required = isVerified; });
+    }
+    const note = document.querySelector('#crmClientVerificationModal [name="note"]');
+    if (note) note.required = select?.value === 'NEEDS_CORRECTION';
+};
+
+window.closeCRMClientVerification = function () {
+    document.getElementById('crmClientVerificationModal')?.remove();
+};
+
+window.submitCRMClientVerification = async function (event, clientId) {
+    event.preventDefault();
+    if (!canCurrentUserReviewClientVerification()) {
+        showToast(t('crm_verify_access_denied') || 'You are not authorized to review client verification.', 'danger');
+        return;
+    }
+    const form = event.currentTarget;
+    const status = form.elements.status.value;
+    const checks = {
+        nameConfirmed: form.elements.nameConfirmed.checked,
+        contactConfirmed: form.elements.contactConfirmed.checked,
+        identityConfirmed: form.elements.identityConfirmed.checked
+    };
+    const note = form.elements.note.value.trim();
+    const submit = form.querySelector('button[type="submit"]');
+    submit.disabled = true;
+    const result = await db.reviewClientVerification(clientId, status, checks, note);
+    if (!result?.success) {
+        submit.disabled = false;
+        showToast(result?.error?.message || t('crm_verify_save_error') || 'The verification review could not be saved.', 'danger');
+        return;
+    }
+    const wasGrowthVisible = document.getElementById('clientGrowthPanel') && !document.getElementById('clientGrowthPanel').hidden;
+    window.closeCRMClientVerification();
+    showToast(t('crm_verify_saved') || 'Client review saved.', 'success');
+    await window.renderView('clients');
+    if (wasGrowthVisible) {
+        const growthTab = document.getElementById('clientGrowthTab');
+        if (growthTab) window.switchClientWorkspaceTab('growth', growthTab);
+    }
+};
 
 async function renderOrders() {
     const orders = await db.fetchOrders();
