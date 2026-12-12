@@ -147,10 +147,10 @@ export const toClientGrowthScoreboardDto = (
     new_clients: count(value.new_clients),
     previous_new_clients: value.comparison_available === true ? count(value.previous_new_clients) : null,
     change: value.comparison_available === true && Number.isFinite(Number(value.change)) ? Number(value.change) : null,
-    verified_clients: value.verified_metric_available === true && Number.isFinite(Number(value.verified_clients))
-      ? count(value.verified_clients)
+    auto_checked_clients: value.auto_checked_metric_available === true && Number.isFinite(Number(value.auto_checked_clients))
+      ? count(value.auto_checked_clients)
       : null,
-    verified_metric_available: value.verified_metric_available === true,
+    auto_checked_metric_available: value.auto_checked_metric_available === true,
     teams: Array.isArray(value.teams) ? value.teams.map(team => ({
       id: String(team.id || ''),
       name: String(team.name || ''),
@@ -166,8 +166,8 @@ export const toClientGrowthScoreboardDto = (
       new_clients: count(employee.new_clients),
       previous_new_clients: value.comparison_available === true ? count(employee.previous_new_clients) : null,
       change: value.comparison_available === true && Number.isFinite(Number(employee.change)) ? Number(employee.change) : null,
-      verified_clients: value.verified_metric_available === true && Number.isFinite(Number(employee.verified_clients))
-        ? count(employee.verified_clients)
+      auto_checked_clients: value.auto_checked_metric_available === true && Number.isFinite(Number(employee.auto_checked_clients))
+        ? count(employee.auto_checked_clients)
         : null,
     })).filter(employee => employee.employee_id) : [],
   };

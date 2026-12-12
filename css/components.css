@@ -11857,12 +11857,16 @@ textarea.form-control { min-height: 112px; resize: vertical; }
 .client-growth-empty svg { width:1.5rem; height:1.5rem; color:var(--color-primary); }
 .crm-client-verification-status { display:inline-flex; align-items:center; padding:.25rem .55rem; border:1px solid var(--color-border); border-radius:999px; background:color-mix(in srgb,var(--color-bg-surface) 88%,var(--color-text-secondary)); color:var(--color-text-secondary); font-size:.75rem; font-weight:700; white-space:nowrap; }
 .crm-client-verification-status.is-verified { border-color:color-mix(in srgb,var(--color-success) 45%,var(--color-border)); background:color-mix(in srgb,var(--color-success) 12%,var(--color-bg-surface)); color:var(--color-success); }
+.crm-client-verification-status.is-auto_checked,.crm-client-verification-status.is-reviewed { border-color:color-mix(in srgb,var(--color-success) 45%,var(--color-border)); background:color-mix(in srgb,var(--color-success) 12%,var(--color-bg-surface)); color:var(--color-success); }
+.crm-client-verification-status.is-needs_review { border-color:color-mix(in srgb,var(--color-warning) 50%,var(--color-border)); background:color-mix(in srgb,var(--color-warning) 12%,var(--color-bg-surface)); color:var(--color-warning); }
 .crm-client-verification-status.is-needs_correction { border-color:color-mix(in srgb,var(--color-warning) 50%,var(--color-border)); background:color-mix(in srgb,var(--color-warning) 12%,var(--color-bg-surface)); color:var(--color-warning); }
 .crm-client-verification-meta { display:block; margin-top:.25rem; color:var(--color-text-secondary); font-size:.7rem; }
 .crm-verification-modal-content { width:min(46rem,calc(100vw - 1.5rem)); max-height:min(90vh,54rem); overflow:auto; }
 .crm-verification-modal-content .modal-header { align-items:flex-start; }
 .crm-verification-modal-content .modal-header p { margin:.3rem 0 0; color:var(--color-text-secondary); }
 .crm-verification-guidance { padding:.8rem 1rem; border-radius:.75rem; background:color-mix(in srgb,var(--color-primary) 9%,var(--color-bg-surface)); color:var(--color-text-secondary); line-height:1.55; }
+.crm-verification-flags { margin:0 0 1rem; padding:.85rem 1rem; border:1px solid color-mix(in srgb,var(--color-warning) 45%,var(--color-border)); border-radius:.75rem; background:color-mix(in srgb,var(--color-warning) 8%,var(--color-bg-surface)); }
+.crm-verification-flags ul { display:grid; gap:.35rem; margin:.45rem 0 0; padding-inline-start:1.2rem; color:var(--color-text-secondary); }
 .crm-verification-checklist { display:grid; gap:.65rem; margin:0 0 1rem; padding:1rem; border:1px solid var(--color-border); border-radius:.75rem; }
 .crm-verification-checklist legend { padding:0 .35rem; color:var(--color-text); font-weight:700; }
 .crm-verification-checklist label { display:flex; align-items:flex-start; gap:.55rem; color:var(--color-text); line-height:1.45; }

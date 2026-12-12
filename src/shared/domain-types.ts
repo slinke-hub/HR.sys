@@ -152,8 +152,8 @@ export interface ClientGrowthScoreboardEmployee {
   new_clients: number;
   previous_new_clients: number | null;
   change: number | null;
-  /** Null until HR defines and configures an authoritative verification rule. */
-  verified_clients: number | null;
+  /** Server-calculated count that passed automatic data quality checks; not identity verification. */
+  auto_checked_clients: number | null;
 }
 
 export interface ClientGrowthScoreboardDto {
@@ -169,9 +169,9 @@ export interface ClientGrowthScoreboardDto {
   new_clients: number;
   previous_new_clients: number | null;
   change: number | null;
-  /** Null until HR defines and configures an authoritative verification rule. */
-  verified_clients: number | null;
-  verified_metric_available: boolean;
+  /** Server-calculated count that passed automatic data quality checks; not identity verification. */
+  auto_checked_clients: number | null;
+  auto_checked_metric_available: boolean;
   teams: ClientGrowthScoreboardTeam[];
   employees: ClientGrowthScoreboardEmployee[];
 }
