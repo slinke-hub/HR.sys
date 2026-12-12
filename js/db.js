@@ -4075,6 +4075,37 @@ const db = {
             return { success: false, error };
         }
     },
+    async reviewClientVerification(clientId, status, checks = {}, note = '') {
+        if (!supabaseClient || !clientId) return { success: false, error: new Error('Client is required') };
+        try {
+            const { data, error } = await supabaseClient.rpc('review_crm_client_verification', {
+                p_client_id: clientId,
+                p_status: status,
+                p_name_confirmed: checks.nameConfirmed === true,
+                p_contact_confirmed: checks.contactConfirmed === true,
+                p_identity_confirmed: checks.identityConfirmed === true,
+                p_note: String(note || '').trim() || null
+            });
+            if (error) throw error;
+            return { success: true, data: applyI18nGetters(data) };
+        } catch (error) {
+            console.error('reviewClientVerification Error:', error);
+            return { success: false, error };
+        }
+    },
+    async fetchClientVerificationHistory(clientId) {
+        if (!supabaseClient || !clientId) return { success: false, error: new Error('Client is required') };
+        try {
+            const { data, error } = await supabaseClient.rpc('get_crm_client_verification_history', {
+                p_client_id: clientId
+            });
+            if (error) throw error;
+            return { success: true, data: Array.isArray(data) ? data.map(applyI18nGetters) : [] };
+        } catch (error) {
+            console.error('fetchClientVerificationHistory Error:', error);
+            return { success: false, error };
+        }
+    },
     async fetchContractDocument(documentId) {
         if (!supabaseClient || !documentId) return null;
         try {

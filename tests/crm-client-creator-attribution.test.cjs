@@ -58,7 +58,7 @@ assert.match(i18n, /crm_added_by: "Added by"[\s\S]*crm_legacy_client: "Legacy cl
 assert.match(i18n, /crm_added_by: "أُضيف بواسطة"[\s\S]*crm_legacy_client: "عميل قديم"[\s\S]*crm_unknown_creator: "المنشئ غير معروف"/);
 assert.match(index, /id="crmClientCreatorAttribution"/);
 assert.match(index, /crm-dashboard\.bundle\.js\?v=2026121101/);
-assert.match(index, /js\/app\.js\?v=2026121201/);
+assert.match(index, /js\/app\.js\?v=2026121216/);
 assert.match(css, /\.crm-client-creator-tag[\s\S]*?background: linear-gradient/);
 assert.doesNotMatch(css.match(/\.crm-client-creator-tag\s*\{[^}]*\}/)?.[0] || '', /animation|transition/);
 
