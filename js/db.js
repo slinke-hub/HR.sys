@@ -256,6 +256,7 @@ function validateStorageUploadFile(file, label = 'Attachment', additionalAllowed
 
 const CRM_RESUMABLE_UPLOAD_CHUNK_BYTES = 6 * 1024 * 1024;
 const CRM_RESUMABLE_UPLOAD_RETRY_DELAYS_MS = [0, 1000, 3000, 7000, 15000];
+const CRM_PRESENTATION_PARALLEL_UPLOADS = 2;
 
 function encodeTusMetadataValue(value) {
     const bytes = new TextEncoder().encode(String(value ?? ''));
@@ -373,6 +374,23 @@ async function uploadCrmPresentationFileResumable(bucket, path, file, contentTyp
     }
 
     return createStorageReference(bucket, path);
+}
+
+async function uploadCrmPresentationFile(bucket, path, file, contentType, onProgress) {
+    // TUS adds a session-creation round trip before transferring bytes. For
+    // small attachments, the Storage SDK's single request is faster; larger
+    // files retain resumable uploads and their retry behavior.
+    if (Number(file.size) <= CRM_RESUMABLE_UPLOAD_CHUNK_BYTES) {
+        const { error } = await supabaseClient.storage.from(bucket).upload(path, file, {
+            contentType,
+            cacheControl: '3600',
+            upsert: false
+        });
+        if (error) throw error;
+        onProgress?.(Number(file.size) || 0, Number(file.size) || 0);
+        return createStorageReference(bucket, path);
+    }
+    return uploadCrmPresentationFileResumable(bucket, path, file, contentType, onProgress);
 }
 
 if (window.hrRuntimeConfigError) {
@@ -4662,10 +4680,9 @@ const db = {
         const uploadedPaths = [];
         let insertedRows = [];
         try {
-            const rows = [];
             const uploadEntries = (entries || []).filter(entry => entry?.file
                 && replacementCategories.includes(String(entry.category || '').toUpperCase()));
-            for (const [fileIndex, entry] of uploadEntries.entries()) {
+            const uploadPlans = uploadEntries.map((entry, fileIndex) => {
                 const validationError = validateStorageUploadFile(entry.file, 'Deal attachment', [...CRM_PRESENTATION_MIME_TYPES]);
                 if (validationError) throw validationError;
                 const fileType = getStorageUploadMimeType(entry.file);
@@ -4674,29 +4691,63 @@ const db = {
                 }
                 const safeName = String(entry.file.name || 'file').replace(/[^a-zA-Z0-9._-]/g, '_');
                 const path = `${dealId}/${Date.now()}-${crypto.randomUUID()}-${safeName}`;
-                await uploadCrmPresentationFileResumable('crm-deal-files', path, entry.file, fileType, (bytesUploaded, bytesTotal) => {
-                    options.onProgress?.({
-                        fileIndex: fileIndex + 1,
-                        fileCount: uploadEntries.length,
-                        fileName: entry.file.name,
-                        bytesUploaded,
-                        bytesTotal,
-                        percent: bytesTotal ? Math.round((bytesUploaded / bytesTotal) * 100) : 100
-                    });
-                });
-                uploadedPaths.push(path);
-                rows.push({
-                    deal_id: dealId,
-                    category: String(entry.category || '').toUpperCase(),
-                    file_name: entry.file.name,
-                    file_url: createStorageReference('crm-deal-files', path),
-                    file_type: fileType,
-                    file_size: Number(entry.file.size) || null,
-                    description: entry.description || null,
-                    uploaded_by: userId,
-                    visible_to_project_assignee: entry.visibleToProjectAssignee === true
-                });
-            }
+                return {
+                    entry,
+                    fileIndex,
+                    path,
+                    fileType,
+                    row: {
+                        deal_id: dealId,
+                        category: String(entry.category || '').toUpperCase(),
+                        file_name: entry.file.name,
+                        file_url: createStorageReference('crm-deal-files', path),
+                        file_type: fileType,
+                        file_size: Number(entry.file.size) || null,
+                        description: entry.description || null,
+                        uploaded_by: userId,
+                        visible_to_project_assignee: entry.visibleToProjectAssignee === true
+                    }
+                };
+            });
+            if (!uploadPlans.length) throw new Error('No presentation files were selected.');
+
+            // Upload a small bounded batch in parallel. Track planned paths up
+            // front so partial failures can clean up completed objects after
+            // every in-flight request has settled.
+            uploadedPaths.push(...uploadPlans.map(plan => plan.path));
+            const uploadedBytes = uploadPlans.map(() => 0);
+            const totalBytes = uploadPlans.reduce((total, plan) => total + (Number(plan.entry.file.size) || 0), 0);
+            let nextUploadIndex = 0;
+            let uploadFailure = null;
+            const uploadWorker = async () => {
+                while (!uploadFailure) {
+                    const planIndex = nextUploadIndex++;
+                    if (planIndex >= uploadPlans.length) return;
+                    const plan = uploadPlans[planIndex];
+                    try {
+                        await uploadCrmPresentationFile('crm-deal-files', plan.path, plan.entry.file, plan.fileType, (bytesUploaded, bytesTotal) => {
+                            uploadedBytes[planIndex] = Math.max(0, Math.min(Number(bytesUploaded) || 0, Number(bytesTotal) || 0));
+                            const totalBytesUploaded = uploadedBytes.reduce((sum, value) => sum + value, 0);
+                            options.onProgress?.({
+                                fileIndex: plan.fileIndex + 1,
+                                fileCount: uploadPlans.length,
+                                fileName: plan.entry.file.name,
+                                bytesUploaded,
+                                bytesTotal,
+                                totalBytesUploaded,
+                                totalBytes,
+                                percent: totalBytes ? Math.round((totalBytesUploaded / totalBytes) * 100) : 100
+                            });
+                        });
+                    } catch (error) {
+                        uploadFailure = error;
+                    }
+                }
+            };
+            await Promise.all(Array.from({ length: Math.min(CRM_PRESENTATION_PARALLEL_UPLOADS, uploadPlans.length) }, () => uploadWorker()));
+            if (uploadFailure) throw uploadFailure;
+
+            const rows = uploadPlans.map(plan => plan.row);
             if (!rows.length) throw new Error('No presentation files were selected.');
 
             for (const row of rows) {

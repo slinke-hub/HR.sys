@@ -16667,11 +16667,12 @@ window.handleCrmPresentationRequestSubmit = async function (event) {
             replaceProposal: requestType === 'QUOTE_PROPOSAL',
             preserveExisting: true,
             onProgress: progress => {
-                const fileProgress = progress.bytesTotal ? progress.bytesUploaded / progress.bytesTotal : 1;
-                const overallPercent = Math.round(((progress.fileIndex - 1 + fileProgress) / progress.fileCount) * 100);
+                const overallPercent = progress.totalBytes
+                    ? Math.round((progress.totalBytesUploaded / progress.totalBytes) * 100)
+                    : progress.percent;
                 const progressMessage = currentLang === 'ar'
-                    ? `جارٍ رفع الملف ${progress.fileIndex} من ${progress.fileCount} — ${overallPercent}%`
-                    : `Uploading file ${progress.fileIndex} of ${progress.fileCount} — ${overallPercent}%`;
+                    ? `جارٍ رفع ${progress.fileCount === 1 ? 'الملف' : `${progress.fileCount} ملفات`} — ${overallPercent}%`
+                    : `Uploading ${progress.fileCount} ${progress.fileCount === 1 ? 'file' : 'files'} — ${overallPercent}%`;
                 setUploadStatus(progressMessage, overallPercent);
                 if (submitLabel) submitLabel.textContent = currentLang === 'ar'
                     ? `جارٍ الرفع ${overallPercent}%`
