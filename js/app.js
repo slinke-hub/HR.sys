@@ -17931,6 +17931,48 @@ window.handleClientBusinessCardUpload = async function (file) {
     }
 };
 
+let crmClientOtherLeadSourceDetail = '';
+const CRM_CLIENT_OTHER_SOURCE_VALUE = '__OTHER__';
+const CRM_CLIENT_OTHER_SOURCE_PREFIX = 'Other: ';
+
+function updateCRMClientOtherSourceSummary() {
+    const container = document.getElementById('crmClientOtherSourceDetails');
+    const summary = document.getElementById('crmClientOtherSourceSummary');
+    if (!container || !summary) return;
+    container.hidden = !crmClientOtherLeadSourceDetail;
+    summary.textContent = crmClientOtherLeadSourceDetail ? `${t('crm_source_other') || 'Other'}: ${crmClientOtherLeadSourceDetail}` : '';
+}
+
+window.editCRMClientOtherSource = async () => {
+    const detail = await window.showPromptModal(
+        t('crm_source_other_prompt_message'),
+        t('crm_source_other_prompt_title'),
+        { value: crmClientOtherLeadSourceDetail, required: true }
+    );
+    if (detail === null) return false;
+    const normalized = String(detail).trim();
+    if (!normalized || normalized.length > 113) {
+        showToast(t('crm_source_other_required'), 'danger');
+        return false;
+    }
+    crmClientOtherLeadSourceDetail = normalized;
+    updateCRMClientOtherSourceSummary();
+    return true;
+};
+
+window.handleCRMClientLeadSourceChange = async select => {
+    if (!select) return;
+    const previous = select.dataset.previousValue || '';
+    if (select.value === CRM_CLIENT_OTHER_SOURCE_VALUE) {
+        const accepted = await window.editCRMClientOtherSource();
+        if (!accepted && !crmClientOtherLeadSourceDetail) select.value = previous;
+    } else {
+        crmClientOtherLeadSourceDetail = '';
+        updateCRMClientOtherSourceSummary();
+    }
+    select.dataset.previousValue = select.value;
+};
+
 window.showCRMClientModal = (client = null, openCardPicker = false) => {
     const newDealBtn = document.getElementById('crmClientNewDealBtn');
     const cardSection = document.getElementById('crmClientBusinessCardSection');
@@ -17942,7 +17984,20 @@ window.showCRMClientModal = (client = null, openCardPicker = false) => {
         document.getElementById('crmClientCompany').value = client.company || '';
         document.getElementById('crmClientEmail').value = client.email || '';
         document.getElementById('crmClientPhone').value = client.phone || '';
-        document.getElementById('crmClientLeadSource').value = client.lead_source || '';
+        const leadSourceSelect = document.getElementById('crmClientLeadSource');
+        const savedLeadSource = client.lead_source || '';
+        crmClientOtherLeadSourceDetail = savedLeadSource.startsWith(CRM_CLIENT_OTHER_SOURCE_PREFIX)
+            ? savedLeadSource.slice(CRM_CLIENT_OTHER_SOURCE_PREFIX.length).trim()
+            : '';
+        leadSourceSelect.value = crmClientOtherLeadSourceDetail ? CRM_CLIENT_OTHER_SOURCE_VALUE : savedLeadSource;
+        if (!leadSourceSelect.value && savedLeadSource) {
+            const legacyOption = new Option(savedLeadSource, savedLeadSource);
+            legacyOption.dataset.legacy = 'true';
+            leadSourceSelect.add(legacyOption);
+            leadSourceSelect.value = savedLeadSource;
+        }
+        leadSourceSelect.dataset.previousValue = leadSourceSelect.value;
+        updateCRMClientOtherSourceSummary();
         document.getElementById('crmClientModalTitle').innerText = t('ui_edit_client') || 'Edit Client';
         document.getElementById('crmClientSubmitBtn').innerHTML = `<i data-lucide="save" style="margin-right: 6px; width: 18px; height: 18px; vertical-align: middle;"></i> ${t('html_save_changes')}`;
         if (newDealBtn) newDealBtn.style.display = 'inline-flex';
@@ -17957,7 +18012,11 @@ window.showCRMClientModal = (client = null, openCardPicker = false) => {
         document.getElementById('crmClientCompany').value = '';
         document.getElementById('crmClientEmail').value = '';
         document.getElementById('crmClientPhone').value = '';
-        document.getElementById('crmClientLeadSource').value = '';
+        const leadSourceSelect = document.getElementById('crmClientLeadSource');
+        leadSourceSelect.value = '';
+        leadSourceSelect.dataset.previousValue = '';
+        crmClientOtherLeadSourceDetail = '';
+        updateCRMClientOtherSourceSummary();
         document.getElementById('crmClientModalTitle').innerText = t('ui_new_client') || 'New Client';
         document.getElementById('crmClientSubmitBtn').innerHTML = `<i data-lucide="save" style="margin-right: 6px; width: 18px; height: 18px; vertical-align: middle;"></i> ${t('btn_create_client')}`;
         if (newDealBtn) newDealBtn.style.display = 'none';
@@ -18034,8 +18093,15 @@ window.handleCreateClient = async (e) => {
         company: document.getElementById('crmClientCompany').value,
         email: document.getElementById('crmClientEmail').value,
         phone: document.getElementById('crmClientPhone').value,
-        lead_source: document.getElementById('crmClientLeadSource').value || null
+        lead_source: document.getElementById('crmClientLeadSource').value === CRM_CLIENT_OTHER_SOURCE_VALUE
+            ? (crmClientOtherLeadSourceDetail ? `${CRM_CLIENT_OTHER_SOURCE_PREFIX}${crmClientOtherLeadSourceDetail}` : null)
+            : (document.getElementById('crmClientLeadSource').value || null)
     };
+
+    if (document.getElementById('crmClientLeadSource').value === CRM_CLIENT_OTHER_SOURCE_VALUE && !crmClientOtherLeadSourceDetail) {
+        showToast(t('crm_source_other_required'), 'danger');
+        return;
+    }
 
     let res;
     if (id) {
