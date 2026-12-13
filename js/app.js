@@ -15377,9 +15377,7 @@ async function fetchCrmDashboardPayload() {
         ensureBusinessFinancialAccess()
     ]);
 
-    const departmentName = await getCurrentDepartmentName();
-    const canExportCrmDeals = isSalesMarketingAccessProfile()
-        || isSalesMarketingDepartmentName(departmentName);
+    const canInteractCrm = await canCurrentUserUseCRM();
     const clientsById = new Map((clients || []).map(client => [String(client.id), client]));
     const dealsWithClientCreators = (deals || []).map(deal => {
         const client = clientsById.get(String(deal.client_id || ''));
@@ -15396,7 +15394,6 @@ async function fetchCrmDashboardPayload() {
             }
         };
     });
-
     return {
         lang: currentLang,
         clients: clients || [],
@@ -15409,8 +15406,8 @@ async function fetchCrmDashboardPayload() {
         activity: activity || [],
         profile: currentUserProfile || currentUser || {},
         role: currentUserRole || currentUserProfile?.role || '',
-        canInteractCrm: await canCurrentUserUseCRM(),
-        canExportCrmDeals,
+        canInteractCrm,
+        canExportCrmDeals: canInteractCrm,
         canViewFinancials
     };
 }
