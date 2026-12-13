@@ -21,6 +21,15 @@ const COPY = {
     activeClients: 'Active clients', wonDeals: 'Won deals', openDeals: 'Open deals',
     activityLabel: 'Client activity', noAnalytics: 'No client analytics yet',
     exportDeals: 'Download Excel',
+    exportDateRangeTitle: 'Choose a date range',
+    exportDateRangeHelp: 'Only deals created within this range will be included. Dates use Riyadh time.',
+    dealCreatedDate: 'Deal created date',
+    fromDate: 'From',
+    toDate: 'To',
+    dealsInRange: 'deals in this range',
+    noDealsInRange: 'No deals match this date range.',
+    invalidDateRange: 'Choose a valid date range. The start date must be before the end date.',
+    cancel: 'Cancel',
     account: 'account', accounts: 'accounts', today: 'Today', daysAgo: 'days ago', viewDeal: 'View deal', editDeal: 'Edit deal', deleteDeal: 'Delete deal', unassigned: 'Unassigned',
     approvalPending: 'Approval pending', approvalApproved: 'Approved', approvalRejected: 'Needs revision',
     designInProgress: 'In progress', designLate: 'Late', designCompleted: 'Complete',
@@ -40,6 +49,15 @@ const COPY = {
     activeClients: 'العملاء النشطون', wonDeals: 'الصفقات الفائزة', openDeals: 'الصفقات المفتوحة',
     activityLabel: 'نشاط العميل', noAnalytics: 'لا توجد تحليلات للعملاء بعد',
     exportDeals: 'تنزيل Excel',
+    exportDateRangeTitle: 'اختر نطاقاً زمنياً',
+    exportDateRangeHelp: 'سيتم تضمين الصفقات المنشأة ضمن هذه الفترة فقط. التواريخ حسب توقيت الرياض.',
+    dealCreatedDate: 'تاريخ إنشاء الصفقة',
+    fromDate: 'من',
+    toDate: 'إلى',
+    dealsInRange: 'صفقة ضمن هذه الفترة',
+    noDealsInRange: 'لا توجد صفقات ضمن هذا النطاق الزمني.',
+    invalidDateRange: 'اختر نطاقاً زمنياً صحيحاً؛ يجب أن يسبق تاريخ البداية تاريخ النهاية.',
+    cancel: 'إلغاء',
     account: 'حساب', accounts: 'حسابات', today: 'اليوم', daysAgo: 'أيام مضت', viewDeal: 'عرض الصفقة', editDeal: 'تعديل الصفقة', deleteDeal: 'حذف الصفقة', unassigned: 'غير معيّن',
     approvalPending: 'بانتظار الاعتماد', approvalApproved: 'معتمدة', approvalRejected: 'تحتاج تعديلاً',
     designInProgress: 'قيد التنفيذ', designLate: 'متأخر', designCompleted: 'مكتملة',
@@ -103,11 +121,11 @@ function Metric({ icon: Icon, label, value, tone }) {
   </div>;
 }
 
-function exportCrmDealsToExcel(payload, deals, lang) {
+function exportCrmDealsToExcel(payload, deals, lang, dateRange) {
   const XLSX = window.XLSX;
   if (!XLSX?.utils || typeof XLSX.writeFile !== 'function') {
     window.showToast?.(lang === 'ar' ? 'تصدير Excel غير متاح. أعد تحميل الصفحة ثم حاول مرة أخرى.' : 'Excel export is unavailable. Please reload the page and try again.', 'danger');
-    return;
+    return false;
   }
 
   const headers = lang === 'ar'
@@ -141,8 +159,19 @@ function exportCrmDealsToExcel(payload, deals, lang) {
   worksheet['!autofilter'] = { ref: worksheet['!ref'] || 'A1' };
   const workbook = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(workbook, worksheet, lang === 'ar' ? 'صفقات CRM' : 'CRM Deals');
-  const date = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Riyadh', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
-  XLSX.writeFile(workbook, 'crm-deals-' + date + '.xlsx');
+  XLSX.writeFile(workbook, 'crm-deals-' + dateRange.from + '-to-' + dateRange.to + '.xlsx');
+  return true;
+}
+
+function crmDateInRiyadh(value) {
+  const date = new Date(value);
+  if (!value || Number.isNaN(date.getTime())) return '';
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Riyadh',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit'
+  }).format(date);
 }
 
 function DealCard({ deal, lang, canOpenDetails, canDeleteDeals, canViewFinancials }) {
@@ -319,6 +348,8 @@ function CrmDashboard({ payload = {} }) {
   const lang = payload.lang === 'en' ? 'en' : 'ar';
   const text = COPY[lang];
   const [query, setQuery] = useState('');
+  const [exportRange, setExportRange] = useState({ from: '', to: '' });
+  const [isExportRangeOpen, setIsExportRangeOpen] = useState(false);
   const accessValues = [payload.role, payload.profile?.role, payload.profile?.job_title]
     .map(value => String(value || '').trim().toUpperCase().replace(/[_-]+/g, ' '));
   const canOpenDetails = payload.canInteractCrm === true || accessValues.some(value =>
@@ -360,15 +391,45 @@ function CrmDashboard({ payload = {} }) {
     if (!value) return deals;
     return deals.filter(deal => [deal.title, deal.clientName, deal.crm_clients?.name, deal.details, deal.technical_description, deal.event_type].filter(Boolean).join(' ').toLocaleLowerCase(lang === 'ar' ? 'ar' : 'en').includes(value));
   }, [deals, query, lang]);
+  const rangeIsValid = Boolean(exportRange.from && exportRange.to && exportRange.from <= exportRange.to);
+  const exportDealsInRange = useMemo(() => {
+    if (!rangeIsValid) return [];
+    return deals.filter(deal => {
+      const createdDate = crmDateInRiyadh(deal.created_at);
+      return createdDate && createdDate >= exportRange.from && createdDate <= exportRange.to;
+    });
+  }, [deals, exportRange.from, exportRange.to, rangeIsValid]);
+  const openExportRange = () => {
+    const today = crmDateInRiyadh(new Date());
+    setExportRange({ from: today ? today.slice(0, 7) + '-01' : '', to: today });
+    setIsExportRangeOpen(true);
+  };
+  const downloadExportRange = () => {
+    if (!rangeIsValid || !exportDealsInRange.length) return;
+    if (exportCrmDealsToExcel(payload, exportDealsInRange, lang, exportRange)) setIsExportRangeOpen(false);
+  };
   const openDeals = deals.filter(deal => !['WON', 'LOST'].includes(normalizeStage(deal.stage)));
   const wonDeals = deals.filter(deal => normalizeStage(deal.stage) === 'WON');
   const pipelineValue = openDeals.reduce((sum, deal) => sum + Number(deal.amount || 0), 0);
   return <div dir={lang === 'ar' ? 'rtl' : 'ltr'} lang={lang} className="mogam-crm-react tw-min-w-0 tw-w-full tw-bg-transparent tw-font-sans tw-text-ink">
         <div className="tw-mx-auto tw-w-full tw-max-w-[1800px]">
-          <section className="page-header tw-flex-wrap tw-gap-4"><div className="tw-max-w-3xl"><span className="tw-mb-2 tw-inline-flex tw-items-center tw-gap-1.5 tw-rounded-full tw-bg-blue-50 tw-px-3 tw-py-1 tw-text-[10px] tw-font-black tw-uppercase tw-tracking-[.12em] tw-text-blue-700"><BriefcaseBusiness size={13} />Mogam CRM</span><h1 className="page-title tw-m-0">{text.title}</h1><p className="page-subtitle tw-mb-0 tw-mt-2">{text.subtitle}</p></div><div className="tw-flex tw-w-full tw-flex-wrap tw-items-center tw-justify-end tw-gap-3 sm:tw-w-auto"><label className="search-container crm-dashboard-search tw-m-0 tw-min-w-0 tw-flex-1 sm:tw-w-72 sm:tw-flex-none"><Search size={18} className="search-icon tw-m-0 tw-flex-none" /><input value={query} onChange={event => setQuery(event.target.value)} placeholder={text.search} className="search-input" /></label>{payload.canExportCrmDeals && <button type="button" onClick={() => exportCrmDealsToExcel(payload, deals, lang)} className="btn btn-secondary tw-inline-flex tw-min-h-10 tw-items-center tw-justify-center tw-gap-2"><Download size={17} />{text.exportDeals}</button>}<button type="button" data-crm-new-deal onClick={() => window.showCRMDealModal?.()} className="btn btn-primary tw-inline-flex tw-min-h-10 tw-items-center tw-justify-center tw-gap-2"><Plus size={17} />{text.newDeal}</button><button type="button" onClick={() => window.showCRMClientModal?.()} className="btn btn-secondary tw-inline-flex tw-min-h-10 tw-items-center tw-justify-center tw-gap-2"><Building2 size={17} />{text.addClient}</button></div></section>
+          <section className="page-header tw-flex-wrap tw-gap-4"><div className="tw-max-w-3xl"><span className="tw-mb-2 tw-inline-flex tw-items-center tw-gap-1.5 tw-rounded-full tw-bg-blue-50 tw-px-3 tw-py-1 tw-text-[10px] tw-font-black tw-uppercase tw-tracking-[.12em] tw-text-blue-700"><BriefcaseBusiness size={13} />Mogam CRM</span><h1 className="page-title tw-m-0">{text.title}</h1><p className="page-subtitle tw-mb-0 tw-mt-2">{text.subtitle}</p></div><div className="tw-flex tw-w-full tw-flex-wrap tw-items-center tw-justify-end tw-gap-3 sm:tw-w-auto"><label className="search-container crm-dashboard-search tw-m-0 tw-min-w-0 tw-flex-1 sm:tw-w-72 sm:tw-flex-none"><Search size={18} className="search-icon tw-m-0 tw-flex-none" /><input value={query} onChange={event => setQuery(event.target.value)} placeholder={text.search} className="search-input" /></label>{payload.canExportCrmDeals && <button type="button" onClick={openExportRange} className="btn btn-secondary tw-inline-flex tw-min-h-10 tw-items-center tw-justify-center tw-gap-2"><Download size={17} />{text.exportDeals}</button>}<button type="button" data-crm-new-deal onClick={() => window.showCRMDealModal?.()} className="btn btn-primary tw-inline-flex tw-min-h-10 tw-items-center tw-justify-center tw-gap-2"><Plus size={17} />{text.newDeal}</button><button type="button" onClick={() => window.showCRMClientModal?.()} className="btn btn-secondary tw-inline-flex tw-min-h-10 tw-items-center tw-justify-center tw-gap-2"><Building2 size={17} />{text.addClient}</button></div></section>
           <section className="tw-mb-5 tw-grid tw-grid-cols-1 tw-gap-3 sm:tw-grid-cols-2 xl:tw-grid-cols-4">{canViewFinancials && <Metric icon={CircleDollarSign} label={text.totalPipeline} value={`SAR ${money(pipelineValue)}`} tone="tw-bg-blue-50 tw-text-blue-700" />}<Metric icon={Building2} label={text.activeClients} value={payload.clients?.length || new Set(deals.map(deal => deal.clientName)).size} tone="tw-bg-cyan-50 tw-text-cyan-700" /><Metric icon={Target} label={text.openDeals} value={openDeals.length} tone="tw-bg-amber-50 tw-text-amber-700" /><Metric icon={CheckCircle2} label={text.wonDeals} value={wonDeals.length} tone="tw-bg-emerald-50 tw-text-emerald-700" /></section>
           <PipelineBoard lang={lang} deals={filteredDeals} onDealStageChange={handleDealStageChange} canOpenDetails={canOpenDetails} canDeleteDeals={canDeleteDeals} canViewFinancials={canViewFinancials} />
           <section className="tw-mt-5 tw-grid tw-grid-cols-1 tw-gap-4 md:tw-grid-cols-2 2xl:tw-grid-cols-4"><TasksWidget lang={lang} tasks={payload.tasks || []} deals={deals} /><ActivityWidget lang={lang} activity={payload.activity || []} /><AssignmentsWidget lang={lang} deals={deals} users={payload.users || []} /><AnalyticsWidget lang={lang} deals={deals} clients={payload.clients || []} canViewFinancials={canViewFinancials} /></section>
+          {isExportRangeOpen && <div className="tw-fixed tw-inset-0 tw-grid tw-place-items-center tw-bg-slate-950/55 tw-p-4" style={{ zIndex: 10000 }} onClick={event => { if (event.target === event.currentTarget) setIsExportRangeOpen(false); }}>
+            <section role="dialog" aria-modal="true" aria-labelledby="crm-export-range-title" className="tw-w-full tw-max-w-lg tw-rounded-2xl tw-border tw-border-slate-200 tw-bg-white tw-p-5 tw-shadow-2xl sm:tw-p-6" onKeyDown={event => { if (event.key === 'Escape') setIsExportRangeOpen(false); }}>
+              <h2 id="crm-export-range-title" className="tw-m-0 tw-text-lg tw-font-black tw-text-slate-900">{text.exportDateRangeTitle}</h2>
+              <p className="tw-mb-5 tw-mt-2 tw-text-sm tw-leading-6 tw-text-slate-600">{text.exportDateRangeHelp}</p>
+              <p className="tw-mb-2 tw-text-xs tw-font-bold tw-text-slate-700">{text.dealCreatedDate}</p>
+              <div className="tw-grid tw-grid-cols-1 tw-gap-3 sm:tw-grid-cols-2">
+                <label className="tw-grid tw-gap-1.5"><span className="tw-text-xs tw-font-semibold tw-text-slate-600">{text.fromDate}</span><input type="date" value={exportRange.from} max={exportRange.to || undefined} onChange={event => setExportRange(range => ({ ...range, from: event.target.value }))} className="tw-min-h-11 tw-w-full tw-rounded-xl tw-border tw-border-slate-300 tw-bg-white tw-px-3 tw-text-sm tw-text-slate-900 focus:tw-border-blue-500 focus:tw-outline-none focus:tw-ring-2 focus:tw-ring-blue-100" /></label>
+                <label className="tw-grid tw-gap-1.5"><span className="tw-text-xs tw-font-semibold tw-text-slate-600">{text.toDate}</span><input type="date" value={exportRange.to} min={exportRange.from || undefined} max={crmDateInRiyadh(new Date()) || undefined} onChange={event => setExportRange(range => ({ ...range, to: event.target.value }))} className="tw-min-h-11 tw-w-full tw-rounded-xl tw-border tw-border-slate-300 tw-bg-white tw-px-3 tw-text-sm tw-text-slate-900 focus:tw-border-blue-500 focus:tw-outline-none focus:tw-ring-2 focus:tw-ring-blue-100" /></label>
+              </div>
+              <p className="tw-mb-5 tw-mt-3 tw-text-xs tw-text-slate-600" aria-live="polite">{rangeIsValid ? String(exportDealsInRange.length) + ' ' + text.dealsInRange : text.invalidDateRange}{rangeIsValid && exportDealsInRange.length === 0 ? ' ' + text.noDealsInRange : ''}</p>
+              <div className="tw-flex tw-flex-wrap tw-justify-end tw-gap-2"><button type="button" onClick={() => setIsExportRangeOpen(false)} className="btn btn-secondary">{text.cancel}</button><button type="button" onClick={downloadExportRange} disabled={!rangeIsValid || exportDealsInRange.length === 0} className="btn btn-primary disabled:tw-cursor-not-allowed disabled:tw-opacity-50"><Download size={16} />{text.exportDeals}</button></div>
+            </section>
+          </div>}
         </div>
   </div>;
 }
