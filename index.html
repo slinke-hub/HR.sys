@@ -251,7 +251,7 @@
                 </div>
                 <div class="form-group" style="margin-bottom: 1.5rem;">
                     <label class="form-label" for="crmClientLeadSource" data-i18n="crm_heard_from">Where did the client find us?</label>
-                    <select id="crmClientLeadSource" class="form-control">
+                    <select id="crmClientLeadSource" class="form-control" onchange="handleCRMClientLeadSourceChange(this)">
                         <option value="" data-i18n="crm_select_lead_source">Select a source...</option>
                         <option value="Social media" data-i18n="crm_source_social_media">Social media</option>
                         <option value="WhatsApp" data-i18n="crm_source_whatsapp">WhatsApp</option>
@@ -266,7 +266,12 @@
                         <option value="Old client" data-i18n="crm_source_old_client">Old client</option>
                         <option value="Through old client" data-i18n="crm_source_old_client_legacy">Through old client</option>
                         <option value="Muqam website" data-i18n="crm_source_muqam_website">Muqam website</option>
+                        <option value="__OTHER__" data-i18n="crm_source_other">Other</option>
                     </select>
+                    <div id="crmClientOtherSourceDetails" hidden style="margin-top:.5rem;color:var(--color-text-secondary);">
+                        <span id="crmClientOtherSourceSummary"></span>
+                        <button type="button" class="btn btn-secondary" onclick="editCRMClientOtherSource()"><span data-i18n="crm_source_other_edit">Enter or edit details</span></button>
+                    </div>
                 </div>
                 <div style="display:flex; gap:.75rem; flex-wrap:wrap;">
                     <button type="button" id="crmClientNewDealBtn" class="btn btn-secondary" style="display:none; flex:1 1 160px;" onclick="openCRMDealForClient()"><i data-lucide="plus" style="margin-right:6px; width:18px; height:18px; vertical-align:middle;"></i> <span data-i18n="ui_new_deal">New Deal</span></button>
@@ -1733,7 +1738,7 @@
     <script defer src="runtime-config.js"></script>
     <script defer src="js/db.js?v=2026121218"></script>
     <script defer src="js/shared-services.js?v=2026121201"></script>
-    <script defer src="js/data.js?v=2026121218"></script>
+    <script defer src="js/data.js?v=2026121301"></script>
     <script defer src="js/contract.js?v=1788202890003"></script>
     <script defer src="js/payroll.js"></script>
     <script defer src="js/crm-dashboard.bundle.js?v=2026121101"></script>
@@ -1741,7 +1746,7 @@
     <script defer src="js/enterprise-beta.js"></script>
     <script defer src="js/whatsapp-mock-data.js"></script>
     <script defer src="js/whatsapp-inbox.js"></script>
-    <script defer src="js/app.js?v=2026121218"></script>
+    <script defer src="js/app.js?v=2026121301"></script>
 
     <!-- Payroll Log Sales Modal -->
     <div class="modal" id="payrollLogSalesModal">
