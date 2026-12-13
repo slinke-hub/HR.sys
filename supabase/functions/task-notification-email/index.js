@@ -286,6 +286,28 @@ Deno.serve(async (request) => {
 
   const taskMap = new Map((queuedTasks || []).map((task) => [task.id, task]));
   const recipientIds = [...new Set(queued.map((item) => item.recipient_id).filter(Boolean))];
+  const { data: emailPreferences, error: emailPreferenceError } = recipientIds.length
+    ? await admin.from("user_notification_preferences").select("user_id,email_enabled").in("user_id", recipientIds)
+    : { data: [], error: null };
+  if (emailPreferenceError) return json({ error: "Unable to verify email notification preferences" }, 500);
+  const emailEnabledRecipientIds = new Set((emailPreferences || [])
+    .filter((preference) => preference.email_enabled === true)
+    .map((preference) => preference.user_id));
+  const preferenceSuppressedIds = queued
+    .filter((item) => !emailEnabledRecipientIds.has(item.recipient_id))
+    .map((item) => item.id);
+  if (preferenceSuppressedIds.length) {
+    const { error: preferenceSuppressError } = await admin.from("task_email_outbox").update({
+      status: "cancelled",
+      last_error: "Recipient has not enabled email notifications.",
+    }).in("id", preferenceSuppressedIds);
+    if (preferenceSuppressError) return json({ error: "Unable to suppress emails for opted-out recipients" }, 500);
+    const preferenceSuppressedSet = new Set(preferenceSuppressedIds);
+    queued = queued.filter((item) => !preferenceSuppressedSet.has(item.id));
+    if (!queued.length) {
+      return json({ processed: queuedRows.length, sent: 0, failed: 0, suppressed: preferenceSuppressedIds.length });
+    }
+  }
   const { data: recipientProfiles, error: recipientProfileError } = recipientIds.length
     ? await admin.from("profiles").select("id,role").in("id", recipientIds)
     : { data: [], error: null };
@@ -712,5 +734,5 @@ Deno.serve(async (request) => {
     }
   }
 
-  return json({ processed: queued.length + assignmentSuppressedIds.length, sent, failed, suppressed: suppressedIds.length + assignmentSuppressedIds.length });
+  return json({ processed: queued.length + assignmentSuppressedIds.length + preferenceSuppressedIds.length, sent, failed, suppressed: suppressedIds.length + assignmentSuppressedIds.length + preferenceSuppressedIds.length });
 });

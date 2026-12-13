@@ -3212,6 +3212,39 @@ const db = {
             return { success: false, error };
         }
     },
+    async getMyEmailNotificationPreference() {
+        if (!supabaseClient) return { success: false, enabled: false, error: new Error('Not connected') };
+        try {
+            const { data, error } = await supabaseClient
+                .from('user_notification_preferences')
+                .select('email_enabled')
+                .maybeSingle();
+            if (error) throw error;
+            return { success: true, enabled: data?.email_enabled === true };
+        } catch (error) {
+            console.error('getMyEmailNotificationPreference Error:', error?.message || error);
+            return { success: false, enabled: false, error };
+        }
+    },
+    async setMyEmailNotificationPreference(enabled) {
+        if (!supabaseClient) return { success: false, error: new Error('Not connected') };
+        try {
+            const { data: authData, error: authError } = await supabaseClient.auth.getUser();
+            if (authError) throw authError;
+            const userId = authData?.user?.id;
+            if (!userId) throw new Error('Authentication required');
+            const { data, error } = await supabaseClient
+                .from('user_notification_preferences')
+                .upsert({ user_id: userId, email_enabled: enabled === true }, { onConflict: 'user_id' })
+                .select('email_enabled')
+                .single();
+            if (error) throw error;
+            return { success: true, enabled: data.email_enabled === true };
+        } catch (error) {
+            console.error('setMyEmailNotificationPreference Error:', error?.message || error);
+            return { success: false, error };
+        }
+    },
     async fetchNotifications(userIdOrOptions = null) {
         if (!supabaseClient) return [];
         try {
