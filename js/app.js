@@ -8128,9 +8128,10 @@ window.deleteReminder = async (id) => {
 };
 
 async function renderProfile() {
-    const [profile, notificationSoundPreference] = await Promise.all([
+    const [profile, notificationSoundPreference, emailNotificationPreference] = await Promise.all([
         db.getUserProfile(currentUser.id),
-        db.getMyNotificationSoundPreference()
+        db.getMyNotificationSoundPreference(),
+        db.getMyEmailNotificationPreference()
     ]);
     const [ownContracts, ownPrintRequests] = await Promise.all([
         db.fetchContracts(currentUser.id),
@@ -8243,7 +8244,17 @@ async function renderProfile() {
 
                 <div class="card profile-notification-settings">
                     <div class="card-title">${currentLang === 'ar' ? 'إعدادات الإشعارات' : 'Notification settings'}</div>
-                    <p class="text-muted">${currentLang === 'ar' ? 'تحكم في نغمة الإشعارات على هذا الحساب.' : 'Control the notification ringtone for your account.'}</p>
+                    <p class="text-muted">${currentLang === 'ar' ? 'اختر كيف تريد استلام إشعارات حسابك.' : 'Choose how you receive updates for your account.'}</p>
+                    <div style="padding:.85rem 0;border-bottom:1px solid var(--color-border);margin-bottom:.85rem;">
+                        <strong style="display:block;margin-bottom:.25rem;">${currentLang === 'ar' ? 'البريد الإلكتروني للحساب' : 'Account email'}</strong>
+                        <span data-no-translate>${escapeHTML(currentUser.email || '')}</span>
+                        <small style="display:block;margin-top:.35rem;color:var(--color-text-secondary);">${currentLang === 'ar' ? 'سيتم إرسال الرسائل إلى بريد تسجيل الدخول هذا. لا يلزم ربط Gmail أو تسجيل الدخول إليه.' : 'Updates go to this sign-in address. You do not need to connect or sign in to Gmail.'}</small>
+                    </div>
+                    <label class="profile-notification-sound-setting" for="profileEmailNotificationsEnabled" style="display:flex;align-items:center;justify-content:space-between;gap:1rem;margin-bottom:.8rem;">
+                        <span>${currentLang === 'ar' ? 'إرسال إشعارات المهام والطلبات والتعليقات عبر البريد' : 'Email me about task assignments, request updates, and comments'}</span>
+                        <input type="checkbox" id="profileEmailNotificationsEnabled" ${emailNotificationPreference.enabled ? 'checked' : ''} onchange="window.saveEmailNotificationPreference(this)">
+                    </label>
+                    <small style="display:block;margin-bottom:1rem;color:var(--color-text-secondary);">${currentLang === 'ar' ? 'عند التفعيل، ستصل ملخصات الإشعارات إلى بريد حسابك عبر خدمة البريد الخاصة بالشركة. يمكنك إيقافها في أي وقت.' : 'When enabled, notification summaries are sent through the company email service. You can turn this off anytime.'}</small>
                     <label class="profile-notification-sound-setting" for="profileNotificationSoundEnabled" style="display:flex;align-items:center;justify-content:space-between;gap:1rem;">
                         <span>${currentLang === 'ar' ? 'تشغيل نغمة الإشعار' : 'Play notification ringtone'}</span>
                         <input type="checkbox" id="profileNotificationSoundEnabled" ${notificationSoundPreference.enabled ? 'checked' : ''} onchange="window.saveNotificationSoundPreference(this)">
@@ -13811,6 +13822,27 @@ window.saveNotificationSoundPreference = async function (input) {
         return;
     }
     notificationSoundEnabled = result.enabled;
+    input.checked = result.enabled;
+};
+
+window.saveEmailNotificationPreference = async function (input) {
+    if (!input || !currentUser) return;
+    const requestedValue = input.checked === true;
+    const previousValue = !requestedValue;
+    input.disabled = true;
+    let result;
+    try {
+        result = await db.setMyEmailNotificationPreference(requestedValue);
+    } catch (error) {
+        result = { success: false, error };
+    } finally {
+        input.disabled = false;
+    }
+    if (!result.success) {
+        input.checked = previousValue;
+        showToast(result.error?.message || (currentLang === 'ar' ? 'تعذر حفظ إعداد البريد الإلكتروني.' : 'Unable to save the email notification setting.'), 'danger');
+        return;
+    }
     input.checked = result.enabled;
 };
 
