@@ -3461,7 +3461,8 @@ async function renderDashboard() {
 
     const isClockedIn = todayAttendance != null && !todayAttendance.clock_out_time;
     window.currentTodayAttendance = todayAttendance || null;
-    const announcementsList = announcements || [];
+    const announcementsUnavailable = announcements === null;
+    const announcementsList = Array.isArray(announcements) ? announcements : [];
     const dashboardPendingRequestCount = [...(dashboardLeaves || []), ...(dashboardGenericRequests || [])]
         .filter(request => String(request.status || '').toUpperCase().startsWith('PENDING')).length;
     const dashboardAnnouncementCount = announcementsList.length;
@@ -3474,7 +3475,7 @@ async function renderDashboard() {
     const welcomeMessage = t(greetingKey).replace('{name}', escapeHTML(dashboardName));
     const currentYear = new Date().getFullYear();
     const configuredAnnualAllowance = Number(profile?.annual_leave_allowance);
-    const annualAllowance = Number.isFinite(configuredAnnualAllowance) && configuredAnnualAllowance > 0 ? configuredAnnualAllowance : 30;
+    const annualAllowance = Number.isFinite(configuredAnnualAllowance) && configuredAnnualAllowance > 0 ? configuredAnnualAllowance : null;
     const annualLeaveDays = request => {
         if (!request.start_date || !request.end_date) return 0;
         const start = new Date(`${request.start_date}T00:00:00`);
@@ -3506,9 +3507,9 @@ async function renderDashboard() {
     const nextYearStart = new Date(currentYear + 1, 0, 1);
     const daysInYear = Math.round((nextYearStart - yearStart) / 86400000);
     const elapsedDays = Math.min(daysInYear, Math.max(1, Math.floor((now - yearStart) / 86400000) + 1));
-    const accruedAnnualLeave = annualAllowance * (elapsedDays / daysInYear);
-    const annualAvailable = Math.max(0, accruedAnnualLeave - annualUtilized - annualRequested);
-    const annualAvailableByYearEnd = Math.max(0, annualAllowance - annualUtilized - annualRequested);
+    const accruedAnnualLeave = annualAllowance === null ? null : annualAllowance * (elapsedDays / daysInYear);
+    const annualAvailable = accruedAnnualLeave === null ? null : Math.max(0, accruedAnnualLeave - annualUtilized - annualRequested);
+    const annualAvailableByYearEnd = annualAllowance === null ? null : Math.max(0, annualAllowance - annualUtilized - annualRequested);
     const annualBalanceAsOf = now.toLocaleDateString(undefined, { day: '2-digit', month: 'short', year: 'numeric' });
     const canUsePersonalLeaveWidgets = ['EMPLOYEE', 'MANAGER', 'SUPERVISOR'].includes(String(currentUserRole || '').toUpperCase());
 
@@ -3524,7 +3525,9 @@ async function renderDashboard() {
             </div>
         </div>
     `).join('');
-    if (announcementsList.length === 0) {
+    if (announcementsUnavailable) {
+        announcementsHTML = `<p role="status" style="color: var(--color-danger); padding: 1rem 0;">${currentLang === 'ar' ? 'تعذر تحميل الإعلانات. حاول تحديث الصفحة.' : 'Announcements could not be loaded. Please refresh and try again.'}</p>`;
+    } else if (announcementsList.length === 0) {
         announcementsHTML = `<p style="color: var(--color-text-secondary); padding: 1rem 0;">${t('dash_no_announcements')}</p>`;
     }
 
@@ -5522,19 +5525,20 @@ async function renderLeaveCalculator() {
     const rows = (profiles || []).map(profile => {
         const mine = (requests || []).filter(r => r.employee_id === profile.id && new Date(r.start_date || r.created_at).getFullYear() === year);
         const sum = (type, status) => mine.filter(r => String(r.leave_type || '').toLowerCase() === type && (!status || String(r.status || '').toUpperCase().startsWith(status))).reduce((n, r) => n + days(r.start_date, r.end_date), 0);
-        const allowance = Number(profile.annual_leave_allowance) > 0 ? Number(profile.annual_leave_allowance) : 30;
+        const allowanceValue = Number(profile.annual_leave_allowance);
+        const allowance = Number.isFinite(allowanceValue) && allowanceValue > 0 ? allowanceValue : null;
         const requested = mine.filter(r => String(r.status || '').toUpperCase().startsWith('PENDING')).reduce((n, r) => n + days(r.start_date, r.end_date), 0);
         const approved = mine.filter(r => String(r.status || '').toUpperCase().startsWith('APPROVED')).reduce((n, r) => n + days(r.start_date, r.end_date), 0);
-        return { name: window.formatEmployeeName(profile) || '—', department: departmentMap[profile.department_id] || '—', allowance, requested, approved, remaining: Math.max(0, allowance - approved), annual: sum('annual leave'), sick: sum('sick leave') };
+        return { name: window.formatEmployeeName(profile) || '—', department: departmentMap[profile.department_id] || '—', allowance, requested, approved, remaining: allowance === null ? null : Math.max(0, allowance - approved), annual: sum('annual leave'), sick: sum('sick leave') };
     });
     window.leaveCalculatorRows = rows;
     const e = value => escapeHTML(String(value ?? ''));
-    return `<section class="page-section leave-calculator-page"><div class="page-header"><div><span class="eyebrow">${e(t('nav_leave_calculator'))}</span><h1 class="page-title">${e(t('leave_report_title') || 'Leave calculator')}</h1><p class="page-subtitle">${e(t('leave_report_subtitle') || 'Detailed leave report for all employees')}</p></div><button class="btn btn-secondary" type="button" onclick="window.downloadLeaveReport()"><i data-lucide="download"></i> ${e(t('download_report') || 'Download report')}</button></div><div class="card leave-calculator-summary"><div><strong>${rows.length}</strong><span>${e(t('employees') || 'Employees')}</span></div><div><strong>${rows.reduce((n,r)=>n+r.approved,0)}</strong><span>${e(t('leave_days_used') || 'Approved days')}</span></div><div><strong>${rows.reduce((n,r)=>n+r.requested,0)}</strong><span>${e(t('leave_days_requested') || 'Requested days')}</span></div></div><div class="card leave-report-card"><div class="table-responsive"><table class="data-table leave-report-table"><thead><tr><th>${e(t('employee_name') || 'Employee')}</th><th>${e(t('department') || 'Department')}</th><th>${e(t('annual_leave') || 'Annual leave')}</th><th>${e(t('leave_days_requested') || 'Requested')}</th><th>${e(t('leave_days_used') || 'Approved')}</th><th>${e(t('leave_remaining') || 'Remaining')}</th><th>${e(t('sick_leave') || 'Sick leave')}</th></tr></thead><tbody>${rows.map(r=>`<tr><td>${e(r.name)}</td><td>${e(r.department)}</td><td>${r.allowance}</td><td>${r.requested}</td><td>${r.approved}</td><td><span class="leave-remaining-badge">${r.remaining}</span></td><td>${r.sick}</td></tr>`).join('') || `<tr><td colspan="7">${e(t('no_data') || 'No data available')}</td></tr>`}</tbody></table></div></div></section>`;
+    return `<section class="page-section leave-calculator-page"><div class="page-header"><div><span class="eyebrow">${e(t('nav_leave_calculator'))}</span><h1 class="page-title">${e(t('leave_report_title') || 'Leave calculator')}</h1><p class="page-subtitle">${e(t('leave_report_subtitle') || 'Detailed leave report for all employees')}</p></div><button class="btn btn-secondary" type="button" onclick="window.downloadLeaveReport()"><i data-lucide="download"></i> ${e(t('download_report') || 'Download report')}</button></div><div class="card leave-calculator-summary"><div><strong>${rows.length}</strong><span>${e(t('employees') || 'Employees')}</span></div><div><strong>${rows.reduce((n,r)=>n+r.approved,0)}</strong><span>${e(t('leave_days_used') || 'Approved days')}</span></div><div><strong>${rows.reduce((n,r)=>n+r.requested,0)}</strong><span>${e(t('leave_days_requested') || 'Requested days')}</span></div></div><div class="card leave-report-card"><div class="table-responsive"><table class="data-table leave-report-table"><thead><tr><th>${e(t('employee_name') || 'Employee')}</th><th>${e(t('department') || 'Department')}</th><th>${e(t('annual_leave') || 'Annual leave')}</th><th>${e(t('leave_days_requested') || 'Requested')}</th><th>${e(t('leave_days_used') || 'Approved')}</th><th>${e(t('leave_remaining') || 'Remaining')}</th><th>${e(t('sick_leave') || 'Sick leave')}</th></tr></thead><tbody>${rows.map(r=>`<tr><td>${e(r.name)}</td><td>${e(r.department)}</td><td>${r.allowance === null ? '—' : r.allowance}</td><td>${r.requested}</td><td>${r.approved}</td><td><span class="leave-remaining-badge">${r.remaining === null ? '—' : r.remaining}</span></td><td>${r.sick}</td></tr>`).join('') || `<tr><td colspan="7">${e(t('no_data') || 'No data available')}</td></tr>`}</tbody></table></div></div></section>`;
 }
 
 window.downloadLeaveReport = function () {
     const rows = window.leaveCalculatorRows || [];
-    const csv = [['Employee','Department','Annual allowance','Requested','Approved','Remaining','Sick leave'], ...rows.map(r => [r.name,r.department,r.allowance,r.requested,r.approved,r.remaining,r.sick])].map(row => row.map(v => `"${String(v).replace(/"/g, '""')}"`).join(',')).join('\n');
+    const csv = [['Employee','Department','Annual allowance','Requested','Approved','Remaining','Sick leave'], ...rows.map(r => [r.name,r.department,r.allowance ?? '',r.requested,r.approved,r.remaining ?? '',r.sick])].map(row => row.map(v => `"${String(v).replace(/"/g, '""')}"`).join(',')).join('\n');
     const url = URL.createObjectURL(new Blob([`\ufeff${csv}`], {type:'text/csv;charset=utf-8'})); const a = document.createElement('a'); a.href = url; a.download = `leave-report-${new Date().getFullYear()}.csv`; a.click(); URL.revokeObjectURL(url);
 };
 
@@ -5570,8 +5574,8 @@ async function renderLeave() {
         else if (r.leave_type === 'Unpaid Leave') unpaidTaken += days;
     });
 
-    const annualAllowance = profile.annual_leave_allowance || 30;
-    const sickAllowance = profile.sick_leave_allowance || 10;
+    const annualAllowance = Number(profile?.annual_leave_allowance) > 0 ? Number(profile.annual_leave_allowance) : null;
+    const sickAllowance = Number(profile?.sick_leave_allowance) > 0 ? Number(profile.sick_leave_allowance) : null;
 
     let rowsHTML = requests.map(r => {
         let badgeClass = 'info';
@@ -5626,13 +5630,13 @@ async function renderLeave() {
             <div class="card col-span-4" style="border-top: 4px solid var(--color-primary);">
                 <div style="font-size: 0.875rem; color: var(--color-text-secondary); margin-bottom: 0.5rem;">${t('leave_annual_bal')}</div>
                 <div style="display: flex; justify-content: space-between; align-items: baseline;">
-                    <h2 style="font-size: 2.5rem; margin: 0;">${Math.max(0, annualAllowance - annualTaken)} <span style="font-size: 1rem; color: var(--color-text-secondary);">/ ${annualAllowance} ${t('leave_days')}</span></h2>
+                    <h2 style="font-size: 2.5rem; margin: 0;">${annualAllowance === null ? '—' : `${Math.max(0, annualAllowance - annualTaken)} <span style="font-size: 1rem; color: var(--color-text-secondary);">/ ${annualAllowance} ${t('leave_days')}</span>`}</h2>
                 </div>
             </div>
             <div class="card col-span-4" style="border-top: 4px solid var(--color-success);">
                 <div style="font-size: 0.875rem; color: var(--color-text-secondary); margin-bottom: 0.5rem;">${t('leave_sick_bal')}</div>
                 <div style="display: flex; justify-content: space-between; align-items: baseline;">
-                    <h2 style="font-size: 2.5rem; margin: 0;">${Math.max(0, sickAllowance - sickTaken)} <span style="font-size: 1rem; color: var(--color-text-secondary);">/ ${sickAllowance} ${t('leave_days')}</span></h2>
+                    <h2 style="font-size: 2.5rem; margin: 0;">${sickAllowance === null ? '—' : `${Math.max(0, sickAllowance - sickTaken)} <span style="font-size: 1rem; color: var(--color-text-secondary);">/ ${sickAllowance} ${t('leave_days')}</span>`}</h2>
                 </div>
             </div>
             <div class="card col-span-4" style="border-top: 4px solid var(--color-warning);">
@@ -12719,6 +12723,7 @@ async function renderTemplates() {
     const templates = [
         {
             type: 'employees',
+            importSupported: true,
             icon: 'users',
             titleKey: 'ui_template_employees',
             titleFallback: 'Employees Template',
@@ -12730,7 +12735,8 @@ async function renderTemplates() {
             icon: 'building-2',
             titleKey: 'ui_template_clients',
             titleFallback: 'Clients Template',
-            desc: 'Import CRM clients and deal pipelines.',
+            importSupported: false,
+            desc: 'Download a blank client template. Bulk import is not available.',
             columns: ['company_name', 'contact_name', 'email', 'phone', 'industry', 'country', 'city', 'deal_stage', 'deal_value', 'notes']
         },
         {
@@ -12738,7 +12744,8 @@ async function renderTemplates() {
             icon: 'folder-kanban',
             titleKey: 'ui_template_projects',
             titleFallback: 'Projects Template',
-            desc: 'Import projects and associate them with clients.',
+            importSupported: false,
+            desc: 'Download a blank project template. Bulk import is not available.',
             columns: ['project_name', 'project_type', 'category', 'description', 'status', 'assigned_people', 'tags', 'start_date', 'end_date', 'client']
         },
         {
@@ -12746,11 +12753,13 @@ async function renderTemplates() {
             icon: 'list-checks',
             titleKey: 'ui_template_tasks',
             titleFallback: 'Tasks Template',
-            desc: 'Import tasks across multiple projects in bulk.',
+            importSupported: false,
+            desc: 'Download a blank task template. Bulk import is not available.',
             columns: ['title', 'description', 'assignee_email', 'supervisor_email', 'due_date', 'priority', 'status', 'category', 'project_name', 'tags']
         },
         {
             type: 'departments_jobtitles',
+            importSupported: true,
             icon: 'building',
             titleKey: 'ui_template_dept_jobs',
             titleFallback: 'Departments & Job Titles',
@@ -12777,10 +12786,10 @@ async function renderTemplates() {
                         <i data-lucide="download" style="width:16px;height:16px;"></i>
                         <span data-i18n="ui_download">${t('ui_download') || 'Download'}</span>
                     </button>
-                    <button class="btn btn-primary" onclick="triggerBulkUpload('${tmpl.type}')">
+                    ${tmpl.importSupported ? `<button class="btn btn-primary" onclick="triggerBulkUpload('${tmpl.type}')">
                         <i data-lucide="upload" style="width:16px;height:16px;"></i>
                         <span data-i18n="ui_bulk_upload">${t('ui_bulk_upload') || 'Bulk Upload'}</span>
-                    </button>
+                    </button>` : `<button class="btn btn-secondary" type="button" disabled title="Bulk import is not available">Bulk import unavailable</button>`}
                 </div>
             </div>
         </div>
@@ -12827,22 +12836,11 @@ window.downloadTemplate = function (type) {
 
 
 
-    const examples = {
-        employees: ['MQ-0001', 'John Doe', 'Ø¬ÙˆÙ† Ø¯Ùˆ', '', '', 'Pass123!'],
-        clients: ['Acme Corp', 'Jane Smith', 'jane@acme.com', '+1234567890', 'Technology', 'Saudi Arabia', 'Riyadh', 'Negotiation', '50000', 'Key account'],
-        projects: ['Website Redesign', 'Client', 'Enterprise', 'New website for client', 'active', 'john@example.com', 'Frontend,UI/UX', '2024-01-01', '2024-06-30', 'Acme Corp'],
-        tasks: ['Design homepage mockup', 'Create high-fidelity wireframes', 'john@example.com', 'manager@example.com', '2024-03-15', 'high', 'todo', 'Design', 'Website Redesign', 'Frontend,UI/UX'],
-        departments_jobtitles: ['Engineering', 'Ø§Ù„Ù‡Ù†Ø¯Ø³Ø©', 'Software Engineer', 'Ù…Ù‡Ù†Ø¯Ø³ Ø¨Ø±Ù…Ø¬ÙŠØ§Øª', 'MQ-0001']
-    };
-
-        const cols = schemas[type];
+    const cols = schemas[type];
     if (!cols) { showToast(window.t('msg_toast_38') || 'Unknown template type', 'error'); return; }
     
     try {
-        const data = [
-            cols.reduce((acc, col, i) => { acc[col] = examples[type][i]; return acc; }, {})
-        ];
-        const ws = XLSX.utils.json_to_sheet(data, { header: cols });
+        const ws = XLSX.utils.aoa_to_sheet([cols]);
         const wb = XLSX.utils.book_new();
         XLSX.utils.book_append_sheet(wb, ws, "Import Data");
         XLSX.writeFile(wb, `${type}_template.xlsx`);
@@ -18314,21 +18312,11 @@ window.handleCreateDeal = async (e) => {
 // Integrations / Webhooks Features
 // ==========================================
 
-window.toggleWhatsappBeta = function(enabled) {
-    if (enabled) {
-        localStorage.setItem('whatsapp_inbox_beta', 'true');
-        const navItem = document.getElementById('navWhatsAppBeta');
-        if (navItem) navItem.style.display = 'flex';
-        showToast('WhatsApp Inbox (Beta) has been enabled for Admins.', 'success');
-    } else {
-        localStorage.removeItem('whatsapp_inbox_beta');
-        const navItem = document.getElementById('navWhatsAppBeta');
-        if (navItem) navItem.style.display = 'none';
-        if (window.currentView === 'whatsapp_inbox') {
-            renderView('dashboard');
-        }
-        showToast('WhatsApp Inbox (Beta) disabled.', 'success');
-    }
+window.toggleWhatsappBeta = function() {
+    localStorage.removeItem('whatsapp_inbox_beta');
+    const navItem = document.getElementById('navWhatsAppBeta');
+    if (navItem) navItem.style.display = 'none';
+    if (window.currentView === 'whatsapp_inbox') renderView('dashboard');
 };
 
 async function renderIntegrations() {
@@ -18384,17 +18372,11 @@ async function renderIntegrations() {
             
             <div class="card" style="grid-column: span 12 / span 12; border-left: 4px solid var(--color-primary);">
                 <div class="card-title" style="display:flex; justify-content:space-between; align-items:center;">
-                    <span><i data-lucide="message-circle" style="width:20px;height:20px;margin-inline-end:8px;vertical-align:middle;"></i> WhatsApp Beta</span>
-                    <small class="nav-beta-badge" style="position:static;">EXPERIMENTAL</small>
+                    <span><i data-lucide="message-circle" style="width:20px;height:20px;margin-inline-end:8px;vertical-align:middle;"></i> WhatsApp Inbox</span>
+                    <small class="status-badge info" style="position:static;">NOT CONNECTED</small>
                 </div>
                 <div style="margin-bottom: 1.5rem; color: var(--color-text-secondary); line-height: 1.5;">
-                    <p>Enable the WhatsApp Inbox Beta feature to allow authorized administrators to view and manage demo conversations.</p>
-                </div>
-                <div style="display:flex; gap:2rem; flex-wrap:wrap; margin-bottom:1.5rem;">
-                    <label style="display:flex; align-items:center; gap:0.5rem; cursor:pointer;">
-                        <input type="checkbox" id="settingWhatsappBetaEnabled" onchange="window.toggleWhatsappBeta(this.checked)" ${localStorage.getItem('whatsapp_inbox_beta') === 'true' ? 'checked' : ''}>
-                        <span style="font-weight:500;">Enable WhatsApp Inbox (Beta)</span>
-                    </label>
+                    <p>WhatsApp Inbox is unavailable until a live provider and persistent message storage are configured.</p>
                 </div>
             </div>
 

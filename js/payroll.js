@@ -25,7 +25,7 @@ async function renderPayrollModule() {
                 <button class="btn btn-secondary" onclick="downloadPayrollTemplate()"><i data-lucide="download"></i> Excel Template</button>
                 <button class="btn btn-secondary" onclick="document.getElementById('bulkPayslipUpload').click()"><i data-lucide="upload"></i> Upload Excel</button>
                 <button class="btn btn-secondary" onclick="window.print()"><i data-lucide="printer"></i> Print</button>
-                <button class="btn btn-primary" onclick="generateAllPayslips()"><i data-lucide="calculator"></i> Generate Payslips</button>
+                <button class="btn btn-secondary" onclick="generateAllPayslips()" title="Requires configured commission targets and verified overtime calculations"><i data-lucide="calculator"></i> Automatic generation unavailable</button>
             </div>
         </div>
         
@@ -103,110 +103,11 @@ async function renderPayrollDashboardTab() {
 }
 
 window.generateAllPayslips = async function() {
-    const modal = document.getElementById('payrollProcessingModal');
-    const msg = document.getElementById('payrollProcessingMessage');
-    if (modal) {
-        msg.textContent = "Running calculations and saving...";
-        modal.style.display = 'flex';
-    }
-    
-    const today = new Date();
-    const currentMonth = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}`;
-
-    const employees = await db.fetchAllEmployees();
-    const sales = await db.fetchMonthlySales(currentMonth);
-    const absences = await db.fetchAbsences(currentMonth);
-    const loans = await db.fetchEmployeeLoans();
-    const settings = await db.fetchPayrollSettings();
-    const adjustments = await db.fetchPayrollAdjustments(currentMonth);
-
-    const generatedPayslips = [];
-    
-    for (const emp of employees) {
-        if(emp.role === 'ADMIN' && (!emp.base_salary || emp.base_salary === 0)) continue; // skip pure admins without salary
-        
-        const baseSalary = emp.base_salary || 0;
-        
-        // 1. Commission Calculation
-        let commission = 0;
-        const empSales = sales.filter(s => s.employee_id === emp.id);
-        const actualSales = empSales.reduce((sum, s) => sum + Number(s.amount), 0);
-        const targetSales = 10000; // Mock target for now
-        
-        const percentageAchieved = targetSales > 0 ? (actualSales / targetSales) * 100 : 0;
-        if (percentageAchieved > 50 && percentageAchieved <= 100) {
-            commission = actualSales * 0.05;
-        } else if (percentageAchieved > 100) {
-            commission = actualSales * 0.10;
-        }
-        
-        // 2. Overtime
-        let overtimePay = 0;
-        if (settings.is_overtime_enabled) {
-            // Mock OT for now, or check adjustments
-            const otHours = 0;
-            const hourlyRate = (baseSalary / 30) / 8;
-            overtimePay = otHours * (hourlyRate * 1.5);
-        }
-
-        // 3. Deductions
-        const dailyRate = baseSalary / 30;
-        const empAbsences = absences.filter(a => a.employee_id === emp.id && !a.is_excused);
-        const absenceDeduction = empAbsences.length * dailyRate;
-        
-        const empLoans = loans.filter(l => l.employee_id === emp.id && l.remaining_balance > 0);
-        let loanDeduction = 0;
-        empLoans.forEach(l => {
-            loanDeduction += Math.min(Number(l.monthly_installment), Number(l.remaining_balance));
-        });
-        
-        let totalDeductions = absenceDeduction + loanDeduction;
-        
-        // 4. Adjustments
-        const empAdjs = adjustments.filter(a => a.employee_id === emp.id);
-        empAdjs.forEach(a => {
-            if(a.type === 'BONUS') commission += Number(a.amount);
-            if(a.type === 'DEDUCTION') totalDeductions += Number(a.amount);
-        });
-
-        const netPay = baseSalary + commission + overtimePay - totalDeductions;
-        
-        generatedPayslips.push({
-            employee_id: emp.id,
-            employee_name: emp.full_name || 'Unknown',
-            month_year: currentMonth,
-            base_salary: baseSalary,
-            commission: commission,
-            overtime_pay: overtimePay,
-            deductions: totalDeductions,
-            net_pay: netPay
-        });
-    }
-
-    if (generatedPayslips.length > 0) {
-        await db.saveReleasedPayslips(generatedPayslips);
-    }
-    
-    if (modal) {
-        modal.style.display = 'none';
-    }
-    
-    // Show success modal instead of alert
-    if (document.getElementById('successModal')) {
-        const titleEl = document.getElementById('successModalTitle');
-        const msgEl = document.getElementById('successModalMessage');
-        if (titleEl) titleEl.innerText = (window.t && window.t('success')) || 'Success';
-        if (msgEl) msgEl.innerText = (window.t && window.t('payslips_generated')) || 'Payslips generated and saved successfully!';
-        
-        document.getElementById('successModal').classList.add('active', 'show');
-        if (window.lucide) {
-            window.lucide.createIcons();
-        }
-    } else {
-        window.showAppMessageModal("Payslips generated and saved successfully!");
-    }
-    window.switchPayrollTab('released');
+    showToast('Automatic payslip generation is unavailable because sales targets and verified overtime calculations are not configured. Use the reviewed payroll spreadsheet upload.', 'error');
 };
+
+/* Legacy payroll calculation removed: it used a fixed sample target and zeroed
+   overtime, then reported success despite not checking persistence. */
 
 
 window.printPayslip = function(empName, base, comm, ot, abs, loan, net) {
@@ -377,6 +278,7 @@ async function renderLoansTab() {
 
 async function renderPayrollSettingsTab() {
     const settings = await db.fetchPayrollSettings();
+    if (!settings) return `<div class="card" role="status"><h3>Payroll settings unavailable</h3><p>Settings could not be loaded. Refresh and try again.</p></div>`;
     return `
         <div class="card fade-in-up">
             <h3>HR Payroll Settings</h3>
@@ -394,6 +296,10 @@ async function renderPayrollSettingsTab() {
 }
 
 window.toggleOvertime = async function(isChecked) {
+    if (!await db.fetchPayrollSettings()) {
+        showToast('Payroll settings could not be loaded. The overtime setting was not changed.', 'error');
+        return;
+    }
     const res = await db.updatePayrollSettings({ is_overtime_enabled: isChecked });
     if(res.success) {
         showToast(`Overtime calculations ${isChecked ? 'enabled' : 'disabled'}.`, 'success');
@@ -419,7 +325,7 @@ async function renderEOSTab() {
                 </div>
                 <div class="form-group">
                     <label>Base Salary (SAR)</label>
-                    <input type="number" id="eos-base-salary" class="form-input" value="3400">
+                    <input type="number" id="eos-base-salary" class="form-input" min="0" step="0.01" placeholder="Enter the employee's actual basic salary">
                 </div>
                 <div class="form-group">
                     <label>Termination Reason</label>
@@ -493,8 +399,22 @@ window.calculateAndShowEOS = function() {
 
 // Original employee payroll view
 async function renderEmployeePayroll() {
-    // Mock for beta
-    let rowsHTML = `<tr><td colspan="4" style="text-align: center; color: var(--color-text-secondary); padding: 2rem;">No payslips generated yet.</td></tr>`;
+    const payslips = currentUser?.id ? await db.fetchReleasedPayslips(null, currentUser.id) : null;
+    let rowsHTML;
+    if (payslips === null) {
+        rowsHTML = `<tr><td colspan="4" style="text-align:center;color:var(--color-danger);padding:2rem;">Unable to load your payslips. Please try again later.</td></tr>`;
+    } else if (!payslips.length) {
+        rowsHTML = `<tr><td colspan="4" style="text-align:center;color:var(--color-text-secondary);padding:2rem;">No released payslips are available.</td></tr>`;
+    } else {
+        rowsHTML = payslips.map(payslip => `
+            <tr>
+                <td>${escapeHTML(String(payslip.month_year || '—'))}</td>
+                <td>${Number(payslip.net_pay || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} SAR</td>
+                <td><span class="status-badge success">${escapeHTML(String(payslip.status || 'Released'))}</span></td>
+                <td>${payslip.file_url ? `<a class="btn btn-secondary btn-sm" href="${escapeHTML(payslip.file_url)}" target="_blank" rel="noopener">View</a>` : '—'}</td>
+            </tr>
+        `).join('');
+    }
     
     return `
         <div class="page-header fade-in-up">
@@ -721,13 +641,16 @@ window.submitPayrollNewLoan = async function(e) {
 
 window.downloadPayrollTemplate = async function() {
     const today = new Date();
-    const currentMonth = today.getFullYear() + '-' + String(today.getMonth() + 1).padStart(2, '0');
-    
+    const currentMonth = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}`;
+    if (!supabaseClient) {
+        showToast('Payroll service is unavailable. No template was generated.', 'error');
+        return;
+    }
     // Fetch active employees
     const { data: profiles, error } = await supabaseClient
         .from('profiles')
-        .select('*')
-        .eq('status', 'ACTIVE');
+        .select('id, full_name, base_salary')
+        .eq('is_active', true);
 
     if (error) {
         showToast(error.message || 'Unable to load employees for the payroll template.', 'error');
@@ -740,21 +663,14 @@ window.downloadPayrollTemplate = async function() {
             "Employee ID": u.id,
             "Employee Name": u.full_name,
             "Month (YYYY-MM)": currentMonth,
-            "Base Salary": u.salary || 0,
-            "Commission": 0,
-            "Overtime Pay": 0,
-            "Deductions": 0
+            "Base Salary": u.base_salary ?? "",
+            "Commission": "",
+            "Overtime Pay": "",
+            "Deductions": ""
         }));
     } else {
-        data.push({
-            "Employee ID": "example-uuid-here",
-            "Employee Name": "John Doe",
-            "Month (YYYY-MM)": currentMonth,
-            "Base Salary": 5000,
-            "Commission": 0,
-            "Overtime Pay": 0,
-            "Deductions": 0
-        });
+        showToast('No active employees were returned. No sample payroll rows were added.', 'info');
+        return;
     }
 
     const ws = XLSX.utils.json_to_sheet(data);
