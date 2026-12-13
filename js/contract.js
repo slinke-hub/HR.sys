@@ -324,13 +324,13 @@ window.renderContractPrintPreview = async function() {
     const contracts = await db.fetchContracts(employeeId);
     const contract = contracts.find(c => c.id === contractId);
     const employee = await db.getUserProfile(employeeId);
-    const estSettings = await db.fetchEstablishmentSettings() || {
-        employer_name_ar: 'شركة تجريبية',
-        employer_name_en: 'Demo Company'
-    };
+    const estSettings = await db.fetchEstablishmentSettings();
     
     if (!contract || !employee) {
         return `<div style="padding: 20px;">Error: Contract or Employee not found. <button onclick="renderView('employees')">Back</button></div>`;
+    }
+    if (!estSettings || !(estSettings.employer_name_en || estSettings.employer_name_ar)) {
+        return `<div class="card" role="alert" style="padding: 20px;">${escapeHTML(t('establishment_settings_unavailable') || 'Employer details are unavailable. Configure establishment settings before printing this contract.')} <button class="btn btn-secondary" onclick="renderView('employees')">${escapeHTML(t('back') || 'Back')}</button></div>`;
     }
 
     // Masking Iqama for non-admins
@@ -344,6 +344,9 @@ window.renderContractPrintPreview = async function() {
     const lang = contract.contract_language || 'arabic';
     const isRTL = lang === 'arabic' || lang === 'bilingual';
     const dir = isRTL ? 'rtl' : 'ltr';
+    const employerName = isRTL
+        ? (estSettings.employer_name_ar || estSettings.employer_name_en)
+        : (estSettings.employer_name_en || estSettings.employer_name_ar);
 
     return `
         <div class="print-preview-container" style="direction: ${dir}; text-align: ${isRTL ? 'right' : 'left'};">
@@ -356,7 +359,7 @@ window.renderContractPrintPreview = async function() {
             <!-- Printable A4 Area -->
             <div class="print-page" style="max-width: 210mm; margin: 0 auto; background: white; padding: 20mm; box-shadow: 0 0 10px rgba(0,0,0,0.1); color: #000; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;">
                 <div class="print-header" style="text-align: center; margin-bottom: 30px; border-bottom: 2px solid #000; padding-bottom: 10px;">
-                    <h1 style="font-size: 24px; margin: 0;">${isRTL ? estSettings.employer_name_ar : estSettings.employer_name_en}</h1>
+                    <h1 style="font-size: 24px; margin: 0;">${escapeHTML(employerName)}</h1>
                     <h2 style="font-size: 18px; margin: 10px 0 0 0;">${lang === 'arabic' ? 'عقد عمل' : 'Employment Contract'}</h2>
                 </div>
                 
@@ -375,7 +378,7 @@ window.renderContractPrintPreview = async function() {
                 
                 <div style="margin-bottom: 20px;">
                     <h3 style="border-bottom: 1px solid #ccc; padding-bottom: 5px;">${isRTL ? 'الطرف الأول (صاحب العمل)' : 'First Party (Employer)'}</h3>
-                    <p>${isRTL ? estSettings.employer_name_ar : estSettings.employer_name_en}</p>
+                    <p>${escapeHTML(employerName)}</p>
                 </div>
                 
                 <div style="margin-bottom: 20px;">

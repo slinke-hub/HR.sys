@@ -1044,7 +1044,7 @@ const db = {
 
     async fetchAnnouncements() {
         if (!supabaseClient) {
-            return null; // Return null to fallback to mocked data in app.js
+            return null;
         }
 
         try {
@@ -1151,7 +1151,7 @@ const db = {
 
     async getUserProfile(userId) {
         if (!supabaseClient) {
-            return { role: 'EMPLOYEE', job_title: '', base_salary: 3000, annual_leave_allowance: 30, sick_leave_allowance: 10, manager_id: null };
+            return { role: null, job_title: '', base_salary: null, annual_leave_allowance: null, sick_leave_allowance: null, manager_id: null, profileUnavailable: true };
         }
 
         for (let attempt = 1; attempt <= 3; attempt++) {
@@ -1171,7 +1171,7 @@ const db = {
                     continue;
                 }
                 console.error("Error fetching profile:", error.message);
-                return { role: 'EMPLOYEE', job_title: '', base_salary: 3000, annual_leave_allowance: 30, sick_leave_allowance: 10, manager_id: null };
+                return { role: null, job_title: '', base_salary: null, annual_leave_allowance: null, sick_leave_allowance: null, manager_id: null, profileUnavailable: true };
             }
         }
     },
@@ -1248,7 +1248,7 @@ const db = {
         try {
             // Join auth.users if possible, or just profiles. 
             // Note: Cannot easily fetch auth.users from client safely without Admin API,
-            // so we will rely on profiles and fallback mock data for now.
+            // Profile records are the source of truth; failures are returned to callers.
             const { data, error } = await supabaseClient
                 .from('profiles')
                 .select('*')
@@ -1325,8 +1325,7 @@ const db = {
     },
     async createUser(email, password, role, jobTitle = '', fullName = '', iqama = '', phone = '', departmentId = '', nationality = 'Saudi', fullNameAr = '', employeeId = '') {
         if (!supabaseClient) {
-            console.warn("Mock createUser");
-            return { data: 'mock-user-id-1234', error: null };
+            return { data: null, error: new Error('Supabase is not initialized. The user account was not created.') };
         }
         try {
             const { data, error } = await supabaseClient.rpc('create_user_by_admin', {
@@ -5132,8 +5131,7 @@ const db = {
     },
     async createContract(contractData) {
         if (!supabaseClient) {
-            console.warn("Mock createContract");
-            return { success: true, data: { id: 'mock-contract-id', ...contractData } };
+            return { success: false, error: new Error('Supabase is not initialized. The contract was not created.') };
         }
         try {
             const { data, error } = await supabaseClient.from('contracts').insert([contractData]).select().single();
@@ -5176,14 +5174,14 @@ const db = {
 ,
     // --- Payroll Manager API Wrappers ---
     async fetchPayrollSettings() {
-        if (!supabaseClient) return { is_overtime_enabled: true };
+        if (!supabaseClient) return null;
         try {
             const { data, error } = await supabaseClient.from('payroll_settings').select('*').single();
             if (error && error.code !== 'PGRST116') throw error;
-            return data || { is_overtime_enabled: true };
+            return data || null;
         } catch (error) {
             console.error("fetchPayrollSettings Error:", error);
-            return { is_overtime_enabled: true };
+            return null;
         }
     },
     async updatePayrollSettings(settings) {
@@ -5293,15 +5291,18 @@ const db = {
         }
     },
     
-    async fetchReleasedPayslips(monthYear) {
-        if (!supabaseClient) return [];
+    async fetchReleasedPayslips(monthYear = null, employeeId = null) {
+        if (!supabaseClient) return null;
         try {
-            const { data, error } = await supabaseClient.from('released_payslips').select('*').eq('month_year', monthYear).order('created_at', { ascending: false });
+            let query = supabaseClient.from('released_payslips').select('*').order('month_year', { ascending: false }).order('created_at', { ascending: false });
+            if (monthYear) query = query.eq('month_year', monthYear);
+            if (employeeId) query = query.eq('employee_id', employeeId);
+            const { data, error } = await query;
             if (error) throw error;
             return data || [];
         } catch (error) {
             console.error("fetchReleasedPayslips Error:", error);
-            return [];
+            return null;
         }
     },
     async saveReleasedPayslips(payslipsArray) {
