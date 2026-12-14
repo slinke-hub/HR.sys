@@ -3,11 +3,34 @@ const fs=require('node:fs');
 const vm=require('node:vm');
 const read=file=>fs.readFileSync(require('node:path').join(__dirname,'../js',file),'utf8');
 const {topics,match}=vm.runInNewContext(read('assistant-topics.js')+';assistantTopics');
+const help=vm.runInNewContext(read('assistant-topics.js')+'\n'+read('assistant-help.js')+';assistantHelp');
 assert.equal(new Set(topics.map(t=>t.id)).size,topics.length);
 for (const t of topics) {
     assert.ok(t.answer && t.arabic);
-    for (const lang of ['en','ar']) assert.deepEqual([...match(t[lang])],[t]);
+    for (const lang of ['en','ar']) {
+        assert.deepEqual([...match(t[lang])],[t]);
+        assert.equal(help.guard(t[lang]),'',t.id);
+        assert.equal(help.resolve(t[lang])[0]?.id,t.id,t[lang]);
+    }
 }
+for (const [question,expected] of [
+    ['كم يوم باقي لي','annual,sick'],['متى تنتهي إقامتي؟','documents'],['هل داومت اليوم؟','attendance'],
+    ['I forgot to clock in yesterday','missing'],['كيف اقدر اسحب طلب الاجازة','withdraw'],
+    ['How do I export the CRM deals from last month?', 'export'],['انشاء عميل جديد','clients'],
+    ['طلب سلفة','loan'],['who approves my request','requests'],['what about sick leave','sick']
+]) assert.equal(help.resolve(question).map(t=>t.id).join(','),expected,question);
+for(const secret of ['token: Bearer hello','otp ١٢٣٤٥٦','test@example.com','123 456 789','كلمة المرور']) {
+    assert.equal(help.guard(secret),'private',secret);
+}
+for(const internal of ['back\u200bend','s o u r c e c o d e','DATABASE','قاعدة البيانات','الخادم','SQL schema']) {
+    assert.equal(help.guard(internal),'restricted',internal);
+}
+assert.equal(help.utility('08:30 to 16:00','en'),'7 h 30 min · before breaks');
+assert.match(help.utility('كم ١٠٪ من ٣٠٠','ar'),/= 30/);
+assert.match(help.utility('8 / 0','en'),/zero/);
+assert.equal(help.utility('1 + 2 + 3','en'),'');
+assert.equal(help.projection('what if i take 999 days',{id:'annual'}),null);
+assert.equal(help.projection('what if i take 3 days',{id:'requests'}),null);
 for (const [query,id] of [
     ['How many days of vacation do I have left?', 'annual'],
     ['my anual leave','annual'],['كَمْ بَاقِي لي مِن الإِجَازَةِ السّنويّة؟','annual'],
