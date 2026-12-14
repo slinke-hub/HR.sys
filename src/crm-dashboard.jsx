@@ -407,10 +407,7 @@ function CrmDashboard({ payload = {}, workspace }) {
   };
   const downloadExportRange = () => {
     if (!rangeIsValid || !exportDealsInRange.length) return;
-    const exportRows = workspace
-      ? exportDealsInRange.map(deal => ({ ...deal, stage: workspace.stageLabel(deal.stage, lang) }))
-      : exportDealsInRange;
-    if (exportCrmDealsToExcel(payload, exportRows, lang, exportRange)) setIsExportRangeOpen(false);
+    if (exportCrmDealsToExcel(payload, exportDealsInRange, lang, exportRange)) setIsExportRangeOpen(false);
   };
   const openDeals = deals.filter(deal => !['WON', 'LOST'].includes(normalizeStage(deal.stage)));
   const wonDeals = deals.filter(deal => normalizeStage(deal.stage) === 'WON');
@@ -419,7 +416,7 @@ function CrmDashboard({ payload = {}, workspace }) {
         <div className="tw-mx-auto tw-w-full tw-max-w-[1800px]">
           {Workspace ? <Workspace payload={payload} lang={lang} text={text} deals={deals}
             canOpenDetails={canOpenDetails} canDeleteDeals={canDeleteDeals} canViewFinancials={canViewFinancials}
-            openExportRange={openExportRange} onDealStageChange={handleDealStageChange}
+            writeExcel={exportCrmDealsToExcel} onDealStageChange={handleDealStageChange}
             query={query} setQuery={setQuery} /> : <>
           <section className="page-header tw-flex-wrap tw-gap-4"><div className="tw-max-w-3xl"><span className="tw-mb-2 tw-inline-flex tw-items-center tw-gap-1.5 tw-rounded-full tw-bg-blue-50 tw-px-3 tw-py-1 tw-text-[10px] tw-font-black tw-uppercase tw-tracking-[.12em] tw-text-blue-700"><BriefcaseBusiness size={13} />Mogam CRM</span><h1 className="page-title tw-m-0">{text.title}</h1><p className="page-subtitle tw-mb-0 tw-mt-2">{text.subtitle}</p></div><div className="tw-flex tw-w-full tw-flex-wrap tw-items-center tw-justify-end tw-gap-3 sm:tw-w-auto"><label className="search-container crm-dashboard-search tw-m-0 tw-min-w-0 tw-flex-1 sm:tw-w-72 sm:tw-flex-none"><Search size={18} className="search-icon tw-m-0 tw-flex-none" /><input value={query} onChange={event => setQuery(event.target.value)} placeholder={text.search} className="search-input" /></label>{payload.canExportCrmDeals && <button type="button" onClick={openExportRange} className="btn btn-secondary tw-inline-flex tw-min-h-10 tw-items-center tw-justify-center tw-gap-2"><Download size={17} />{text.exportDeals}</button>}<button type="button" data-crm-new-deal onClick={() => window.showCRMDealModal?.()} className="btn btn-primary tw-inline-flex tw-min-h-10 tw-items-center tw-justify-center tw-gap-2"><Plus size={17} />{text.newDeal}</button><button type="button" onClick={() => window.showCRMClientModal?.()} className="btn btn-secondary tw-inline-flex tw-min-h-10 tw-items-center tw-justify-center tw-gap-2"><Building2 size={17} />{text.addClient}</button></div></section>
           <section className="tw-mb-5 tw-grid tw-grid-cols-1 tw-gap-3 sm:tw-grid-cols-2 xl:tw-grid-cols-4">{canViewFinancials && <Metric icon={CircleDollarSign} label={text.totalPipeline} value={`SAR ${money(pipelineValue)}`} tone="tw-bg-blue-50 tw-text-blue-700" />}<Metric icon={Building2} label={text.activeClients} value={payload.clients?.length || new Set(deals.map(deal => deal.clientName)).size} tone="tw-bg-cyan-50 tw-text-cyan-700" /><Metric icon={Target} label={text.openDeals} value={openDeals.length} tone="tw-bg-amber-50 tw-text-amber-700" /><Metric icon={CheckCircle2} label={text.wonDeals} value={wonDeals.length} tone="tw-bg-emerald-50 tw-text-emerald-700" /></section>

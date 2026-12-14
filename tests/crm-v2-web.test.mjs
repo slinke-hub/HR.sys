@@ -264,9 +264,9 @@ try {
   assert.equal(await count('[data-reminder]'),0);
   await home();
   console.log('PASS sales drill-down, calendar filters, personal reminders, task links, financial and schedule gates');
-  await page.click('.v2-tools button:first-child');
-  await page.waitForSelector('[role=dialog]');
-  await page.click('[role=dialog] button:last-child');
+  await page.click('.v2-download');
+  await page.waitForSelector('.v2-export[open]');
+  await page.click('.v2-export button[type=submit]');
   assert.deepEqual(await page.evaluate(()=>[window.exported[0].Status,window.exported[0]['Amount (SAR)']]),['Discussion','']);
   await page.evaluate(()=>window.MogamCrmDashboard.unmount());
   assert.equal(await page.evaluate(()=>typeof window.setCrmDealStageLocally),'undefined');

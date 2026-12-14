@@ -8,7 +8,7 @@ const out = resolve(root, 'outputs/crm-v2');
 await mkdir(out, {recursive:true});
 const assets = await compileCrmWeb();
 const read = file => readFile(resolve(root,file),'utf8');
-const js = assets.js.text;
+const js = (await read('js/vendor/xlsx.full.min.js')) + '\n;\n' + assets.js.text;
 const css = await Promise.all(['css/variables.css','css/crm-tailwind.css'].map(read));
 css.push(assets.css.text);
 const fixture = await read('tests/fixtures/crm-v2-demo.html');

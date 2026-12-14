@@ -37,7 +37,19 @@
   border: 1px solid var(--v2-line); border-radius: 10px; padding: 0 13px; min-height: 40px;
   background: var(--v2-surface); color: var(--v2-muted); font-size: 13px; font-weight: 650;
 }
-.crm-v2 .v2-tools .v2-primary { background: var(--action-primary-bg); color: var(--action-primary-text); border-color: transparent; }
+.crm-v2 .v2-tools button { white-space: nowrap; }
+/* The host theme applies its link color to plain buttons with !important. */
+#crm-react-root .crm-v2 :is(.v2-tools .v2-primary, .v2-export .v2-save, .v2-remind .v2-save) {
+  background: var(--action-primary-bg);
+  color: var(--action-primary-text) !important;
+  border-color: transparent;
+  font-weight: 700;
+}
+#crm-react-root .crm-v2 :is(.v2-tools .v2-primary, .v2-save) svg { color: inherit !important; }
+#crm-react-root .crm-v2 :is(.v2-tools .v2-primary, .v2-save):enabled:hover {
+  background: var(--action-primary-hover);
+  filter: none;
+}
 .crm-v2 button:not(:disabled):hover, .crm-v2 .v2-move:hover { filter: brightness(.94); border-color: var(--v2-dot); }
 .v2-metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); background: var(--v2-surface); border: 1px solid var(--v2-line); border-radius: 16px; padding: 18px 0; }
 .v2-metric { display: grid; grid-template-columns: 20px 1fr; align-items: center; column-gap: 9px; row-gap: 5px; color: var(--v2-muted); padding-inline: 20px; min-width: 0; font-size: 13px; }
@@ -116,6 +128,10 @@
   .v2-lane { flex-basis: min(305px,88%); }
   .v2-actions button, .v2-move { min-height: 40px; min-width: 38px; }
   .v2-actions .v2-move { min-width: 0; }
-  .v2-tools { gap: 5px; }
-  .crm-v2 .v2-tools button { font-size: 12px; padding-inline: 8px; gap: 4px; }
+  .v2-tools { gap: 8px; width: 100%; }
+  .crm-v2 .v2-tools button { flex: 1 1 auto; min-height: 44px; padding-inline: 8px; gap: 6px; }
+}
+@container (max-width: 425px) {
+  .crm-v2 .v2-tools button { flex: 1 1 120px; }
+  .crm-v2 .v2-tools .v2-download { flex-basis: 100%; }
 }
