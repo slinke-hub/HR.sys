@@ -1,0 +1,182 @@
+const assert=require('node:assert/strict');
+const fs=require('node:fs');
+const path=require('node:path');
+const puppeteer=require('puppeteer');
+const {root,loadShell}=require('./web-shell-fixture.cjs');
+
+async function setup(page,lang,width){
+    await page.setViewport({width,height:width<500?844:880});
+    await page.evaluate(async lang=>{
+        clearSessionViewState();
+        currentUser={id:'me'};
+        currentUserRole='EMPLOYEE';
+        currentUserProfile={id:'me',role:'EMPLOYEE',full_name:'Dana Ali',display_name_ar:'دانا علي',is_active:true};
+        currentLang=window.currentLang=lang;
+        const ar=lang==='ar',html=document.documentElement;
+        html.lang=lang;
+        html.dir=ar?'rtl':'ltr';
+        html.dataset.theme=ar?'dark':'light';
+        document.body.classList.remove('login-screen');
+        document.querySelector('.topbar').style.display='flex';
+        document.querySelector('.sidebar').style.display='';
+        updateTranslations();
+        updateTopbarProfile(currentUserProfile);
+        window.appUserPermissions=['dashboard','requests','time','notifications','tasks','leave','documents'];
+        window.appUserDisabledFeatures=[];
+        window.appUserDisabledPages=[];
+        window.appRolePermissionsCache=[];
+        await updateSidebarVisibility();
+        window.logCalls={list:0,count:0,read:[],bulk:0};
+        const make=(id,event_type,message,url,options={})=>({
+            id,event_type,message,user_id:'me',is_read:false,created_at:new Date(Date.now()-Number(id)*3600000).toISOString(),
+            metadata:{},action_url:url,...options
+        });
+        window.records=[
+            make('1','request_approved','Your leave request has been approved.','/?view=requests&request=req1'),
+            make('2','task_comment',ar?'تمت إضافة تعليق على مهمة مراجعة خطة التدريب':'New comment on Training plan','/?view=tasks&task=t1',
+                {task_id:'t1',metadata:{actor_name:ar?'سارة':'Sara',comment_text:ar?'يرجى مراجعة المواعيد الجديدة.':'Please check the updated dates.'}}),
+            make('3','document_expiry',ar?'اقترب موعد انتهاء مستندك':'A document is due for renewal','/?view=documents',{is_read:true}),
+            make('4','payroll_released',ar?'صدرت قسيمة الراتب':'Your payslip is available','/?view=payroll'),
+            make('5','task_status_changed',ar?'تم تحديث حالة المهمة':'Task status updated','/?view=tasks&task=t2',{task_id:'t2',is_read:true,metadata:{from_status:'todo',to_status:'completed'}}),
+            make('6','other',ar?'تم تحديث التقويم':'Team calendar updated',null,{is_read:true})
+        ];
+        db.fetchNotifications=async options=>{
+            logCalls.list++;
+            return structuredClone(records.filter(r=>!options?.unreadOnly||!r.is_read).slice(0,options?.limit||20));
+        };
+        db.getUnreadNotificationCount=async()=>{logCalls.count++;return records.filter(r=>!r.is_read).length;};
+        db.markNotificationRead=async id=>{logCalls.read.push(id);records.find(n=>n.id===id).is_read=true;return {success:true};};
+        db.markNotificationsRead=async()=>{logCalls.bulk++;records.forEach(n=>n.is_read=true);return {success:true};};
+        db.fetchMyRequestStatuses=async()=>[{request_id:'req1',created_at:new Date().toISOString(),source_table:'leave_requests',request_status:'APPROVED',request_type:'Leave',request_details:'Annual Leave'}];
+        await renderView('requests');
+        await pollNotifications({playSound:false});
+        document.getElementById('toast-container')?.replaceChildren();
+    },lang);
+}
+(async()=>{
+    const browser=await puppeteer.launch({headless:true});
+    try {
+        const page=await browser.newPage(),errors=[];
+        page.setDefaultTimeout(6000);
+        page.on('pageerror',e=>{errors.push(e.message);console.error(e.message);});
+        await loadShell(page);
+        const capture=async name=>{
+            await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+            if(process.env.INBOX_SCREENSHOTS){
+                fs.mkdirSync(path.join(root,'outputs'),{recursive:true});
+                await page.screenshot({path:path.join(root,'outputs','inbox-'+name+'.png')});
+            }
+        };
+        const calls=()=>page.evaluate(()=>logCalls);
+        const bell='#headerNotificationsButton';
+        await setup(page,'en',1280);
+        const center=async()=>{await page.click('[data-in-action="center"]');await page.waitForSelector('#inSearch');};
+        const clickRow=(id,action)=>page.click(`#inList [data-note="${id}"] [data-in-action="${action}"]`);
+        const count=()=>page.$eval('.notification-badge',b=>b.textContent);
+        const fits=async()=>assert.deepEqual(await page.$$eval('.topbar,.in-row,.in-head,.in-controls,.sidebar-nav>.nav-item,#notificationCenter,#notificationsDropdown,#myRequests',
+            els=>els.filter(e=>e.clientWidth&&(e.scrollWidth>e.clientWidth+1||e.getBoundingClientRect().left< -1||e.getBoundingClientRect().right>innerWidth+1))
+                .map(e=>[e.id,e.className,e.clientWidth,e.scrollWidth])),[]);
+        assert.equal(await count(),'3');
+        await page.evaluate(()=>openMobileNavigation(document.getElementById('appNavigationToggle')));
+        await page.waitForSelector('#navigationPages [data-view="notifications"]');
+        await page.evaluate(()=>closeMobileNavigation({restoreFocus:false}));
+        await page.waitForSelector('#appNavigationDrawerOverlay',{hidden:true});
+        await page.click(bell);
+        await page.waitForSelector('#notificationsDropdown .in-row');
+        await capture('01-preview');
+        assert.equal((await calls()).bulk,0);
+        await page.keyboard.press('Escape');
+        assert.equal(await page.evaluate(()=>document.activeElement.id),'headerNotificationsButton');
+        await page.click(bell);
+        await center();
+        await capture('02-center');
+        await fits();
+        assert.equal(await page.$$eval('#inList .in-new',els=>els.length),3);
+        assert.equal(await page.$('#inList [data-note="4"] [data-in-action="open"]'),null);
+        await page.type('#inSearch','Sara');
+        assert.equal((await page.$$('#inList .in-row')).length,1);
+        await page.$eval('#inSearch',el=>{el.value='';el.dispatchEvent(new Event('input',{bubbles:true}));});
+        await clickRow('2','read');
+        assert.equal(await count(),'2');
+        await page.click('[data-filter="unread"]');
+        assert.equal((await page.$$('#inList .in-row')).length,2);
+        await clickRow('1','open');
+        await page.waitForSelector('#request-row-req1.request-row-highlight');
+        await capture('03-request');
+        assert.deepEqual((await calls()).read,['2','1']);
+        assert.equal(await page.evaluate(()=>document.activeElement.id),'request-row-req1');
+        assert.equal(await count(),'1');
+        assert.equal(await page.evaluate(()=>viewHTMLCache.notifications),undefined);
+        await setup(page,'ar',375);
+        await page.click(bell);
+        await capture('04-preview-ar');
+        await fits();
+        await center();
+        await capture('05-center-ar');
+        await fits();
+        await page.setViewport({width:320,height:650});
+        await fits();
+        await page.evaluate(()=>{db.markNotificationRead=async()=>({success:false});});
+        await clickRow('1','read');
+        assert.equal(await count(),'3');
+        await page.evaluate(()=>document.getElementById('toast-container')?.replaceChildren());
+        page.once('dialog',d=>d.dismiss());
+        await page.click('#inAll');
+        assert.equal((await calls()).bulk,0);
+        page.once('dialog',d=>d.accept());
+        await page.click('#inAll');
+        assert.equal((await calls()).bulk,1);
+        assert.equal(await count(),'0');
+        await page.click('[data-filter="unread"]');
+        assert.equal((await page.$$('#inList .in-row')).length,0);
+        await setup(page,'en',1024);
+        await page.evaluate(async()=>{
+            const handlers={};
+            const channel={on(type,filter,fn){handlers[filter.event]=fn;return this;},subscribe(){return this;}};
+            window.supabaseClient={channel:()=>channel,removeChannel(){}};
+            db.getMyNotificationSoundPreference=async()=>({success:true,enabled:false});
+            await startNotificationsRealtime();
+            for(let i=0;i<30;i++) handlers.UPDATE({});
+        });
+        const before=(await calls()).list;
+        await page.waitForFunction(n=>logCalls.list>n,{},before);
+        assert.equal((await calls()).list,before+1);
+        await page.evaluate(()=>{stopNotificationsRealtime();delete window.supabaseClient;});
+        await page.evaluate(async()=>{
+            const start=logCalls.list;
+            db.getUnreadNotificationCount=async()=>117;
+            await Promise.all([pollNotifications(),pollNotifications(),pollNotifications()]);
+            if (logCalls.list!==start+1) throw Error('Duplicate reads');
+        });
+        assert.equal(await count(),'99+');
+        await page.evaluate(async()=>{db.fetchNotifications=async()=>null;await renderView('notifications');});
+        await page.waitForSelector('#notificationCenter [role=alert]');
+        await page.evaluate(async()=>{
+            db.fetchNotifications=()=>new Promise(r=>{window.reply=r;});
+            const waiting=pollNotifications();
+            clearSessionViewState();
+            currentUser={id:'other'};
+            reply(records);
+            await waiting;
+        });
+        assert.equal(await page.evaluate(()=>notificationNavigationCache.size),0);
+        assert.equal(await page.$('#notificationsDropdown .in-row'),null);
+        await setup(page,'en',1280);
+        await page.evaluate(async()=>{
+            currentUserProfile.department_id='team';
+            appRolePermissionsCache=[{role:'EMPLOYEE'},{role:'DEPT_team',disabled_features:['notifications']}];
+            await updateSidebarVisibility();
+        });
+        assert.equal(await page.$eval(bell,e=>e.getClientRects().length),0);
+        await setup(page,'en',1280);
+        await page.evaluate(()=>{appUserDisabledFeatures=['notifications'];inbox.sync();});
+        assert.equal(await page.$eval(bell,e=>e.getClientRects().length),0);
+        await page.focus('.user-profile');
+        await page.keyboard.press('Enter');
+        assert.equal(await page.$eval('.user-profile',e=>e.getAttribute('aria-expanded')),'true');
+        await page.keyboard.press('Escape');
+        assert.equal(await page.$eval('.user-profile',e=>e.getAttribute('aria-expanded')),'false');
+        assert.deepEqual(errors,[]);
+        console.log('Inbox, access, cross-module navigation, badge, keyboard, mobile and RTL passed');
+    } finally {await browser.close();}
+})().catch(error=>{console.error(error);process.exitCode=1;});

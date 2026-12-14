@@ -3418,23 +3418,25 @@ const db = {
         }
     },
     async fetchNotifications(userIdOrOptions = null) {
-        if (!supabaseClient) return [];
+        const options = userIdOrOptions && typeof userIdOrOptions === 'object' ? userIdOrOptions : {};
+        const unavailable = options.reportFailure ? null : [];
+        if (!supabaseClient) return unavailable;
         try {
             // The backend derives the caller from auth.uid(). Keep accepting
             // the legacy user-id argument for web compatibility, but never
             // send it to Supabase as an authorization input.
-            const options = userIdOrOptions && typeof userIdOrOptions === 'object' ? userIdOrOptions : {};
             const { data, error } = await supabaseClient.rpc('list_my_notifications', {
                 p_limit: options.limit || 20,
                 p_before: options.before || null,
                 p_unread_only: options.unreadOnly === true
             });
             if (error) throw error;
-            const notifications = Array.isArray(data) ? data.map(applyI18nGetters) : [];
-            return Promise.all(notifications.map(async notification => {
+            if (!Array.isArray(data)) return unavailable;
+            const notifications = data.map(applyI18nGetters);
+            return await Promise.all(notifications.map(async notification => {
                 const metadata = notification.metadata && typeof notification.metadata === 'object' ? notification.metadata : {};
                 const attachmentLinks = Array.isArray(metadata.attachment_links) ? metadata.attachment_links : [];
-                const resolvedLinks = attachmentLinks.length
+                const resolvedLinks = attachmentLinks.length && options.resolveAttachments !== false
                     ? await this.resolveStorageReferences(attachmentLinks)
                     : [];
                 return {
@@ -3444,7 +3446,7 @@ const db = {
             }));
         } catch (error) {
             console.error("fetchNotifications Error:", error);
-            return [];
+            return unavailable;
         }
     },
     async createNotification(userId, message, taskId = null) {
@@ -3509,15 +3511,15 @@ const db = {
             return null;
         }
     },
-    async getUnreadNotificationCount() {
-        if (!supabaseClient) return 0;
+    async getUnreadNotificationCount(unavailable = 0) {
+        if (!supabaseClient) return unavailable;
         try {
             const { data, error } = await supabaseClient.rpc('get_my_unread_notification_count');
             if (error) throw error;
-            return Number(data || 0);
+            return data != null && Number.isSafeInteger(Number(data)) && Number(data) >= 0 ? Number(data) : unavailable;
         } catch (error) {
             console.error('getUnreadNotificationCount Error:', error);
-            return 0;
+            return unavailable;
         }
     },
     async deleteNotification(id) {

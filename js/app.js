@@ -20,6 +20,8 @@ function clearSessionViewState() {
     window.resetPerformanceSession?.();
     window.resetRecruitmentSession?.();
     window.hrAssistant?.reset();
+    window.inbox?.reset();
+    window.projectCache = {};
     window.closeEmployeeDetailsCard?.();
     window.currentAdminUsers = [];
     window.stopEmployeesRadar?.();
@@ -1559,7 +1561,7 @@ window.openMobileNavigation = async function (opener = null, focusSearch = false
     const searchLabel = localized('Search pages', 'البحث في الصفحات');
     const shortcut = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘ K' : 'Ctrl K';
     const groups = [
-        { key: 'workspace', label: localized('Workspace', 'مساحة العمل'), views: new Set(['dashboard', 'my-day', 'tasks', 'projects', 'archived_tasks']) },
+        { key: 'workspace', label: localized('Workspace', 'مساحة العمل'), views: new Set(['dashboard', 'my-day', 'tasks', 'projects', 'notifications', 'archived_tasks']) },
         { key: 'people-hr', label: localized('People & HR', 'الأفراد والموارد البشرية'), views: new Set(['time', 'requests', 'departments', 'leave', 'leave_calculator']) },
         { key: 'business', label: localized('Business', 'الأعمال'), views: new Set(['employees', 'clients', 'crm', 'documents', 'approvals', 'schedule', 'whatsapp_inbox', 'ats_beta', 'lms_beta', 'appraisals_beta', 'surveys_beta', 'shifts_beta', 'expenses_beta', 'payroll', 'performance', 'custody_handover', 'archived']) },
         { key: 'administration', label: localized('Administration', 'الإدارة'), views: new Set(['admin', 'admin_page_access', 'users', 'translations', 'templates', 'integrations', 'hr_suite_beta']) },
@@ -1683,6 +1685,15 @@ window.updateNavigationControlLabels = function () {
 window.updateNavigationControlLabels();
 
 function updateTranslations() {
+    const shortNames=currentLang==='ar'
+        ? {dashboard:'الرئيسية',requests:'الطلبات',tasks:'المهام',time:'الحضور'}
+        : {dashboard:'Home',requests:'Requests',tasks:'Tasks',time:'Time'};
+    for (const [view,label] of Object.entries(shortNames)) {
+        const link=document.querySelector('.sidebar-nav [data-view="'+view+'"]');
+        if (!link?.querySelector('span')) continue;
+        link.dataset.short=label;
+        link.querySelector('span').dataset.short=label;
+    }
 
     const roleSpan = document.getElementById('currentUserRole');
     if (roleSpan && typeof currentUserRole !== 'undefined') {
@@ -1753,6 +1764,19 @@ function t(key) {
 // copy and table headings; employee-entered task titles and descriptions are
 // left unchanged.
 const arabicRuntimeUiText = Object.freeze({
+    'Where did the client find us?': 'كيف تعرّف العميل علينا؟',
+    'Create task': 'إنشاء مهمة',
+    'Select a stage to save.': 'اختر مرحلة للحفظ.',
+    'Save stage': 'حفظ المرحلة',
+    'Quote & Proposal': 'عرض السعر والمقترح',
+    'Project (optional)': 'المشروع (اختياري)',
+    'Created Time': 'وقت الإنشاء',
+    'Visible to department': 'مرئية للقسم',
+    'None (Private List)': 'بدون قسم (قائمة خاصة)',
+    'Leave blank for a private list. Otherwise, employees in the selected department can see it.': 'اترك الحقل فارغًا لإنشاء قائمة خاصة، أو اختر قسمًا ليتمكن موظفوه من رؤيتها.',
+    'Bulk import unavailable': 'الاستيراد الجماعي غير متاح',
+    'NOT CONNECTED': 'غير متصل',
+    'WhatsApp Inbox is unavailable until a live provider and persistent message storage are configured.': 'يتطلب صندوق وارد واتساب إعداد مزود الخدمة وتخزين الرسائل بشكل دائم.',
     'Close': 'إغلاق',
     'More': 'المزيد',
     'Confirm': 'تأكيد',
@@ -2557,9 +2581,7 @@ function localizeNotificationMessage(value) {
         const match = source.match(pattern);
         if (match) return formatter(match);
     }
-    const localized = localizeRuntimeText(source);
-    if (localized === source && /[A-Za-z]{2,}/.test(source) && !/[\u0600-\u06FF]/.test(source)) return 'لديك تحديث جديد.';
-    return localized;
+    return localizeRuntimeText(source);
 }
 
 const arabicOriginalText = new WeakMap();
@@ -3051,6 +3073,7 @@ async function canCurrentUserAccessView(viewId) {
 
 window.updateSidebarVisibility = async function () {
     window.hrAssistant?.sync();
+    window.inbox?.sync();
     const normalizedRole = String(currentUserRole || currentUserProfile?.role || '').toUpperCase();
     const adminNav = document.querySelector('.sidebar-nav .nav-item[data-view=\'admin\']');
     const headerNavAdmin = document.getElementById('headerNavAdmin');
@@ -3070,11 +3093,13 @@ window.updateSidebarVisibility = async function () {
 
     const isAdmin = isAdminRole(normalizedRole);
     const canManageUsers = canCurrentUserManageUsers();
-    const canShowPage = viewId => hasExplicitPageGrant(viewId);
+    const canShowPage = viewId => viewId==='notifications' ? inbox.allowed() : hasExplicitPageGrant(viewId);
 
     document.querySelectorAll('.sidebar-nav > .nav-item[data-view]').forEach(item => {
         const viewId = item.dataset.view;
-        item.style.display = canShowPage(viewId) ? 'flex' : 'none';
+        const visible=canShowPage(viewId);
+        item.style.display = visible ? 'flex' : 'none';
+        item.toggleAttribute('data-page-denied',!visible);
     });
 
     if (adminNav) adminNav.style.display = canShowPage('admin') ? 'flex' : 'none';
@@ -4955,7 +4980,8 @@ window.handleAttendanceEditSubmit = async function (event) {
     const punchTime = localTime === toAttendanceDateTimeLocal(original.punch_time) ? original.punch_time : localTime + '+03:00';
     const at = Date.parse(punchTime);
     const other = Date.parse(paired?.punch_time);
-    if (!Number.isFinite(at) || at > Date.now() || (punchType === 'IN' ? at > other : at < other)) {
+    const reversed = punchType === 'IN' ? at > other : other > at;
+    if (!Number.isFinite(at) || at > Date.now() || reversed) {
         showToast(attendanceLog.label('Check the shift times. Clock-out must follow clock-in and neither can be in the future.',
             'تحقق من التوقيت. يجب أن يلي الانصراف الحضور وألا يكون أي منهما في المستقبل.'), 'warning');
         return;
@@ -13428,6 +13454,7 @@ window.renderView = async function (viewId, isBack = false) {
     const renderSessionEpoch = viewSessionEpoch;
     if (!viewId) return;
     window.hrAssistant?.reset();
+    window.toggleNotifications?.(false);
     window.closeEmployeeDetailsCard?.();
     window.toggleHeaderSearch?.(false);
     if (viewId === 'null') {
@@ -13485,6 +13512,7 @@ window.renderView = async function (viewId, isBack = false) {
     }
     if (renderSessionEpoch !== viewSessionEpoch) return;
     window.hrAssistant?.sync();
+    window.inbox?.sync();
     // Give every in-app page a real browser history entry. Android's system
     // Back button and mobile browser Back controls can now traverse app views.
     if (!isBack) syncAppBrowserHistory(viewId, viewId === 'login');
@@ -13516,7 +13544,7 @@ window.renderView = async function (viewId, isBack = false) {
 
     // Keep the last task workspace available for an instant return. Its data is
     // refreshed below while the cached workspace remains visible.
-    if (viewId === 'dashboard' || viewId === 'users' || viewId === 'admin' || viewId === 'employees' || viewId === 'profile' || viewId === 'time') {
+    if (viewId === 'dashboard' || viewId === 'users' || viewId === 'admin' || viewId === 'employees' || viewId === 'profile' || viewId === 'time' || viewId === 'notifications') {
         delete window.viewHTMLCache[viewId];
     }
 
@@ -13529,8 +13557,7 @@ window.renderView = async function (viewId, isBack = false) {
         if (viewId === 'analytics') setTimeout(initCharts, 100);
         if (viewId === 'admin_page_access') setTimeout(() => window.filterAdminPageAccess?.(), 0);
     } else if (viewId !== 'login') {
-        viewContainer.innerHTML = `<div style="display:flex; justify-content:center; padding: 4rem;"><div class="spinner"></div></div>`;
-        lucide.createIcons();
+        viewContainer.innerHTML = `<div class="workspace-loading" role="status"><div class="spinner" aria-hidden="true"></div>${currentLang==='ar'?'جارٍ تحميل الصفحة…':'Loading page…'}</div>`;
     }
 
     let content = '';
@@ -13617,9 +13644,9 @@ window.renderView = async function (viewId, isBack = false) {
         }
     } catch (err) {
         console.error("renderView error:", err);
-        content = currentLang === 'ar'
-            ? `<div class="card" style="color:red; padding: 2rem;"><h3>${t('ui_error_loading_page')}</h3><p>تعذر تحميل الصفحة. يرجى المحاولة مرة أخرى أو التواصل مع مسؤول النظام.</p></div>`
-            : `<div class="card" style="color:red; padding: 2rem;"><h3>${t('ui_error_loading_page')}</h3><p>${escapeHTML(err.message || '')}</p><pre>${escapeHTML(err.stack || '')}</pre></div>`;
+        content = `<section class="card workspace-error" role="alert"><h2>${t('ui_error_loading_page')}</h2>
+            <p>${currentLang==='ar'?'تعذر تحميل الصفحة. إذا استمرت المشكلة، تواصل مع مسؤول النظام.':'If this keeps happening, contact your administrator.'}</p>
+            <button class="btn btn-primary" type="button" onclick="renderView(currentView,true)">${currentLang==='ar'?'إعادة المحاولة':'Try again'}</button></section>`;
     }
 
     if (renderSessionEpoch !== viewSessionEpoch) return;
@@ -13630,13 +13657,15 @@ window.renderView = async function (viewId, isBack = false) {
             window.closeMobileNavigation({ restoreFocus: false });
         }
         console.log("renderView: updating viewContainer.innerHTML for", viewId);
-        if (!['employees','profile','time','payroll','documents','ats_beta'].includes(viewId) && !uncachedRequestViews.has(viewId) && !performanceViews.has(viewId)) window.viewHTMLCache[viewId] = content;
+        if (!['employees','profile','time','payroll','documents','ats_beta','notifications'].includes(viewId) && !uncachedRequestViews.has(viewId) && !performanceViews.has(viewId)) window.viewHTMLCache[viewId] = content;
         // Always update the view with the fresh content!
         viewContainer.innerHTML = content;
         applyFeatureAccessControls(viewContainer);
         translateArabicInterface(viewContainer);
         if (viewId === 'time') attendanceLog.apply('restore');
         if (viewId === 'leave') leavePlanner.draw();
+        const announcement = document.getElementById('viewAnnouncement');
+        if (announcement) announcement.textContent = viewId==='login'?'':viewContainer.querySelector('h1,h2')?.textContent.trim()||'';
         applySemanticStatusIcons(viewContainer);
         applyIconOnlyButtonNames(document);
         try {
@@ -13663,7 +13692,7 @@ window.renderView = async function (viewId, isBack = false) {
         console.log("renderView: done updating DOM.");
     } else {
         console.log("renderView: skipped DOM update because currentView changed.");
-        if (!['employees','profile','time','payroll','documents','ats_beta'].includes(viewId) && !uncachedRequestViews.has(viewId) && !performanceViews.has(viewId)) window.viewHTMLCache[viewId] = content;
+        if (!['employees','profile','time','payroll','documents','ats_beta','notifications'].includes(viewId) && !uncachedRequestViews.has(viewId) && !performanceViews.has(viewId)) window.viewHTMLCache[viewId] = content;
     }
 
     // Show Back only when the app has an in-app parent or the current URL is
@@ -13709,52 +13738,33 @@ function updateTopbarProfile(profile) {
 // ==========================================
 let notificationNavigationCache = new Map();
 
-async function renderNotifications() {
-    if (!currentUser) return `<div class="page-header"><h1 class="page-title">${t('notif_title')}</h1></div><div class="card">${t('notif_login')}</div>`;
-
-    const notifs = await db.fetchNotifications(currentUser.id);
+function rememberNotifications(notifs) {
     notificationNavigationCache = new Map((notifs || []).map(notification => [String(notification.id), notification]));
+}
 
-    // Mark as read when viewing the page
-    await db.markNotificationsRead(currentUser.id);
-    updateNotificationBadge(0);
+function renderNotifications() {
+    return inbox.render();
+}
 
-    let listHtml = `<div class="card" style="text-align: center; color: var(--color-text-secondary); padding: 2rem;">${t('notif_no_found')}</div>`;
-
-    if (notifs && notifs.length > 0) {
-        listHtml = notifs.map(n => `
-            <div class="card fade-in-up notification-card${!n.is_read ? ' unread' : ''}${n.task_id ? ' is-task-link' : ''}" ${n.task_id ? `role="button" tabindex="0" onclick="openTaskNotification('${n.task_id}')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();openTaskNotification('${n.task_id}')}"` : ''}>
-                <div style="display: flex; justify-content: space-between; align-items: flex-start;">
-                    <div style="display: flex; gap: 1rem; align-items: center;">
-                        <div style="width: 40px; height: 40px; border-radius: 50%; background: var(--color-surface); display: flex; align-items: center; justify-content: center; color: var(--color-primary);">
-                            <i data-lucide="bell"></i>
-                        </div>
-                        <div>
-                            <button type="button" class="notification-title-button" onclick="event.stopPropagation();openNotificationDestination('${escapeHTML(n.id)}')">${escapeHTML(localizeNotificationMessage(n.message))}</button>
-                            ${renderNotificationDetails(n)}
-                            <div style="font-size: 0.85rem; color: var(--color-text-secondary); margin-top: 0.25rem;">${new Date(n.created_at).toLocaleString()}</div>
-                            ${n.event_type === 'task_approval_requested' && (isTaskAdmin() || n.metadata?.department_manager_id === currentUser.id) ? `<button type="button" class="btn btn-primary btn-sm" style="margin-top:.65rem" onclick="event.stopPropagation();approveTaskCompletion('${n.task_id}')"><i data-lucide="check-circle"></i> Approve</button>` : ''}
-                        </div>
-                    </div>
-                    ${!n.is_read ? `<span class="badge badge-brand">${t('notif_new')}</span>` : ''}
-                </div>
-            </div>
-        `).join('');
-    }
-
-    return `
-        <div class="page-header fade-in-up">
-            <div>
-                <h1 class="page-title">${t('notif_title')}</h1>
-                <p class="page-subtitle">${t('notif_sub')}</p>
-            </div>
+function renderInboxRow(n, compact, [icon,label], stamp, view) {
+    const l = (en,ar)=>currentLang==='ar'?ar:en;
+    const approve = n.event_type === 'task_approval_requested' && (isTaskAdmin() || n.metadata?.department_manager_id === currentUser.id)
+        && hasExplicitPageGrant('tasks') && n.task_id && !isMq20Profile();
+    const message = escapeHTML(localizeNotificationMessage(n.message) || label);
+    const jump = view && hasExplicitPageGrant(view);
+    const unread = l('Unread','غير مقروء');
+    return `<article class="in-row${n.is_read?'':' in-new'}" data-note="${escapeHTML(String(n.id))}">
+        <span class="in-glyph"><i data-lucide="${icon}" aria-hidden="true"></i></span>
+        <div class="in-body">
+            <div class="in-meta"><span>${label}</span>${n.is_read?'':`<span class="in-dot">${unread}</span>`}<time>${stamp}</time></div>
+            ${jump?`<button type="button" class="notification-title-button" data-in-action="open" dir="auto">${message}</button>`:
+                `<strong dir="auto" class="user-generated-content">${message}</strong>`}
+            ${renderNotificationDetails(n,compact)}
+            ${approve?`<button type="button" data-in-action="approve" class="in-action">${l('Approve','اعتماد')}</button>`:''}
         </div>
-        <div class="dashboard-grid">
-            <div class="col-span-12">
-                ${listHtml}
-            </div>
-        </div>
-    `;
+        ${n.is_read?'':`<button type="button" data-in-action="read" class="in-action" title="${l('Mark as read','تحديد كمقروء')}"
+            aria-label="${l('Mark as read','تحديد كمقروء')} · ${message}"><i data-lucide="check" aria-hidden="true"></i></button>`}
+    </article>`;
 }
 
 function renderNotificationDetails(notification, compact = false) {
@@ -13779,7 +13789,7 @@ function renderNotificationDetails(notification, compact = false) {
         actorLabel = taskDetailText('Commented by', 'علّق بواسطة');
         actorIcon = 'message-circle';
     }
-    if (!actorName && !comment && !attachments.length) return '';
+    if (!actorName && !comment && !attachments.length && !(eventType==='task_status_changed'&&(fromStatus||toStatus))) return '';
     return `<div class="notification-details ${compact ? 'compact' : ''}" onclick="event.stopPropagation()">
         ${actorName ? `<div class="notification-actor"><i data-lucide="${actorIcon}"></i><span>${escapeHTML(actorLabel)} <strong>${escapeHTML(actorName)}</strong></span></div>` : ''}
         ${eventType === 'task_status_changed' && (fromStatus || toStatus) ? `<div class="notification-status-change"><strong>${taskDetailText('Status:', 'الحالة:')}</strong> <span>${escapeHTML(taskDetailValue(fromStatus, 'status'))} → ${escapeHTML(taskDetailValue(toStatus, 'status'))}</span></div>` : ''}
@@ -13803,6 +13813,7 @@ function renderNotificationDetails(notification, compact = false) {
 // NOTIFICATIONS LIVE UPDATES
 // ==========================================
 let notificationsInterval;
+let notificationRefreshTimer;
 let notificationsChannel = null;
 let tasksChannel = null;
 let notificationsInitialized = false;
@@ -13902,45 +13913,19 @@ window.saveEmailNotificationPreference = async function (input) {
 
 function updateNotificationBadge(unreadCount) {
     const count = Math.max(0, Number(unreadCount) || 0);
+    const ar=currentLang==='ar';
+    const text=ar?`إشعارات غير مقروءة · ${count}`:count + ' unread notification' + (count === 1 ? '' : 's');
     document.querySelectorAll('.notification-badge').forEach(badge => {
         badge.hidden = count === 0;
         badge.textContent = count > 99 ? '99+' : String(count);
-        badge.setAttribute('aria-label', count + ' unread notification' + (count === 1 ? '' : 's'));
+        badge.setAttribute('aria-label', text);
     });
     const button = document.getElementById('headerNotificationsButton');
-    if (button) button.setAttribute('aria-label', count ? 'Notifications, ' + count + ' unread' : 'Notifications');
+    if (button) button.setAttribute('aria-label', count ? text : ar?'الإشعارات':'Notifications');
 }
 
-async function pollNotifications(options = {}) {
-    if (!currentUser) return;
-    const notifs = await db.fetchNotifications(currentUser.id);
-    notificationNavigationCache = new Map(notifs.map(notification => [String(notification.id), notification]));
-    const unread = notifs.filter(n => !n.is_read);
-    const newUnread = notificationsInitialized
-        ? unread.filter(notification => notification.id && !knownNotificationIds.has(notification.id))
-        : [];
-    knownNotificationIds = new Set(notifs.map(notification => notification.id).filter(Boolean));
-    notificationsInitialized = true;
-    if (options.playSound !== false && newUnread.length > 0) playNotificationRing();
-
-    const dropdown = document.getElementById('notificationsDropdown');
-    updateNotificationBadge(unread.length);
-
-    if (dropdown) {
-        const dropdownHeader = '<div class="notifications-dropdown-header"><strong>' + escapeHTML(t('nav_notifications') || 'Notifications') + '</strong><button type="button" onclick="renderView(&quot;notifications&quot;);window.toggleNotifications(false)">' + (currentLang === 'ar' ? 'عرض الكل' : 'View all') + '</button></div>';
-        if (notifs.length === 0) {
-            dropdown.innerHTML = dropdownHeader + `<div style="padding: 1rem; text-align: center; color: var(--color-text-secondary);">${t('notif_no_dropdown')}</div>`;
-        } else {
-            dropdown.innerHTML = dropdownHeader + notifs.map(n => `
-                <div class="notification-item ${!n.is_read ? 'unread' : ''}${n.task_id ? ' is-task-link' : ''}" ${n.task_id ? `role="button" tabindex="0" onclick="openTaskNotification('${n.task_id}')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();openTaskNotification('${n.task_id}')}"` : ''}>
-                    <button type="button" class="notification-title-button compact" onclick="event.stopPropagation();openNotificationDestination('${escapeHTML(n.id)}')">${escapeHTML(localizeNotificationMessage(n.message))}</button>
-                    ${renderNotificationDetails(n, true)}
-                    <div style="font-size: 0.75rem; color: var(--color-text-secondary); margin-top: 4px;">${new Date(n.created_at).toLocaleDateString()}</div>
-                    ${n.event_type === 'task_approval_requested' && (isTaskAdmin() || n.metadata?.department_manager_id === currentUser.id) ? `<button type="button" class="btn btn-primary btn-sm" style="margin-top:.5rem" onclick="event.stopPropagation();approveTaskCompletion('${n.task_id}')">Approve</button>` : ''}
-                </div>
-            `).join('');
-        }
-    }
+function pollNotifications(options = {}) {
+    return inbox.refresh(options);
 }
 
 function stopTasksRealtime() {
@@ -13966,6 +13951,8 @@ async function startTasksRealtime() {
 }
 
 function stopNotificationsRealtime() {
+    window.inbox?.reset();
+    clearTimeout(notificationRefreshTimer);
     if (notificationsInterval) clearInterval(notificationsInterval);
     notificationsInterval = null;
     if (notificationsChannel && window.supabaseClient?.removeChannel) {
@@ -13979,13 +13966,25 @@ function stopNotificationsRealtime() {
 
 async function startNotificationsRealtime() {
     stopNotificationsRealtime();
-    if (!currentUser) return;
+    if (!currentUser || !inbox.sync()) return;
+    const epoch=viewSessionEpoch, viewer=currentUser.id;
+    const valid=()=>epoch===viewSessionEpoch && viewer===currentUser?.id && inbox.allowed();
     notificationSoundEnabled = true;
     const soundPreference = await db.getMyNotificationSoundPreference();
+    if (!valid()) return;
     if (soundPreference.success) notificationSoundEnabled = soundPreference.enabled;
     await pollNotifications({ playSound: false });
-    notificationsInterval = setInterval(() => pollNotifications(), 30000);
+    if (!valid()) return;
+    notificationsInterval = setInterval(() => { if (!document.hidden && valid()) pollNotifications(); }, 30000);
     if (!window.supabaseClient) return;
+    // One bulk read can emit an UPDATE per notification.
+    const queueRefresh=()=>{
+        if (!valid()) return;
+        clearTimeout(notificationRefreshTimer);
+        notificationRefreshTimer=setTimeout(()=>{
+            if (valid()) pollNotifications({playSound:false,force:true});
+        },180);
+    };
     notificationsChannel = window.supabaseClient
         .channel('user-notifications-' + currentUser.id)
         .on('postgres_changes', {
@@ -13994,6 +13993,7 @@ async function startNotificationsRealtime() {
             table: 'notifications',
             filter: 'user_id=eq.' + currentUser.id
         }, payload => {
+            if (!valid()) return;
             const notification = payload.new || {};
             const shouldRing = notificationsInitialized
                 && !notification.is_read
@@ -14001,14 +14001,14 @@ async function startNotificationsRealtime() {
                 && !knownNotificationIds.has(notification.id);
             if (notification.id) knownNotificationIds.add(notification.id);
             if (shouldRing) playNotificationRing();
-            pollNotifications({ playSound: false });
+            queueRefresh();
         })
         .on('postgres_changes', {
             event: 'UPDATE',
             schema: 'public',
             table: 'notifications',
             filter: 'user_id=eq.' + currentUser.id
-        }, () => pollNotifications({ playSound: false }))
+        }, queueRefresh)
         .subscribe();
 }
 
@@ -14064,66 +14064,57 @@ window.handleContractDepartmentChange = function (departmentId) {
 
 window.openNotificationDestination = async function (notificationId) {
     const notification = notificationNavigationCache.get(String(notificationId));
-    if (!notification) {
-        await renderView('notifications');
-        return;
-    }
-
-    if (!notification.is_read) {
-        await db.markNotificationRead(notification.id);
-        notification.is_read = true;
-    }
+    if (!notification || !inbox.allowed()) return;
+    const epoch=viewSessionEpoch, viewer=currentUser.id, previous=currentView;
+    const valid=()=>epoch===viewSessionEpoch && viewer===currentUser?.id && inbox.allowed();
+    const route=inbox.target(notification);
+    const actionView=route.view;
+    const actionTaskId=route.task, actionProjectId=route.project, actionProjectTodoId=route.todo;
+    if (!actionView || !hasExplicitPageGrant(actionView)) return;
+    if (!await inbox.mark(notification) || !valid() || currentView!==previous || !hasExplicitPageGrant(actionView)) return;
     window.toggleNotifications(false);
-
-    let actionView = '';
-    let actionTaskId = notification.task_id || '';
-    let actionProjectId = notification.metadata?.project_id || '';
-    let actionProjectTodoId = notification.metadata?.project_todo_id || '';
-    try {
-        const action = new URL(notification.action_url || '', window.location.origin);
-        actionView = action.searchParams.get('view') || '';
-        actionTaskId ||= action.searchParams.get('task') || '';
-        actionProjectId ||= action.searchParams.get('project') || '';
-        actionProjectTodoId ||= action.searchParams.get('todo') || '';
-        if (!actionView && /tasks-v2|tasks/.test(action.pathname)) actionView = 'tasks';
-        if (!actionView && /requests/.test(action.pathname)) actionView = 'requests';
-    } catch (_) { }
 
     if (notification.event_type === 'crm_design_task_approval_requested') {
         await renderView('approvals');
+        if (!valid()||currentView!=='approvals') return;
         window.setApprovalsTab?.('crm');
         const dealId = notification.metadata?.deal_id;
-        if (dealId) await window.openDealWorkflowModal(String(dealId));
+        if (dealId && hasExplicitPageGrant('crm')) await window.openDealWorkflowModal(String(dealId));
         return;
     }
-
-    if (actionTaskId) {
+    if (actionView==='tasks' && actionTaskId) {
         await window.openTaskNotification(actionTaskId);
         return;
     }
-
-    if (actionProjectId && actionProjectTodoId) {
+    if (actionView==='projects' && actionProjectId && actionProjectTodoId) {
         await window.openProjectTodoNotification(String(actionProjectId), String(actionProjectTodoId));
         return;
     }
-
-    const isRequestNotification = String(notification.event_type || '').startsWith('request_')
-        || /request|leave|expense/i.test(String(notification.message || ''));
-    if (isRequestNotification) actionView = 'requests';
-
-    const isCrmNotification = String(notification.event_type || '').startsWith('crm_')
-        || actionView === 'crm';
-    if (isCrmNotification) actionView = 'crm';
-
-    const allowedViews = new Set(['dashboard', 'tasks', 'requests', 'time', 'documents', 'expenses', 'performance', 'projects', 'project-command-center', 'crm', 'clients', 'approvals', 'profile', 'notifications']);
-    await renderView(allowedViews.has(actionView) ? actionView : 'notifications');
+    await renderView(actionView);
+    if (!valid()||currentView!==actionView) return;
+    if (actionView==='requests' && route.request) focusNotificationRequest(route.request);
     const dealId = notification.metadata?.deal_id;
-    if (actionView === 'crm' && dealId) {
+    if (actionView==='crm' && String(notification.event_type || '').startsWith('crm_') && dealId) {
         await window.openDealWorkflowModal(String(dealId));
     }
 };
 
+function focusNotificationRequest(id) {
+    if (currentView!=='requests' || !id) return;
+    const row=document.getElementById('request-row-'+id) ||
+        Array.from(document.querySelectorAll('#viewContainer [data-request-id]')).find(el=>el.dataset.requestId===id);
+    if (!row) return;
+    row.tabIndex=-1;
+    row.focus({preventScroll:true});
+    row.scrollIntoView({block:'center'});
+    row.classList.add('request-row-highlight');
+    setTimeout(()=>row.classList.remove('request-row-highlight'),3500);
+}
+
 window.openTaskNotification = async function (taskId) {
+    if (!currentUser?.id || !hasExplicitPageGrant('tasks')) return;
+    const epoch=viewSessionEpoch;
+    const active=()=>epoch===viewSessionEpoch && currentView==='tasks' && hasExplicitPageGrant('tasks');
     const dropdown = document.getElementById('notificationsDropdown');
     if (dropdown) {
         dropdown.classList.remove('show');
@@ -14131,9 +14122,11 @@ window.openTaskNotification = async function (taskId) {
     }
     document.getElementById('headerNotificationsButton')?.setAttribute('aria-expanded', 'false');
     await renderView('tasks');
+    if (!active()) return;
     if (!window.taskCache?.[taskId]) {
         try {
             const fetchedTasks = await db.fetchTasksWithProfiles();
+            if (!active()) return;
             const found = (fetchedTasks || []).find(item => String(item.id) === String(taskId));
             if (found) {
                 window.taskCache = window.taskCache || {};
@@ -14201,25 +14194,21 @@ window.toggleNotifications = async function (forceOpen) {
     const dropdown = document.getElementById('notificationsDropdown');
     if (!dropdown) return;
     const willOpen = typeof forceOpen === 'boolean' ? forceOpen : !dropdown.classList.contains('show');
+    if (willOpen && !inbox.allowed()) return;
     dropdown.classList.toggle('show', willOpen);
     dropdown.setAttribute('aria-hidden', String(!willOpen));
     document.getElementById('headerNotificationsButton')?.setAttribute('aria-expanded', String(willOpen));
     const profileDropdown = document.getElementById('profileDropdown');
     if (willOpen && profileDropdown) {
+        document.querySelector('.user-profile')?.setAttribute('aria-expanded','false');
         profileDropdown.style.display = 'none';
         profileDropdown.setAttribute('aria-hidden', 'true');
     }
 
     if (willOpen) {
         window.positionNotificationsDropdown();
-        await db.markNotificationsRead(currentUser.id);
-        updateNotificationBadge(0);
-
-        // Hide profile badge if shown
-        const pBadge = document.getElementById('profileNotificationBadge');
-        if (pBadge) pBadge.style.display = 'none';
-
-        pollNotifications(); // Refresh list to show as read
+        inbox.show();
+        await pollNotifications({ playSound: false });
     }
 }
 
@@ -14254,12 +14243,42 @@ window.addEventListener('resize', window.positionProfileDropdown);
 window.visualViewport?.addEventListener('resize', window.positionProfileDropdown);
 window.visualViewport?.addEventListener('scroll', window.positionProfileDropdown);
 
+document.addEventListener('keydown',event=>{
+    if (event.isComposing || event.defaultPrevented || document.querySelector('dialog[open]')) return;
+    const profile=document.querySelector('.topbar .user-profile');
+    const menu=document.getElementById('profileDropdown');
+    const bell=document.getElementById('headerNotificationsButton');
+    if (event.target===profile && ['Enter',' '].includes(event.key)) {
+        event.preventDefault();
+        profile.click();
+        if (menu.style.display==='block') menu.querySelector('a')?.focus();
+    } else if (event.key==='Escape') {
+        if (document.getElementById('notificationsDropdown')?.classList.contains('show')) {
+            window.toggleNotifications(false);
+            bell?.focus();
+        } else if (menu?.style.display==='block') {
+            window.toggleProfileDropdown();
+            profile?.focus();
+        }
+    }
+});
+
+document.addEventListener('focusin',event=>{
+    if (!event.target.closest('.notification-dropdown-wrapper') && document.getElementById('notificationsDropdown')?.classList.contains('show')) {
+        window.toggleNotifications(false);
+    }
+    if (!event.target.closest('.profile-dropdown-wrapper') && document.getElementById('profileDropdown')?.style.display==='block') {
+        window.toggleProfileDropdown();
+    }
+});
+
 window.toggleProfileDropdown = function () {
     const dropdown = document.getElementById('profileDropdown');
     const notifDropdown = document.getElementById('notificationsDropdown');
 
     if (dropdown) {
         const isShowing = dropdown.style.display === 'block';
+        document.querySelector('.user-profile')?.setAttribute('aria-expanded',String(!isShowing));
         dropdown.style.display = isShowing ? 'none' : 'block';
         dropdown.setAttribute('aria-hidden', isShowing ? 'true' : 'false');
         if (!isShowing) {
@@ -14286,6 +14305,7 @@ window.addEventListener('click', function (e) {
     }
 
     if (!e.target.closest('.profile-dropdown-wrapper')) {
+        document.querySelector('.user-profile')?.setAttribute('aria-expanded','false');
         const dropdown = document.getElementById('profileDropdown');
         if (dropdown) {
             if (dropdown.contains(document.activeElement)) document.activeElement.blur();
@@ -14296,7 +14316,7 @@ window.addEventListener('click', function (e) {
 
     }
 
-    if (!e.target.closest('.notification-dropdown-wrapper')) {
+    if (!e.composedPath().some(el=>el.classList?.contains('notification-dropdown-wrapper'))) {
         const notifDropdown = document.getElementById('notificationsDropdown');
         if (notifDropdown) {
             notifDropdown.classList.remove('show');
@@ -18639,19 +18659,7 @@ async function initApp() {
                 }
             }, 350);
         } else if (startupRequestId) {
-            setTimeout(() => {
-                try {
-                    const row = document.getElementById(`request-row-${startupRequestId}`) || document.querySelector(`[data-request-id="${startupRequestId}"]`);
-                    if (row) {
-                        row.scrollIntoView({ behavior: 'smooth', block: 'center' });
-                        row.style.transition = 'background-color 0.5s ease';
-                        row.classList.add('request-row-highlight');
-                        setTimeout(() => { row.classList.remove('request-row-highlight'); }, 3500);
-                    }
-                } catch (e) {
-                    console.warn('Could not highlight request row from URL:', e);
-                }
-            }, 350);
+            focusNotificationRequest(startupRequestId);
         }
     }
 }
@@ -20149,9 +20157,12 @@ async function openAssignedProjectTodoDetail(projectId, todoId = null) {
 
 window.openProjectTodoNotification = async function (projectId, todoId, options = {}) {
     if (!projectId || !todoId) return false;
+    const epoch=viewSessionEpoch;
+    if (!currentUser?.id||!hasExplicitPageGrant('projects')) return false;
     let project = window.projectCache?.[projectId];
     if (!project) {
         const projects = await db.fetchProjects();
+        if (epoch!==viewSessionEpoch) return false;
         project = projects.find(item => String(item.id) === String(projectId));
         if (project) window.projectCache = { ...(window.projectCache || {}), [project.id]: project };
     }
@@ -20162,6 +20173,7 @@ window.openProjectTodoNotification = async function (projectId, todoId, options 
     }
 
     if (options.navigate !== false) {
+        if (epoch!==viewSessionEpoch || !hasExplicitPageGrant('projects')) return false;
         const targetUrl = new URL(window.location.href);
         targetUrl.searchParams.set('view', 'projects');
         targetUrl.searchParams.set('project', projectId);
@@ -20173,6 +20185,7 @@ window.openProjectTodoNotification = async function (projectId, todoId, options 
         await renderView('projects', true);
     }
 
+    if (epoch!==viewSessionEpoch || currentView!=='projects') return false;
     return hasFullAccess ? window.openProjectDetail(projectId) : openAssignedProjectTodoDetail(projectId, todoId);
 };
 
@@ -20507,7 +20520,7 @@ document.addEventListener('keydown', function (event) {
 const pageFilterSelector = 'table.data-table tbody tr, .card, .task-card, .list-group-item, .project-card, .client-card';
 function getPageFilterItems() {
     const root = document.getElementById('viewContainer');
-    if (root?.querySelector('.people-directory, #attendanceWorkspace, #leaveWorkspace, #payrollWorkspace, #docCenter, #performanceCenter, #recruitmentDesk, .lv-report, #myRequests')) return [];
+    if (root?.querySelector('.people-directory, #attendanceWorkspace, #leaveWorkspace, #payrollWorkspace, #docCenter, #performanceCenter, #recruitmentDesk, .lv-report, #myRequests, #notificationCenter')) return [];
     return [...(root?.querySelectorAll(pageFilterSelector) || [])].filter(item => {
         if (item.tagName === 'TR' && item.cells.length === 1 && item.cells[0].colSpan > 1) return false;
         return !item.querySelector(pageFilterSelector) && item.getClientRects().length > 0;

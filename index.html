@@ -57,6 +57,7 @@
     <link rel="stylesheet" href="css/performance.css?v=2026121408">
     <link rel="stylesheet" href="css/recruitment.css?v=2026121409">
     <link rel="stylesheet" href="css/assistant.css?v=2026121410">
+    <link rel="stylesheet" href="css/workspace.css?v=2026121411">
     <style>
         @media (hover: none) and (pointer: coarse) {
             [draggable="true"] {
@@ -87,6 +88,7 @@
             <nav class="sidebar-nav">
                 <a href="#" class="nav-item active" data-view="dashboard"><i data-lucide="layout-dashboard"></i><span data-i18n="nav_dashboard">Dashboard</span></a>
                 <a href="#" class="nav-item" data-view="my-day"><i data-lucide="sun"></i><span data-i18n="nav_my_day">My Day</span></a>
+                <a href="#" class="nav-item" data-view="notifications"><i data-lucide="bell"></i><span data-i18n="nav_notifications">Notifications</span></a>
                 <a href="#" class="nav-item" data-view="tasks"><i data-lucide="list-checks"></i><span data-i18n="nav_task_manager">Task Manager</span></a>
                 <a href="#" class="nav-item" data-view="archived_tasks"><i data-lucide="archive"></i><span data-i18n="nav_archived_tasks">Archived Tasks</span></a>
                 <a href="#" class="nav-item" data-view="clients"><i data-lucide="users"></i><span data-i18n="nav_clients">Clients</span></a>
@@ -151,14 +153,14 @@
                         <i data-lucide="languages"></i>
                     </button>
                     <div class="notification-dropdown-wrapper">
-                        <button type="button" class="icon-btn header-notification-button" id="headerNotificationsButton" onclick="window.toggleNotifications()" aria-label="Notifications" aria-haspopup="true" aria-expanded="false" title="Notifications">
+                        <button type="button" class="icon-btn header-notification-button" id="headerNotificationsButton" onclick="window.toggleNotifications()" aria-label="Notifications" aria-controls="notificationsDropdown" aria-expanded="false" title="Notifications">
                             <i data-lucide="bell"></i>
                             <span class="notification-badge" aria-live="polite" aria-label="0 unread notifications" hidden>0</span>
                         </button>
-                        <div class="notifications-dropdown" id="notificationsDropdown" role="menu" aria-label="Notifications" aria-hidden="true"></div>
+                        <div class="notifications-dropdown" id="notificationsDropdown" role="region" aria-label="Notifications" aria-hidden="true"></div>
                     </div>
                     <div class="profile-dropdown-wrapper" style="position: relative;">
-                        <div class="user-profile" onclick="window.toggleProfileDropdown()" style="cursor: pointer;">
+                        <div class="user-profile" role="button" tabindex="0" aria-controls="profileDropdown" aria-expanded="false" onclick="window.toggleProfileDropdown()" style="cursor: pointer;">
                             <div style="position: relative;">
                                 <img src="" alt="Profile" class="avatar" id="topbarAvatar" style="object-fit: cover;">
                             </div>
@@ -174,7 +176,7 @@
                                 <i data-lucide="user" style="width: 18px; height: 18px;"></i>
                                 <span data-i18n="nav_profile">My Profile</span>
                             </a>
-                            <a href="#" class="dropdown-item" onclick="renderView('notifications'); window.toggleProfileDropdown(); return false;" style="display: flex; align-items: center; gap: 0.75rem; padding: 1rem; color: var(--color-text); text-decoration: none; border-bottom: 1px solid var(--color-border);">
+                            <a href="#" class="dropdown-item" id="profileNotificationsLink" onclick="window.toggleProfileDropdown(); renderView('notifications'); return false;" style="display: flex; align-items: center; gap: 0.75rem; padding: 1rem; color: var(--color-text); text-decoration: none; border-bottom: 1px solid var(--color-border);">
                                 <i data-lucide="bell" style="width: 18px; height: 18px;"></i>
                                 <span data-i18n="nav_notifications">Notifications Center</span>
                             </a>
@@ -199,6 +201,7 @@
             </div>
 
             <!-- Dynamic Views Container -->
+            <div id="viewAnnouncement" class="sr-only" role="status"></div>
             <div class="view-container" id="viewContainer">
                 <!-- Views will be injected here by app.js -->
             </div>
@@ -1579,9 +1582,9 @@
     <script defer src="js/document-ocr.js?v=2026091503"></script>
     <script defer src="js/runtime-config-resolver.js?v=2026100201"></script>
     <script defer src="runtime-config.js"></script>
-    <script defer src="js/db.js?v=2026121410"></script>
+    <script defer src="js/db.js?v=2026121411"></script>
     <script defer src="js/shared-services.js?v=2026121201"></script>
-    <script defer src="js/data.js?v=2026121404"></script>
+    <script defer src="js/data.js?v=2026121411"></script>
     <script defer src="js/contract.js?v=2026121317"></script>
     <script defer src="js/payroll.js?v=2026121406"></script>
     <script defer src="js/documents.js?v=2026121407"></script>
@@ -1595,7 +1598,8 @@
     <script defer src="js/leave.js?v=2026121405"></script>
     <script defer src="js/assistant-topics.js?v=2026121410"></script>
     <script defer src="js/assistant.js?v=2026121410"></script>
-    <script defer src="js/app.js?v=2026121410"></script>
+    <script defer src="js/inbox.js?v=2026121411"></script>
+    <script defer src="js/app.js?v=2026121411"></script>
 
     <!-- Payroll Log Sales Modal -->
     <div class="modal" id="payrollLogSalesModal">
