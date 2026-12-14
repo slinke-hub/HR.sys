@@ -10,6 +10,7 @@ const pristineTaskPanelMarkup = document.getElementById('taskSidePanel')?.innerH
 function clearSessionViewState() {
     viewSessionEpoch += 1;
     window.resetAttendanceSession?.();
+    window.resetLeaveSession?.();
     window.closeEmployeeDetailsCard?.();
     window.currentAdminUsers = [];
     window.stopEmployeesRadar?.();
@@ -1026,39 +1027,67 @@ window.renderRequests = async () => {
     `;
 };
 
+window.resetLeaveSession = function () {
+    leavePlanner.reset();
+    window.closeRequestModal();
+    window.employeeRequestEditCache = {};
+    window.requestApprovalHistoryRecords = {};
+    document.getElementById('employeeRequestEditModal')?.remove();
+    document.getElementById('requestApprovalHistoryModal')?.remove();
+};
+
+window.closeRequestModal = function () {
+    const modal = document.getElementById('requestModal');
+    if (!modal) return;
+    modal.classList.remove('active');
+    modal.querySelector('form').reset();
+    modal.querySelector('#requestEmployeeId').replaceChildren();
+    modal.querySelector('#requestLeaveEnd').removeAttribute('min');
+    modal.querySelectorAll('button').forEach(button => button.disabled = false);
+    window.requestModalSelfOnly = false;
+};
+
 window.showNewRequestModal = async (ownRequestOnly = false) => {
-    if (!currentUser?.id) return;
-    const selfOnly = ownRequestOnly === true;
-    window.requestModalSelfOnly = selfOnly;
-    const canEdit = !selfOnly && window.canCurrentUserEditContracts(currentUserProfile);
+    if (!currentUser?.id || !['requests','leave'].includes(currentView) || !hasExplicitPageGrant(currentView) ||
+        !window.requireFeature('request_edit')) return;
+    const epoch = viewSessionEpoch;
+    const source = currentView;
+    const modal = document.getElementById('requestModal');
+    if (modal.classList.contains('active')) return;
+    const isLeave = source === 'leave';
+    const selfOnly = ownRequestOnly === true || isLeave || !window.canCurrentUserEditContracts(currentUserProfile);
     const signedInProfile = currentUserProfile?.id === currentUser.id ? currentUserProfile : currentUser;
-    const users = selfOnly ? [signedInProfile] : await db.fetchUsers();
-    
+    const users = selfOnly ? [signedInProfile] : await db.fetchEmployeeDirectory(currentUser.id, 'company');
+    if (epoch !== viewSessionEpoch || source !== currentView) return;
+    if (!users?.length) return showToast(peopleLabel('Employee directory unavailable.', 'تعذر تحميل دليل الموظفين.'), 'warning');
+    window.requestModalSelfOnly = selfOnly;
     const empSelect = document.getElementById('requestEmployeeId');
-    empSelect.innerHTML = users.map(u => `<option value="${u.id}" ${u.id === currentUser.id ? 'selected' : ''}>${window.formatEmployeeName(u) || u.email}</option>`).join('');
-    
+    empSelect.replaceChildren(...users.map(u => new Option(directoryName(u),u.id,false,u.id===currentUser.id)));
     if (selfOnly) {
         empSelect.value = currentUser.id;
         empSelect.disabled = true;
-    } else if (!canEdit) {
-        empSelect.value = currentUser.id;
-        empSelect.disabled = true;
-    } else {
-        empSelect.disabled = false;
-    }
-
-    document.getElementById('requestType').value = 'Leave Request';
-    document.getElementById('requestLoanAmount').value = '';
-    document.getElementById('requestLoanReason').value = '';
-    document.getElementById('requestNumberOfDays').value = '';
-    document.getElementById('requestLeaveStart').value = '';
-    document.getElementById('requestLeaveEnd').value = '';
-    document.getElementById('requestLeaveType').value = 'Annual/Vacation';
-    document.getElementById('requestShortLeaveReason').value = '';
-    document.getElementById('requestShortLeaveDuration').value = '15';
-    handleNewRequestTypeChange('Leave Request');
-    document.getElementById('requestModal').classList.add('active');
+    } else empSelect.disabled = false;
+    modal.dataset.source = source;
+    modal.querySelector('#requestModalTitle').textContent = isLeave ? peopleLabel('Request leave','طلب إجازة') : peopleLabel('New request','طلب جديد');
+    modal.querySelector('.icon-btn').setAttribute('aria-label', peopleLabel('Close','إغلاق'));
+    const type = document.getElementById('requestType');
+    type.value = 'Leave Request';
+    type.disabled = isLeave;
+    type.closest('.form-group').hidden = isLeave;
+    const leave = document.getElementById('requestLeaveType');
+    for (const option of leave.options) option.disabled = option.hidden = isLeave && ['Bereavement','Maternity/Paternity'].includes(option.value);
+    leave.value = 'Annual/Vacation';
+    const date = isLeave ? leavePlanner.selected : '';
+    document.getElementById('requestLeaveStart').value = date;
+    document.getElementById('requestLeaveEnd').value = date;
+    handleNewRequestTypeChange(type.value);
+    modal.classList.add('active');
+    (isLeave ? leave : type).focus();
 };
+
+document.getElementById('requestModal')?.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && !event.currentTarget.querySelector('button[type=submit]').disabled) closeRequestModal();
+});
 
 function compressProfileImage(file) {
     return new Promise((resolve, reject) => {
@@ -1128,88 +1157,91 @@ window.handleNewRequestTypeChange = function (requestType) {
 };
 
 window.syncRequestLeaveDatesToDays = function () {
-    const start = document.getElementById('requestLeaveStart')?.value;
-    const end = document.getElementById('requestLeaveEnd')?.value;
-    const daysInput = document.getElementById('requestNumberOfDays');
-    if (!start || !end || !daysInput) return;
-    const startDate = new Date(`${start}T00:00:00`);
-    const endDate = new Date(`${end}T00:00:00`);
-    if (endDate >= startDate) daysInput.value = Math.floor((endDate - startDate) / 86400000) + 1;
+    const start = document.getElementById('requestLeaveStart');
+    const end = document.getElementById('requestLeaveEnd');
+    end.min = start.value;
+    document.getElementById('requestNumberOfDays').value = leavePlanner.days(start.value,end.value) || '';
 };
 
 window.handleRequestLeaveTypeChange = function (leaveType) {
-    const isLeaveRequest = document.getElementById('requestType')?.value === 'Leave Request';
-    const isShortLeave = isLeaveRequest && leaveType === 'Short Leave';
-    const shortFields = document.getElementById('requestShortLeaveFields');
-    const reasonInput = document.getElementById('requestShortLeaveReason');
-    const durationInput = document.getElementById('requestShortLeaveDuration');
-    const daysGroup = document.getElementById('leaveDaysGroup');
-    const daysInput = document.getElementById('requestNumberOfDays');
-    if (shortFields) shortFields.style.display = isShortLeave ? 'block' : 'none';
-    if (reasonInput) reasonInput.required = isShortLeave;
-    if (durationInput) durationInput.required = isShortLeave;
-    if (daysGroup) daysGroup.style.display = isLeaveRequest && !isShortLeave ? 'block' : 'none';
-    if (daysInput) {
-        daysInput.required = isLeaveRequest && !isShortLeave;
-        if (!isLeaveRequest || isShortLeave) daysInput.value = '';
+    const leave = document.getElementById('requestType').value === 'Leave Request';
+    const short = leave && leaveType === 'Short Leave';
+    const dated = leave && !short;
+    const reason = dated && currentView === 'leave';
+    document.getElementById('requestShortLeaveFields').style.display = short ? 'block' : 'none';
+    document.getElementById('requestShortLeaveReason').required = short;
+    document.getElementById('requestShortLeaveDuration').required = short;
+    document.getElementById('leaveReasonGroup').hidden = !reason;
+    document.getElementById('leaveReason').required = reason;
+    document.getElementById('leaveDaysGroup').style.display = dated ? 'block' : 'none';
+    document.getElementById('requestLeaveDatesGroup').style.display = dated ? 'block' : 'none';
+    for (const id of ['requestLeaveStart','requestLeaveEnd']) {
+        const field = document.getElementById(id);
+        field.required = dated;
+        field.disabled = !dated;
     }
+    if (dated) syncRequestLeaveDatesToDays();
+    else document.getElementById('requestNumberOfDays').value = '';
 };
 
 window.handleCreateRequest = async (e) => {
-    if (!window.requireFeature('request_edit', currentLang === 'ar' ? 'إنشاء الطلبات معطل لحسابك.' : 'Creating requests is disabled for your account.')) return;
     e.preventDefault();
-    if (!currentUser) return;
+    const modal = document.getElementById('requestModal');
+    const source = modal.dataset.source;
+    const epoch = viewSessionEpoch;
+    if (!currentUser || !modal.classList.contains('active') || source !== currentView ||
+        !hasExplicitPageGrant(source) || !window.requireFeature('request_edit') || modal.querySelector('[type=submit]').disabled) return;
     const empId = window.requestModalSelfOnly === true
         ? currentUser.id
         : document.getElementById('requestEmployeeId').value;
-    const reqType = document.getElementById('requestType').value;
-    const leaveType = reqType === 'Leave Request' ? document.getElementById('requestLeaveType').value : null;
-    const isShortLeave = reqType === 'Leave Request' && leaveType === 'Short Leave';
+    if (!empId || (empId !== currentUser.id && (source === 'leave' || !window.canCurrentUserEditContracts()))) return;
+    const field = id => document.getElementById(id).value;
+    const reqType = source === 'leave' ? 'Leave Request' : field('requestType');
+    const leaveType = reqType === 'Leave Request' ? field('requestLeaveType') : null;
+    const isShortLeave = leaveType === 'Short Leave';
     const isLoan = reqType === 'Loan Request' || reqType === 'Loan';
-    const loanAmount = isLoan ? Number(document.getElementById('requestLoanAmount').value) : null;
-    const loanReason = isLoan ? document.getElementById('requestLoanReason').value.trim() : null;
-    const numberOfDays = reqType === 'Leave Request' && !isShortLeave ? Number(document.getElementById('requestNumberOfDays').value) : null;
-    const startDate = reqType === 'Leave Request' && !isShortLeave ? document.getElementById('requestLeaveStart').value : (isShortLeave ? new Date().toISOString().slice(0, 10) : null);
-    const endDate = reqType === 'Leave Request' && !isShortLeave ? document.getElementById('requestLeaveEnd').value : (isShortLeave ? startDate : null);
-    if (reqType === 'Leave Request' && (!startDate || !endDate || endDate < startDate)) {
-        showToast('Enter a valid leave start and end date.', 'danger');
-        return;
-    }
-    if (isLoan && (!Number.isFinite(loanAmount) || loanAmount <= 0)) {
-        showToast(window.t('msg_toast_0') || 'Enter a valid loan amount greater than zero.', 'danger');
-        return;
-    }
-    if (isLoan && !loanReason) {
-        showToast(window.t('ui_loan_reason_required') || 'Enter a reason for the loan.', 'danger');
-        document.getElementById('requestLoanReason').focus();
-        return;
-    }
-    if (reqType === 'Leave Request' && !isShortLeave && (!Number.isInteger(numberOfDays) || numberOfDays <= 0)) {
-        showToast(window.t('msg_toast_1') || 'Enter a valid number of leave days.', 'danger');
-        return;
-    }
-
-    let res;
-    if (isShortLeave) {
-        const shortReason = document.getElementById('requestShortLeaveReason').value;
-        const shortDuration = Number(document.getElementById('requestShortLeaveDuration').value);
-        if (!shortReason) return showToast(window.t('msg_toast_2') || 'Select a reason for the short leave.', 'danger');
-        const today = new Date().toISOString().slice(0, 10);
-        res = await db.submitLeaveRequest(empId, {
-            leave_type: 'Short Leave', start_date: today, end_date: today,
-            reason: shortReason, short_leave_reason: shortReason,
-            short_leave_duration_minutes: shortDuration
-        });
-    } else {
-        res = await db.createRequest(empId, reqType, leaveType, loanAmount, numberOfDays, null, startDate, endDate, loanReason);
-    }
-    if (res?.success) {
-        showToast(t('toast_request_submitted_successfully'), "success");
-        document.getElementById('requestModal').classList.remove('active');
-        window.requestModalSelfOnly = false;
-        renderView('requests');
-    } else {
-        showToast(res.error?.message || t('toast_failed_to_submit_request'), "danger");
+    const loanAmount = isLoan ? Number(field('requestLoanAmount')) : null;
+    const loanReason = isLoan ? field('requestLoanReason').trim() : null;
+    const startDate = leaveType && !isShortLeave ? field('requestLeaveStart') : null;
+    const endDate = leaveType && !isShortLeave ? field('requestLeaveEnd') : null;
+    const numberOfDays = startDate ? leavePlanner.days(startDate,endDate) : null;
+    if (reqType === 'Leave Request' && !isShortLeave && (!leaveType || !numberOfDays))
+        return showToast(peopleLabel('Check the leave dates.', 'تحقق من تاريخ الإجازة.'),'warning');
+    if (isLoan && (!Number.isFinite(loanAmount) || loanAmount <= 0)) return showToast(t('msg_toast_0'), 'warning');
+    if (isLoan && !loanReason) return showToast(t('ui_loan_reason_required'), 'warning');
+    const shortReason = field('requestShortLeaveReason');
+    const shortDuration = Number(field('requestShortLeaveDuration'));
+    if (isShortLeave && (!shortReason || ![15,60,120,180,1440].includes(shortDuration))) return showToast(t('msg_toast_2'), 'warning');
+    const reason = field('leaveReason').trim();
+    if (source === 'leave' && !isShortLeave && !reason) return showToast(peopleLabel('Enter a reason.', 'أدخل السبب.'), 'warning');
+    const buttons = modal.querySelectorAll('button');
+    buttons.forEach(b=>b.disabled=true);
+    try {
+        let res;
+        if (isShortLeave) {
+            const today = getRiyadhDateISO();
+            res = await db.submitLeaveRequest(empId, {
+                leave_type: 'Short Leave', start_date: today, end_date: today,
+                reason: shortReason, short_leave_reason: shortReason, short_leave_duration_minutes: shortDuration
+            });
+        } else if (source === 'leave') {
+            res = await db.submitLeaveRequest(empId, {
+                leave_type: leaveType === 'Annual/Vacation' ? 'Annual Leave' : leaveType,
+                start_date: startDate, end_date: endDate, reason
+            });
+        } else {
+            res = await db.createRequest(empId, reqType, leaveType, loanAmount, numberOfDays, null, startDate, endDate, loanReason);
+        }
+        if (epoch !== viewSessionEpoch || currentView !== source) return;
+        if (!res?.success) return showToast(res?.error?.message || t('toast_failed_to_submit_request'), 'danger');
+        showToast(t('toast_request_submitted_successfully'), 'success');
+        closeRequestModal();
+        if (source === 'leave') leavePlanner.afterSubmit(isShortLeave ? getRiyadhDateISO() : startDate);
+        await renderView(source,true);
+    } catch {
+        if (epoch === viewSessionEpoch) showToast(t('toast_failed_to_submit_request'), 'danger');
+    } finally {
+        if (epoch === viewSessionEpoch) buttons.forEach(b=>b.disabled=false);
     }
 };
 
@@ -2855,42 +2887,9 @@ window.handleLogout = async function () {
     await renderView('login');
 }
 
-window.handleLeaveSubmit = async function (e) {
-    e.preventDefault();
-    const type = document.getElementById('leaveType').value;
-    const isShortLeave = type === 'Short Leave';
-    const today = new Date().toISOString().slice(0, 10);
-    const start = isShortLeave ? today : document.getElementById('leaveStart').value;
-    const end = isShortLeave ? today : document.getElementById('leaveEnd').value;
-    const shortReason = isShortLeave ? document.getElementById('leaveShortReason').value : null;
-    const shortDuration = isShortLeave ? Number(document.getElementById('leaveShortDuration').value) : null;
-    const reason = isShortLeave ? shortReason : document.getElementById('leaveReason').value;
+// The admin overview uses the same staged decision as Leave and Approvals.
+window.handleLeaveAction = (id, decision) => window.handleRequestAction('leave_requests', id, decision);
 
-    const res = await db.submitLeaveRequest(currentUser.id, {
-        leave_type: type,
-        start_date: start,
-        end_date: end,
-        reason: reason,
-        short_leave_reason: shortReason,
-        short_leave_duration_minutes: shortDuration
-    });
-
-    if (res.success) {
-        showToast(t('toast_leave_applied'), 'success');
-        renderView('leave');
-    } else {
-        showToast(res.error?.message || t('toast_failed_to_submit_leave'), 'danger');
-    }
-}
-
-window.handleLeaveAction = async function (id, status, employeeId) {
-    const { success } = await db.updateLeaveStatus(id, status);
-    if (success) {
-        showToast(`Leave request ${status.toLowerCase()}`, 'success');
-        if (employeeId) await db.createNotification(employeeId, `Your leave request has been ${status}.`);
-        renderView(currentView);
-    }
-}
 
 
 async function getCurrentDepartmentName() {
@@ -3591,35 +3590,10 @@ async function renderDashboard() {
     const greetingKey = currentHour < 12 ? 'welcome_morning' : currentHour < 18 ? 'welcome_afternoon' : 'welcome_evening';
     const welcomeMessage = t(greetingKey).replace('{name}', escapeHTML(dashboardName));
     const currentYear = Number(today.slice(0, 4));
-    const configuredAnnualAllowance = Number(profile?.annual_leave_allowance);
-    const annualAllowance = Number.isFinite(configuredAnnualAllowance) && configuredAnnualAllowance > 0 ? configuredAnnualAllowance : null;
-    const annualLeaveDays = request => {
-        if (!request.start_date || !request.end_date) return 0;
-        const start = Date.parse(request.start_date);
-        const end = Date.parse(request.end_date);
-        if (!Number.isFinite(start) || !Number.isFinite(end)) return 0;
-        return Math.max(0, Math.floor((end - start) / 86400000) + 1);
-    };
-    const isAnnualLeaveType = value => ['annual leave', 'annual/vacation', 'annual vacation'].includes(String(value || '').trim().toLowerCase());
-    const currentAnnualLeaves = (dashboardLeaves || []).filter(request => {
-        const requestDate = request.start_date || request.created_at;
-        return isAnnualLeaveType(request.leave_type) && requestDate && String(requestDate).startsWith(today.slice(0, 5));
-    }).map(request => ({
-        status: String(request.status || 'PENDING').toUpperCase(),
-        days: annualLeaveDays(request)
-    }));
-    const currentGenericAnnualLeaves = (dashboardGenericRequests || []).filter(request =>
-        request.employee_id === currentUser?.id &&
-        request.request_type === 'Leave Request' &&
-        isAnnualLeaveType(request.leave_type) &&
-        Number.isFinite(Date.parse(request.created_at)) && getRiyadhDateISO(new Date(request.created_at)).startsWith(today.slice(0, 5))
-    ).map(request => ({
-        status: String(request.status || 'PENDING').toUpperCase(),
-        days: Math.max(0, Number(request.number_of_days) || 0)
-    }));
-    const annualRequests = [...currentAnnualLeaves, ...currentGenericAnnualLeaves];
-    const annualRequested = annualRequests.filter(request => request.status.startsWith('PENDING')).reduce((sum, request) => sum + request.days, 0);
-    const annualUtilized = annualRequests.filter(request => request.status.startsWith('APPROVED')).reduce((sum, request) => sum + request.days, 0);
+    const annualAllowance = leavePlanner.allowance(profile?.annual_leave_allowance);
+    const personalLeave = leavePlanner.combine(dashboardLeaves || [], dashboardGenericRequests || [])
+        .filter(item => item.employee === userId);
+    const {approved: annualUtilized, pending: annualRequested} = leavePlanner.totals(personalLeave, currentYear).annual;
     const yearStart = Date.UTC(currentYear, 0, 1);
     const nextYearStart = Date.UTC(currentYear + 1, 0, 1);
     const daysInYear = Math.round((nextYearStart - yearStart) / 86400000);
@@ -5534,18 +5508,7 @@ function startRecentLoginsRealtime() {
     recentLoginsPollInterval = setInterval(refreshRecentLoginsWidget, 15000);
 }
 
-window.handleLeaveTypeChange = function (type) {
-    const isShortLeave = type === 'Short Leave';
-    document.getElementById('leaveStartGroup').style.display = isShortLeave ? 'none' : 'block';
-    document.getElementById('leaveEndGroup').style.display = isShortLeave ? 'none' : 'block';
-    document.getElementById('leaveReasonGroup').style.display = isShortLeave ? 'none' : 'block';
-    document.getElementById('leaveShortFields').style.display = isShortLeave ? 'block' : 'none';
-    document.getElementById('leaveStart').required = !isShortLeave;
-    document.getElementById('leaveEnd').required = !isShortLeave;
-    document.getElementById('leaveReason').required = !isShortLeave;
-    document.getElementById('leaveShortReason').required = isShortLeave;
-    document.getElementById('leaveShortDuration').required = isShortLeave;
-};
+// Dashboard shortcut for a same-day absence.
 
 window.submitDashboardShortLeave = async function (durationMinutes) {
     if (!currentUser?.id || !hasExplicitPageGrant('requests') || !window.requireFeature('request_edit')) return;
@@ -5831,213 +5794,16 @@ window.handleCreateSubTaskClick = function () {
 };
 
 async function renderLeaveCalculator() {
-    const role = String(currentUserRole || '').toUpperCase();
-    const allowed = ['ADMIN', 'ROLE_SYSTEM_ADMIN', 'SYSTEM_ADMIN', 'HR_MANAGER'].includes(role) || /HR\s*MANAGER/i.test(String(currentUserProfile?.job_title || ''));
-    if (!allowed) return `<div class="card"><h2>${escapeHTML(t('ui_access_denied') || 'Access denied')}</h2></div>`;
-    const [profiles, requests, departments] = await Promise.all([db.fetchAllProfiles(true), db.fetchLeaveRequests(null), db.fetchDepartments()]);
-    const departmentMap = Object.fromEntries((departments || []).map(d => [d.id, d.name || d.name_en || '—']));
-    const year = new Date().getFullYear();
-    const days = (start, end) => start && end ? Math.max(0, Math.ceil((new Date(end) - new Date(start)) / 86400000) + 1) : 0;
-    const rows = (profiles || []).map(profile => {
-        const mine = (requests || []).filter(r => r.employee_id === profile.id && new Date(r.start_date || r.created_at).getFullYear() === year);
-        const sum = (type, status) => mine.filter(r => String(r.leave_type || '').toLowerCase() === type && (!status || String(r.status || '').toUpperCase().startsWith(status))).reduce((n, r) => n + days(r.start_date, r.end_date), 0);
-        const allowanceValue = Number(profile.annual_leave_allowance);
-        const allowance = Number.isFinite(allowanceValue) && allowanceValue > 0 ? allowanceValue : null;
-        const requested = mine.filter(r => String(r.status || '').toUpperCase().startsWith('PENDING')).reduce((n, r) => n + days(r.start_date, r.end_date), 0);
-        const approved = mine.filter(r => String(r.status || '').toUpperCase().startsWith('APPROVED')).reduce((n, r) => n + days(r.start_date, r.end_date), 0);
-        return { name: window.formatEmployeeName(profile) || '—', department: departmentMap[profile.department_id] || '—', allowance, requested, approved, remaining: allowance === null ? null : Math.max(0, allowance - approved), annual: sum('annual leave'), sick: sum('sick leave') };
-    });
-    window.leaveCalculatorRows = rows;
-    const e = value => escapeHTML(String(value ?? ''));
-    return `<section class="page-section leave-calculator-page"><div class="page-header"><div><span class="eyebrow">${e(t('nav_leave_calculator'))}</span><h1 class="page-title">${e(t('leave_report_title') || 'Leave calculator')}</h1><p class="page-subtitle">${e(t('leave_report_subtitle') || 'Detailed leave report for all employees')}</p></div><button class="btn btn-secondary" type="button" onclick="window.downloadLeaveReport()"><i data-lucide="download"></i> ${e(t('download_report') || 'Download report')}</button></div><div class="card leave-calculator-summary"><div><strong>${rows.length}</strong><span>${e(t('employees') || 'Employees')}</span></div><div><strong>${rows.reduce((n,r)=>n+r.approved,0)}</strong><span>${e(t('leave_days_used') || 'Approved days')}</span></div><div><strong>${rows.reduce((n,r)=>n+r.requested,0)}</strong><span>${e(t('leave_days_requested') || 'Requested days')}</span></div></div><div class="card leave-report-card"><div class="table-responsive"><table class="data-table leave-report-table"><thead><tr><th>${e(t('employee_name') || 'Employee')}</th><th>${e(t('department') || 'Department')}</th><th>${e(t('annual_leave') || 'Annual leave')}</th><th>${e(t('leave_days_requested') || 'Requested')}</th><th>${e(t('leave_days_used') || 'Approved')}</th><th>${e(t('leave_remaining') || 'Remaining')}</th><th>${e(t('sick_leave') || 'Sick leave')}</th></tr></thead><tbody>${rows.map(r=>`<tr><td>${e(r.name)}</td><td>${e(r.department)}</td><td>${r.allowance === null ? '—' : r.allowance}</td><td>${r.requested}</td><td>${r.approved}</td><td><span class="leave-remaining-badge">${r.remaining === null ? '—' : r.remaining}</span></td><td>${r.sick}</td></tr>`).join('') || `<tr><td colspan="7">${e(t('no_data') || 'No data available')}</td></tr>`}</tbody></table></div></div></section>`;
+    return leavePlanner.calculator();
 }
 
-window.downloadLeaveReport = function () {
-    const rows = window.leaveCalculatorRows || [];
-    const csv = [['Employee','Department','Annual allowance','Requested','Approved','Remaining','Sick leave'], ...rows.map(r => [r.name,r.department,r.allowance ?? '',r.requested,r.approved,r.remaining ?? '',r.sick])].map(row => row.map(v => `"${String(v).replace(/"/g, '""')}"`).join(',')).join('\n');
-    const url = URL.createObjectURL(new Blob([`\ufeff${csv}`], {type:'text/csv;charset=utf-8'})); const a = document.createElement('a'); a.href = url; a.download = `leave-report-${new Date().getFullYear()}.csv`; a.click(); URL.revokeObjectURL(url);
-};
+window.downloadLeaveReport = () => leavePlanner.download();
 
 async function renderLeave() {
-    const isManagerOrAdmin = currentUserRole === 'ADMIN' || ((currentUserRole === 'MANAGER' || currentUserRole === 'SUPERVISOR') || currentUserRole === 'SUPERVISOR');
-    const profile = await db.getUserProfile(currentUser?.id);
-    let requests = await db.fetchLeaveRequests(isManagerOrAdmin ? null : currentUser?.id);
-
-    let profilesMap = {};
-    if (isManagerOrAdmin) {
-        const allProfiles = await db.fetchAllProfiles();
-        let teamIds = [currentUser.id];
-        allProfiles.forEach(p => {
-            profilesMap[p.id] = window.formatEmployeeName(p) || 'Unknown User';
-            if (p.manager_id === currentUser.id) teamIds.push(p.id);
-        });
-        if (currentUserRole !== 'ADMIN') {
-            requests = requests.filter(r => teamIds.includes(r.employee_id));
-        }
-    }
-
-    const approvedLeaves = requests.filter(r => r.status.startsWith('APPROVED'));
-    let annualTaken = 0, sickTaken = 0, unpaidTaken = 0;
-
-    // Only calculate allowance balances for the current user's OWN approved leaves
-    const myApprovedLeaves = approvedLeaves.filter(r => r.employee_id === currentUser?.id);
-    myApprovedLeaves.forEach(r => {
-        const start = new Date(r.start_date);
-        const end = new Date(r.end_date);
-        const days = Math.ceil((end - start) / (1000 * 60 * 60 * 24)) + 1;
-        if (r.leave_type === 'Annual Leave') annualTaken += days;
-        else if (r.leave_type === 'Sick Leave') sickTaken += days;
-        else if (r.leave_type === 'Unpaid Leave') unpaidTaken += days;
-    });
-
-    const annualAllowance = Number(profile?.annual_leave_allowance) > 0 ? Number(profile.annual_leave_allowance) : null;
-    const sickAllowance = Number(profile?.sick_leave_allowance) > 0 ? Number(profile.sick_leave_allowance) : null;
-
-    let rowsHTML = requests.map(r => {
-        let badgeClass = 'info';
-        if (r.status.startsWith('APPROVED')) badgeClass = 'success';
-        if (r.status.startsWith('REJECTED')) badgeClass = 'danger';
-
-        const employeeNameCell = isManagerOrAdmin ? `<td>${profilesMap[r.employee_id] || 'Unknown'}</td>` : '';
-
-        let actionsCell = '';
-        if (isManagerOrAdmin) {
-            if (r.status === 'PENDING') {
-                actionsCell = `
-                    <td>
-                        <button class="btn-primary" style="padding: 0.25rem 0.5rem; font-size: 0.75rem;" onclick="handleLeaveAction('${r.id}', 'APPROVED', '${r.employee_id}')">${t('leave_approve')}</button>
-                        <button class="btn-primary" style="padding: 0.25rem 0.5rem; font-size: 0.75rem; background: var(--color-danger);" onclick="handleLeaveAction('${r.id}', 'REJECTED', '${r.employee_id}')">${t('leave_reject')}</button>
-                    </td>
-                `;
-            } else {
-                actionsCell = `<td>-</td>`;
-            }
-        }
-
-        return `
-            <tr>
-                ${employeeNameCell}
-                <td><strong>${r.leave_type}</strong></td>
-                <td>${new Date(r.start_date).toLocaleDateString()} to ${new Date(r.end_date).toLocaleDateString()}</td>
-                <td><span class="status-badge ${badgeClass}">${r.status.replace('_ARCHIVED', '')}</span></td>
-                ${actionsCell}
-            </tr>
-        `;
-    }).join('');
-
-    if (requests.length === 0) {
-        const colSpan = isManagerOrAdmin ? 5 : 3;
-        rowsHTML = `<tr><td colspan="${colSpan}" style="text-align: center; color: var(--color-text-secondary); padding: 2rem;">${t('leave_no_reqs')}</td></tr>`;
-    }
-
-    const employeeHeader = isManagerOrAdmin ? `<th>${t('leave_employee')}</th>` : '';
-    const actionsHeader = isManagerOrAdmin ? `<th>${t('leave_actions')}</th>` : '';
-
-    return `
-        <div class="page-header fade-in-up">
-            <div>
-                <h1 class="page-title">${t('nav_leave')}</h1>
-                <p class="page-subtitle">${t('leave_req_sub')}</p>
-            </div>
-        </div>
-        
-        <!-- SAP-like Summary Cards -->
-        <div class="dashboard-grid fade-in-up" style="margin-bottom: 2rem;">
-            <div class="card col-span-4" style="border-top: 4px solid var(--color-primary);">
-                <div style="font-size: 0.875rem; color: var(--color-text-secondary); margin-bottom: 0.5rem;">${t('leave_annual_bal')}</div>
-                <div style="display: flex; justify-content: space-between; align-items: baseline;">
-                    <h2 style="font-size: 2.5rem; margin: 0;">${annualAllowance === null ? '—' : `${Math.max(0, annualAllowance - annualTaken)} <span style="font-size: 1rem; color: var(--color-text-secondary);">/ ${annualAllowance} ${t('leave_days')}</span>`}</h2>
-                </div>
-            </div>
-            <div class="card col-span-4" style="border-top: 4px solid var(--color-success);">
-                <div style="font-size: 0.875rem; color: var(--color-text-secondary); margin-bottom: 0.5rem;">${t('leave_sick_bal')}</div>
-                <div style="display: flex; justify-content: space-between; align-items: baseline;">
-                    <h2 style="font-size: 2.5rem; margin: 0;">${sickAllowance === null ? '—' : `${Math.max(0, sickAllowance - sickTaken)} <span style="font-size: 1rem; color: var(--color-text-secondary);">/ ${sickAllowance} ${t('leave_days')}</span>`}</h2>
-                </div>
-            </div>
-            <div class="card col-span-4" style="border-top: 4px solid var(--color-warning);">
-                <div style="font-size: 0.875rem; color: var(--color-text-secondary); margin-bottom: 0.5rem;">${t('leave_unpaid_bal')}</div>
-                <div style="display: flex; justify-content: space-between; align-items: baseline;">
-                    <h2 style="font-size: 2.5rem; margin: 0;">${unpaidTaken} <span style="font-size: 1rem; color: var(--color-text-secondary);">${t('leave_days')}</span></h2>
-                </div>
-            </div>
-        </div>
-
-        <div class="dashboard-grid fade-in-up">
-            <div class="card col-span-4">
-                <div class="card-title">${t('leave_new_req')}</div>
-                <form autocomplete="off" onsubmit="handleLeaveSubmit(event)">
-                    <div class="form-group">
-                        <label class="form-label">${t('leave_type')}</label>
-                        <select id="leaveType" class="form-control" required onchange="handleLeaveTypeChange(this.value)">
-                            <option value="Annual Leave">${t('annual_leave')}</option>
-                            <option value="Sick Leave">${t('sick_leave')}</option>
-                            <option value="Unpaid Leave">${t('unpaid_leave')}</option>
-                            <option value="Short Leave">Short Leave</option>
-                        </select>
-                    </div>
-                    <div class="form-group" id="leaveStartGroup">
-                        <label class="form-label">${t('start_date')}</label>
-                        <input id="leaveStart" type="date" class="form-control" required>
-                    </div>
-                    <div class="form-group" id="leaveEndGroup">
-                        <label class="form-label">${t('end_date')}</label>
-                        <input id="leaveEnd" type="date" class="form-control" required>
-                    </div>
-                    <div class="form-group" id="leaveReasonGroup">
-                        <label class="form-label">${t('reason')}</label>
-                        <textarea id="leaveReason" class="form-control" required></textarea>
-                    </div>
-                    <div id="leaveShortFields" style="display:none;">
-                        <div class="form-group">
-                            <label class="form-label">Short Leave Reason</label>
-                            <select id="leaveShortReason" class="form-control">
-                                <option value="">Select reason</option>
-                                <option value="I am running late to the office.">I am running late to the office.</option>
-                                <option value="I will be out for a meeting.">I will be out for a meeting.</option>
-                                <option value="I need to attend an urgent family matter.">I need to attend an urgent family matter.</option>
-                                <option value="I have an important outing to run.">I have an important outing to run.</option>
-                            </select>
-                        </div>
-                        <div class="form-group">
-                            <label class="form-label">Duration</label>
-                            <select id="leaveShortDuration" class="form-control">
-                                <option value="15">15 Minutes</option><option value="60">1 Hour</option>
-                                <option value="120">2 Hours</option><option value="180">3 Hours</option>
-                                <option value="1440">1 Day</option>
-                            </select>
-                        </div>
-                    </div>
-                    <button type="submit" class="btn-primary" style="width: 100%;">${t('submit')}</button>
-                </form>
-            </div>
-            
-            <div class="card col-span-8">
-                <div class="card-title">${t('leave_history')}</div>
-                <div class="table-responsive">
-                    <table class="data-table">
-                        <thead>
-                            <tr>
-                                ${employeeHeader}
-                                <th>${t('leave_type')}</th>
-                                <th>${t('leave_dates')}</th>
-                                <th>${t('status')}</th>
-                                ${actionsHeader}
-                            </tr>
-                        </thead>
-                        <tbody>
-                            ${rowsHTML}
-                        </tbody>
-                    </table>
-                </div>
-            </div>
-        </div>
-    `;
+    return leavePlanner.render();
 }
 
-// ==========================================
-// EXPENSES
-// ==========================================
+// Expenses
 window.handleExpenseSubmit = async function (e) {
     e.preventDefault();
     const amount = document.getElementById('expAmount').value;
@@ -13894,6 +13660,7 @@ window.switchTransTab = function (tabId, btn) {
 };
 window.viewHTMLCache = window.viewHTMLCache || {};
 
+const uncachedRequestViews = new Set(['leave','leave_calculator','requests','approvals','archived']);
 window.renderView = async function (viewId, isBack = false) {
     const renderSessionEpoch = viewSessionEpoch;
     if (!viewId) return;
@@ -13913,6 +13680,8 @@ window.renderView = async function (viewId, isBack = false) {
     document.body.classList.remove('crm-dashboard-active');
     if (currentView === 'employees' || viewId === 'employees') window.currentAdminUsers = [];
     if (currentView === 'time' && viewId !== 'time') attendanceLog.clear();
+    if (uncachedRequestViews.has(currentView) && currentView !== viewId) window.resetLeaveSession();
+    if (uncachedRequestViews.has(viewId)) delete window.viewHTMLCache[viewId];
     if (currentView === 'time' || currentView === 'dashboard') {
         if (orderClockOutPhotoReject) window.cancelOrderClockOutPhoto();
         document.getElementById('attendanceEditModal')?.remove();
@@ -14068,12 +13837,13 @@ window.renderView = async function (viewId, isBack = false) {
             window.closeMobileNavigation({ restoreFocus: false });
         }
         console.log("renderView: updating viewContainer.innerHTML for", viewId);
-        if (viewId !== 'employees' && viewId !== 'profile' && viewId !== 'time') window.viewHTMLCache[viewId] = content;
+        if (viewId !== 'employees' && viewId !== 'profile' && viewId !== 'time' && !uncachedRequestViews.has(viewId)) window.viewHTMLCache[viewId] = content;
         // Always update the view with the fresh content!
         viewContainer.innerHTML = content;
         applyFeatureAccessControls(viewContainer);
         translateArabicInterface(viewContainer);
         if (viewId === 'time') attendanceLog.apply('restore');
+        if (viewId === 'leave') leavePlanner.draw();
         applySemanticStatusIcons(viewContainer);
         applyIconOnlyButtonNames(document);
         try {
@@ -14100,7 +13870,7 @@ window.renderView = async function (viewId, isBack = false) {
         console.log("renderView: done updating DOM.");
     } else {
         console.log("renderView: skipped DOM update because currentView changed.");
-        if (viewId !== 'employees' && viewId !== 'profile' && viewId !== 'time') window.viewHTMLCache[viewId] = content;
+        if (viewId !== 'employees' && viewId !== 'profile' && viewId !== 'time' && !uncachedRequestViews.has(viewId)) window.viewHTMLCache[viewId] = content;
     }
 
     // Show Back only when the app has an in-app parent or the current URL is
@@ -19149,62 +18919,95 @@ function renderRequestPipeline(request, approverNames = {}) {
     </div>`;
 }
 
+const requestsBeingDecided = new Set();
 window.handleRequestAction = async function (sourceTable, id, decision) {
-    if (!window.requireFeature('request_approval')) return;
-    let note = null;
-    if (decision === 'REJECTED') {
-        note = await window.showPromptModal(t('approval_rejection_reason_prompt'), t('ui_rejected'), { required: true });
-        if (note === null) return;
-        if (!note.trim()) return showToast(window.t('msg_toast_48') || 'A rejection reason is required.', 'warning');
-    }
-    const result = await db.decideRequestApproval(sourceTable, id, decision, note);
-    if (result.success) {
-        showToast(decision === 'APPROVED' ? 'Approval recorded and request moved to its next stage.' : 'Request rejected and employee notified.', 'success');
-        renderView('requests');
-    } else {
-        showToast(result.error?.message || 'Failed to update request approval.', 'danger');
+    const view = currentView;
+    const epoch = viewSessionEpoch;
+    const key = epoch + ':' + sourceTable + ':' + id;
+    const active = () => epoch === viewSessionEpoch && currentUser?.id && currentView === view &&
+        hasExplicitPageGrant(view) && canCurrentUserUseFeature('request_approval');
+    if (!['requests','leave','admin','approvals'].includes(view) || !['APPROVED','REJECTED'].includes(decision) ||
+        !active() || requestsBeingDecided.has(key)) return;
+    if (view === 'leave' && !leavePlanner.canDecide(sourceTable,id)) return;
+    requestsBeingDecided.add(key);
+    try {
+        let note = null;
+        if (decision === 'REJECTED') {
+            note = await window.showPromptModal(t('approval_rejection_reason_prompt'), t('ui_rejected'), { required: true });
+            if (note === null || !active()) return;
+            note = note.trim();
+            if (!note) return showToast(t('msg_toast_48'), 'warning');
+        }
+        const result = await db.decideRequestApproval(sourceTable, id, decision, note);
+        if (!active()) return;
+        if (!result.success) return showToast(result.error?.message || peopleLabel('Decision could not be saved.', 'تعذر حفظ القرار.'), 'danger');
+        showToast(decision === 'APPROVED' ? peopleLabel('Approval recorded.', 'تم تسجيل الموافقة.') : peopleLabel('Request rejected.', 'تم رفض الطلب.'), 'success');
+        await renderView(view,true);
+    } catch {
+        if (active()) showToast(peopleLabel('Unable to confirm the decision. Refresh and try again.', 'تعذر تأكيد القرار. حدّث الصفحة وحاول مجددًا.'), 'danger');
+    } finally {
+        requestsBeingDecided.delete(key);
     }
 };
 
 async function renderMyRequestStatuses() {
+    const epoch = viewSessionEpoch;
     const requests = await db.fetchMyRequestStatuses();
-    const rows = requests.map(request => {
-        const normalizedStatus = String(request.request_status || 'PENDING').toUpperCase().replace('_ARCHIVED', '');
-        const badgeClass = normalizedStatus === 'APPROVED' ? 'success' : (normalizedStatus === 'REJECTED' ? 'danger' : 'warning');
-        const stageLabel = normalizedStatus === 'APPROVED' ? 'Completed' : normalizedStatus === 'REJECTED' ? 'Rejected' : (REQUEST_STAGE_LABELS[request.current_stage] || 'Awaiting approval');
-        const requestDate = new Date(request.created_at).toISOString().slice(0, 10);
-        const reqRowId = request.request_id || request.id || '';
-        const canWithdraw = normalizedStatus === 'PENDING' && Boolean(request.source_table && reqRowId);
-        return `<tr class="my-request-status-row" id="request-row-${reqRowId}" data-request-id="${reqRowId}" data-request-date="${requestDate}">
-            <td>${new Date(request.created_at).toLocaleDateString()}</td>
-            <td>${escapeHTML(request.submitter_name || window.currentUser?.full_name || 'Me')}</td>
-            <td><strong>${escapeHTML(request.request_type || 'Employee Request')}</strong><br><small>${escapeHTML(request.request_details || '')}</small></td>
-            <td><span class="status-badge ${badgeClass}">${escapeHTML(normalizedStatus)}</span></td>
-            <td><div class="my-request-current-stage"><strong>${escapeHTML(stageLabel)}</strong>${normalizedStatus === 'PENDING' ? `<small>${escapeHTML(request.current_approver_name || 'Management')}</small>` : ''}</div></td>
-            <td>${request.rejection_reason ? escapeHTML(request.rejection_reason) : '—'}</td>
-            <td>${canWithdraw ? `<button class="btn btn-icon request-delete-button" type="button" title="${escapeHTML(t('req_withdraw') || 'Withdraw request')}" aria-label="${escapeHTML(t('req_withdraw') || 'Withdraw request')}" onclick="handleDeleteEmployeeRequest('${escapeHTML(request.source_table)}', '${escapeHTML(reqRowId)}', '', true)"><i data-lucide="trash-2"></i></button>` : '—'}</td>
-        </tr>`;
+    if (epoch !== viewSessionEpoch || currentView !== 'requests') return '';
+    const l = peopleLabel;
+    if (!Array.isArray(requests)) return `<div role="alert" class="card lv-empty">${l('Requests unavailable.','تعذر تحميل الطلبات.')}
+        <button class="btn btn-secondary" onclick="renderView('requests',true)">${l('Try again','إعادة المحاولة')}</button></div>`;
+    const editable = canCurrentUserUseFeature('request_edit');
+    const ordered = [...requests].sort((a,b)=>Number(leavePlanner.status(b.request_status)==='pending')-
+        Number(leavePlanner.status(a.request_status)==='pending') || Date.parse(b.created_at)-Date.parse(a.created_at));
+    const rows = ordered.map(request => {
+        const state = leavePlanner.status(request.request_status);
+        const normalizedStatus = state.toUpperCase();
+        const stageLabel = state === 'pending' ? leavePlanner.stageName(request.current_stage) :
+            state === 'other' ? normalizeEmployeeRequestStatus(request.request_status || '—') : leavePlanner.statusName(state);
+        const requestDate = Number.isFinite(Date.parse(request.created_at)) ? getRiyadhDateISO(new Date(request.created_at)) : '';
+        const reqRowId = String(request.request_id || request.id || '');
+        const canWithdraw = normalizedStatus === 'PENDING' && editable && /^[a-zA-Z0-9_-]+$/.test(reqRowId) &&
+            ['leave_requests','requests','document_requests','expenses'].includes(request.source_table);
+        return `<article class="my-request-status-row lv-entry" id="request-row-${escapeHTML(reqRowId)}" data-request-id="${escapeHTML(reqRowId)}" data-request-date="${requestDate}" data-state="${state}">
+            <div><small>${leavePlanner.pretty(requestDate)} · ${escapeHTML(request.submitter_name || l('Me','أنا'))}</small>
+            <h3>${escapeHTML(leavePlanner.requestText(request.request_type || t('ui_request')))}</h3>
+            <p>${escapeHTML(leavePlanner.requestText(request.request_details))}</p></div>
+            <div><span class="lv-status" data-state="${state}">${escapeHTML(leavePlanner.statusName(state))}</span>
+            ${state === 'pending' ? `<p>${escapeHTML(stageLabel)} · ${escapeHTML(request.current_approver_name || l('Management','الإدارة'))}</p>` : ''}
+            ${state === 'other' ? `<p>${escapeHTML(stageLabel)}</p>` : ''}
+            ${request.rejection_reason ? `<p>${l('Reason','السبب')} · ${escapeHTML(request.rejection_reason)}</p>` : ''}</div>
+            ${canWithdraw ? `<button class="btn btn-secondary request-delete-button" type="button" onclick="handleDeleteEmployeeRequest('${escapeHTML(request.source_table)}', '${escapeHTML(reqRowId)}', '', true)">${t('req_withdraw')}</button>` : ''}
+        </article>`;
     }).join('');
-
-    return `<div class="page-header fade-in-up">
-        <div><h1 class="page-title">${t('ui_my_requests')}</h1><p class="page-subtitle">${t('ui_track_request_status')}</p></div>
-        <button type="button" class="btn-primary" onclick="showNewRequestModal()"><i data-lucide="plus"></i> ${t('leave_new_req')}</button>
-    </div>
-    <div class="card fade-in-up" style="margin-bottom:1rem"><div class="form-group" style="max-width:320px;margin:0">
-        <label class="form-label" for="myRequestStatusDate">${t('ui_search_by_date')}</label>
-        <input type="date" id="myRequestStatusDate" class="form-control" onchange="filterMyRequestStatuses()">
-    </div></div>
-    <div class="card fade-in-up"><div class="table-responsive"><table class="data-table">
-        <thead><tr><th>${t('date')}</th><th>${t('ui_submitter') || 'Submitter'}</th><th>${t('ui_request')}</th><th>${t('status')}</th><th>${t('ui_approval_stage')}</th><th>${t('ui_rejection_reason')}</th><th>${t('ui_actions')}</th></tr></thead>
-        <tbody>${rows || `<tr><td colspan="7" style="text-align:center;padding:2rem;color:var(--color-text-secondary)">${t('ui_no_submitted_requests')}</td></tr>`}</tbody>
-    </table></div></div>`;
+    const pending = ordered.filter(r=>leavePlanner.status(r.request_status)==='pending').length;
+    return `<section id="myRequests">
+        <header class="lv-heading"><div><h1 class="page-title">${t('ui_my_requests')}</h1>
+        <p class="page-subtitle">${l(`${pending} pending out of ${ordered.length} requests`,`${pending} قيد الانتظار من أصل ${ordered.length} طلب`)}</p></div>
+        <div class="lv-actions">${hasExplicitPageGrant('leave') ? `<button class="btn btn-secondary" onclick="renderView('leave')"><i data-lucide="calendar-days"></i>${t('nav_leave')}</button>` : ''}
+        ${editable ? `<button type="button" class="btn btn-primary" onclick="showNewRequestModal(true)"><i data-lucide="plus"></i>${l('New request','طلب جديد')}</button>` : ''}</div></header>
+        <section class="card"><form class="lv-filters" onsubmit="event.preventDefault()" oninput="filterMyRequestStatuses()">
+            <input type="search" class="form-control" id="myRequestSearch" aria-label="${l('Search requests','بحث في الطلبات')}" placeholder="${l('Search requests','بحث في الطلبات')}">
+            <select class="form-control" id="myRequestState" aria-label="${t('status')}"><option value="">${l('All statuses','كل الحالات')}</option>
+                ${['pending','approved','rejected','other'].map(s=>`<option value="${s}">${leavePlanner.statusName(s)}</option>`).join('')}</select>
+            <input type="date" id="myRequestStatusDate" class="form-control" aria-label="${t('ui_search_by_date')}" onchange="filterMyRequestStatuses()">
+            <button class="btn btn-secondary" type="button" onclick="this.form.reset();filterMyRequestStatuses()">${l('Reset','إعادة ضبط')}</button>
+        </form>${rows}
+        <p class="lv-empty" role="status" ${rows ? 'hidden' : ''}>${rows ? l('No matching requests.','لا توجد طلبات مطابقة.') : t('ui_no_submitted_requests')}</p>
+        </section></section>`;
 }
 
 window.filterMyRequestStatuses = function () {
-    const selectedDate = document.getElementById('myRequestStatusDate')?.value || '';
-    document.querySelectorAll('.my-request-status-row').forEach(row => {
-        row.hidden = Boolean(selectedDate && row.dataset.requestDate !== selectedDate);
+    const root = document.getElementById('myRequests');
+    if (!root) return;
+    const date = root.querySelector('#myRequestStatusDate').value;
+    const state = root.querySelector('#myRequestState').value;
+    const query = directorySearchKey(root.querySelector('#myRequestSearch').value);
+    root.querySelectorAll('.my-request-status-row').forEach(row => {
+        row.hidden = (date && row.dataset.requestDate !== date) || (state && row.dataset.state !== state) ||
+            !directorySearchKey(row.textContent).includes(query);
     });
+    root.querySelector('.lv-empty').hidden = !!root.querySelector('.my-request-status-row:not([hidden])');
 };
 
 // Unified Requests Page
@@ -19266,6 +19069,7 @@ function compareEmployeeRequestStatusPriority(leftStatus, rightStatus) {
 }
 
 async function renderEmployeeRequestsWithApprovalHistory() {
+    const epoch = viewSessionEpoch;
     const normalizedRole = String(currentUserRole || '').toUpperCase();
     // Reuse the application's canonical role check so executive/system-admin
     // aliases also receive the request management actions in this table.
@@ -19277,6 +19081,7 @@ async function renderEmployeeRequestsWithApprovalHistory() {
         db.fetchAllProfiles(),
         db.fetchRequestDirectory()
     ]);
+    if (epoch !== viewSessionEpoch || currentView !== 'requests') return '';
     const currentProfile = allProfiles.find(profile => profile.id === currentUser?.id) || currentUser || {};
     let visibleEmployeeIds = null;
     if (!isAdmin) {
@@ -19293,6 +19098,7 @@ async function renderEmployeeRequestsWithApprovalHistory() {
         db.fetchGenericRequests(visibleEmployeeIds),
         db.fetchRequestApprovalWorkflows()
     ]);
+    if (epoch !== viewSessionEpoch || currentView !== 'requests') return '';
     const workflowMap = new Map(workflows.map(workflow => [`${workflow.source_table}:${workflow.source_id}`, workflow]));
     const canApproveAny = isAdmin || workflows.some(workflow => workflow.status === 'PENDING' && workflow.steps?.some(step => step.step_order === workflow.current_step && step.approver_id === currentUser?.id));
     const showApprovalColumns = isManagerOrAdmin || canApproveAny;
@@ -19403,7 +19209,8 @@ async function renderEmployeeRequestsWithApprovalHistory() {
         const isLeaveRequest = r.type === 'Leave' || r.source_table === 'leave_requests';
         const requestTypeLabel = isLeaveRequest ? (t('req_type_leave') || 'Leave Request') : r.type;
         const currentStep = r.workflow?.steps?.find(step => step.step_order === r.workflow.current_step);
-        const canApprove = r.workflow?.status === 'PENDING' && (isAdmin || currentStep?.approver_id === currentUser?.id);
+        const canApprove = canCurrentUserUseFeature('request_approval') && r.workflow?.status === 'PENDING' &&
+            !r.workflow.archived_at && currentStep?.status === 'PENDING' && (isAdmin || currentStep?.approver_id === currentUser?.id);
         const canReturnToApproval = isAdmin && isLeaveRequest && r.workflow && String(r.workflow.status || r.status).toUpperCase() !== 'PENDING';
         const ownerCanWithdraw = r.employee_id === currentUser?.id && String(r.status || '').toUpperCase().startsWith('PENDING');
         const returnToApprovalButton = canReturnToApproval
@@ -19434,8 +19241,12 @@ async function renderEmployeeRequestsWithApprovalHistory() {
         }
 
         const leaveDates = `${r.raw?.start_date ? escapeHTML(formatRequestCalendarDate(r.raw.start_date)) : ''}${r.raw?.end_date ? ` – ${escapeHTML(formatRequestCalendarDate(r.raw.end_date))}` : ''}`;
+        const leaveDays = leavePlanner.days(r.raw?.start_date,r.raw?.end_date) || Number(r.raw?.number_of_days);
+        const leaveDuration = r.raw?.short_leave_duration_minutes
+            ? `${Number(r.raw.short_leave_duration_minutes)} ${peopleLabel('min','دقيقة')}`
+            : leaveDays ? `${leaveDays} ${t('days')}` : '';
         const datesDisplay = isLeaveRequest
-            ? `${leaveDates || '—'}${r.raw?.number_of_days ? `<small>${escapeHTML(String(r.raw.number_of_days))} ${escapeHTML(t('days') || 'days')}</small>` : ''}`
+            ? `${leaveDates || '—'}${leaveDuration ? `<small>${escapeHTML(leaveDuration)}</small>` : ''}`
             : escapeHTML(r.details || '—');
         const approval = getRequestFinalApproval(r.workflow, r.status, profileRecords);
         const historyButton = `<button class="btn btn-secondary request-history-button" type="button" onclick="openRequestApprovalHistory('${r.source_table}','${r.id}')">${escapeHTML(t('request_approval_history') || 'View approval history')}</button>`;
@@ -19464,6 +19275,7 @@ async function renderEmployeeRequestsWithApprovalHistory() {
                 <p class="page-subtitle">${t('req_sub')}</p>
             </div>
             ${isAdmin ? `<button type="button" class="btn-primary" data-testid="admin-new-employee-request" onclick="showNewRequestModal(true)"><i data-lucide="file-signature"></i> ${t('leave_new_req') || t('ui_new_request') || 'New Request'}</button>` : ''}
+            ${!isAdmin && canCurrentUserUseFeature('request_edit') ? `<button type="button" class="btn btn-primary" onclick="showNewRequestModal(true)"><i data-lucide="plus"></i>${peopleLabel('My new request','طلب شخصي جديد')}</button>` : ''}
         </div>
         
         <div class="dashboard-grid fade-in-up" style="margin-bottom: 2rem;">
@@ -19598,15 +19410,12 @@ window.syncEmployeeRequestEditDays = function () {
     const start = document.getElementById('employeeRequestEditStart')?.value;
     const end = document.getElementById('employeeRequestEditEnd')?.value;
     const days = document.getElementById('employeeRequestEditDays');
-    if (!start || !end || !days) return;
-    const startDate = new Date(`${start}T00:00:00`);
-    const endDate = new Date(`${end}T00:00:00`);
-    if (endDate >= startDate) days.value = Math.floor((endDate - startDate) / 86400000) + 1;
+    if (days) days.value = leavePlanner.days(start,end) || '';
 };
 
 window.handleEmployeeRequestEditSubmit = async function (event) {
-    if (!window.requireFeature('request_edit')) return;
     event.preventDefault();
+    if (!window.requireFeature('request_edit') || !isAdminRole(currentUserRole)) return;
     const modal = document.getElementById('employeeRequestEditModal');
     if (!modal) return;
     const sourceTable = modal.dataset.sourceTable;
@@ -19621,7 +19430,7 @@ window.handleEmployeeRequestEditSubmit = async function (event) {
         patch.leave_type = document.getElementById('employeeRequestEditLeaveType').value;
         patch.start_date = startDate;
         patch.end_date = endDate;
-        patch.number_of_days = document.getElementById('employeeRequestEditDays').value;
+        patch.number_of_days = /^leave\s*request$/i.test(requestType) ? leavePlanner.days(startDate,endDate) : null;
         patch.loan_amount = document.getElementById('employeeRequestEditAmount').value;
     } else if (sourceTable === 'leave_requests') {
         const startDate = document.getElementById('employeeRequestEditStart').value;
@@ -19647,6 +19456,8 @@ window.handleEmployeeRequestEditSubmit = async function (event) {
 
 window.handleDeleteEmployeeRequest = function (sourceTable, requestId, requestType, withdrawal = false) {
     if (!window.requireFeature('request_edit')) return;
+    const epoch = viewSessionEpoch;
+    const view = currentView;
     const isAdministrator = isTaskAdmin() || isExecutiveAdminProfile();
     if (!isAdministrator && !withdrawal) {
         showToast(t('req_delete_admin_only') || 'Only administrators can delete employee requests.', 'warning');
@@ -19658,10 +19469,12 @@ window.handleDeleteEmployeeRequest = function (sourceTable, requestId, requestTy
         : (t('req_delete_confirm') || 'Delete this {type}? This removes its approval history and cannot be undone.');
     const message = messageTemplate.replace('{type}', requestType || (t('ui_employee_request') || 'employee request'));
     window.showConfirmModal(title, message, async () => {
+        if (epoch !== viewSessionEpoch || currentView !== view || !canCurrentUserUseFeature('request_edit')) return;
         const result = await db.deleteEmployeeRequest(sourceTable, requestId);
+        if (epoch !== viewSessionEpoch || currentView !== view) return;
         if (result.success) {
             showToast(withdrawal ? (t('req_withdrawn_success') || 'Request withdrawn.') : (t('req_deleted_success') || 'Employee request deleted.'), 'success');
-            if (currentView === 'requests') renderView('requests');
+            if (currentView === 'requests') renderView('requests',true);
         } else {
             showToast(result.error?.message || (withdrawal ? (t('req_withdraw_failed') || 'The request can no longer be withdrawn.') : (t('req_delete_failed') || 'Unable to delete the employee request.')), 'danger');
         }
@@ -20723,7 +20536,8 @@ async function renderApprovals() {
         const step = workflow.steps?.find(item => item.step_order === workflow.current_step);
         const employee = userMap.get(workflow.employee_id);
         const source = sourceMap.get(`${workflow.source_table}:${workflow.source_id}`);
-        const canDecide = isAdmin || step?.approver_id === currentUser?.id;
+        const canDecide = canCurrentUserUseFeature('request_approval') && !workflow.archived_at &&
+            step?.status === 'PENDING' && (isAdmin || step.approver_id === currentUser?.id);
 
         let detailsString = (source ?? { details: 'Unknown Request' }).details;
         if (workflow.type === 'MANUAL' && /^loan/i.test(workflow.manual_type || '')) {
@@ -20774,17 +20588,8 @@ window.setApprovalsTab = function (tab) {
     });
 };
 
-window.handleApprovalRequestDecision = async function (sourceTable, sourceId, decision) {
-    let note = null;
-    if (decision === 'REJECTED') {
-        note = await window.showPromptModal(t('approval_rejection_reason_prompt'), t('ui_rejected'), { required: true });
-        if (note === null || !note.trim()) return;
-    }
-    const result = await db.decideRequestApproval(sourceTable, sourceId, decision, note);
-    if (!result.success) return showToast(result.error?.message || 'Unable to record this approval.', 'danger');
-    showToast(decision === 'APPROVED' ? 'Request approved and moved to its next stage.' : 'Request rejected and employee notified.', 'success');
-    renderView('approvals');
-};
+window.handleApprovalRequestDecision = (sourceTable, sourceId, decision) =>
+    window.handleRequestAction(sourceTable, sourceId, decision);
 
 window.handleCrmDesignAdminApproveAll = async function (dealId, taskId) {
     if (!isTaskAdmin()) {
@@ -20909,7 +20714,7 @@ document.addEventListener('keydown', function (event) {
 const pageFilterSelector = 'table.data-table tbody tr, .card, .task-card, .list-group-item, .project-card, .client-card';
 function getPageFilterItems() {
     const root = document.getElementById('viewContainer');
-    if (root?.querySelector('.people-directory, #attendanceWorkspace')) return [];
+    if (root?.querySelector('.people-directory, #attendanceWorkspace, #leaveWorkspace, .lv-report, #myRequests')) return [];
     return [...(root?.querySelectorAll(pageFilterSelector) || [])].filter(item => {
         if (item.tagName === 'TR' && item.cells.length === 1 && item.cells[0].colSpan > 1) return false;
         return !item.querySelector(pageFilterSelector) && item.getClientRects().length > 0;

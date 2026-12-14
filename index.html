@@ -39,7 +39,7 @@
     <!-- CSS -->
     <link rel="stylesheet" href="css/variables.css?v=2026121401">
     <link rel="stylesheet" href="css/layout.css?v=2026121401">
-    <link rel="stylesheet" href="css/components.css?v=2026121218">
+    <link rel="stylesheet" href="css/components.css?v=2026121405">
     <link rel="stylesheet" href="css/task-manager-mobile-final.css?v=2026111904">
     <link rel="stylesheet" href="css/hr-suite-beta.css?v=2026100408">
     <link rel="stylesheet" href="css/android.css?v=2026090702">
@@ -51,6 +51,7 @@
     <link rel="stylesheet" href="css/cyber-obsidian-theme.css?v=2026120104">
     <link rel="stylesheet" href="css/people.css?v=2026121403">
     <link rel="stylesheet" href="css/attendance.css?v=2026121404">
+    <link rel="stylesheet" href="css/leave.css?v=2026121405">
     <style>
         @media (hover: none) and (pointer: coarse) {
             [draggable="true"] {
@@ -113,7 +114,7 @@
                 <a href="#" class="nav-item" data-view="integrations" style="display:none !important"><i data-lucide="webhook"></i><span data-i18n="ui_nav_api">API Integrations</span></a>
                 <a href="#" class="nav-item" data-view="archived" style="display:none !important"><i data-lucide="archive"></i><span data-i18n="ui_nav_archived_requests">Archived Requests</span></a>
                 <a href="#" class="nav-item" data-view="expenses" style="display:none !important"><i data-lucide="receipt"></i><span data-i18n="ui_nav_expenses">Expenses</span></a>
-                <a href="#" class="nav-item" data-view="leave" style="display:none !important"><i data-lucide="calendar-off"></i><span data-i18n="nav_leave">Leave</span></a>
+                <a href="#" class="nav-item" data-view="leave"><i data-lucide="calendar-days"></i><span data-i18n="nav_leave">Leave</span></a>
                 <a href="#" class="nav-item" id="navLeaveCalculator" data-view="leave_calculator" style="display:none"><i data-lucide="calculator"></i><span data-i18n="nav_leave_calculator">Leave Calculator</span></a>
                 <a href="#" class="nav-item" data-view="payroll" id="navPayroll"><i data-lucide="banknote"></i><span data-i18n="nav_payroll">Payroll</span></a>
                 <a href="#" class="nav-item" data-view="performance"><i data-lucide="target"></i><span data-i18n="nav_performance">Performance</span></a>
@@ -855,99 +856,7 @@
             </div>
         </div>
     </div>
-    <!-- Request Modal -->
-    <div class="modal" id="requestModal">
-        <div class="modal-content fade-in-up" style="max-width: 600px">
-            <div class="modal-header">
-                <h2><i data-lucide="file-signature"></i> New Request</h2>
-                <button class="icon-btn" onclick="document.getElementById('requestModal').classList.remove('active')">
-                    <i data-lucide="x"></i>
-                </button>
-            </div>
-            <form autocomplete="off" onsubmit="handleCreateRequest(event)">
-                <div class="form-group">
-                    <label class="form-label" data-i18n="html_employee">Employee</label>
-                    <select id="requestEmployeeId" class="form-control" required>
-                        <!-- Filled by JS -->
-                    </select>
-                </div>
-                <div class="form-group">
-                    <label class="form-label" data-i18n="html_request_type">Request Type</label>
-                    <select id="requestType" class="form-control" required onchange="handleNewRequestTypeChange(this.value)">
-                        <option value="Leave Request" data-i18n="html_leave_request">Leave Request</option>
-                        <option value="IT Support" data-i18n="html_it_support">IT Support</option>
-                        <option value="Loan Request" data-i18n="html_loan">Loan Request</option>
-                        <option value="Early Leaving" data-i18n="html_early_leaving">Early Leaving</option>
-                        <option value="Payslip print" data-i18n="html_payslip_print">Payslip print</option>
-                    </select>
-                </div>
-                <div class="form-group" id="leaveTypeGroup">
-                    <label class="form-label" data-i18n="html_leave_type">Leave Type</label>
-                    <select id="requestLeaveType" class="form-control" onchange="handleRequestLeaveTypeChange(this.value)">
-                        <option value="Annual/Vacation" data-i18n="html_annual_vacation">Annual/Vacation</option>
-                        <option value="Sick Leave" data-i18n="html_sick_leave">Sick Leave</option>
-                        <option value="Unpaid Leave" data-i18n="html_unpaid_leave">Unpaid Leave</option>
-                        <option value="Bereavement" data-i18n="html_bereavement">Bereavement</option>
-                        <option value="Maternity/Paternity" data-i18n="html_maternity_paternity">Maternity/Paternity</option>
-                        <option value="Short Leave" data-i18n="ui_short_leave">Short Leave</option>
-                    </select>
-                </div>
-                <div class="form-group" id="requestLeaveDatesGroup" style="display:none;">
-                    <div style="display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:1rem;">
-                        <div>
-                            <label class="form-label" for="requestLeaveStart" data-i18n="start_date">Start Date</label>
-                            <input id="requestLeaveStart" type="date" class="form-control" onchange="syncRequestLeaveDatesToDays()">
-                        </div>
-                        <div>
-                            <label class="form-label" for="requestLeaveEnd" data-i18n="end_date">End Date</label>
-                            <input id="requestLeaveEnd" type="date" class="form-control" onchange="syncRequestLeaveDatesToDays()">
-                        </div>
-                    </div>
-                </div>
-                <div class="form-group" id="leaveDaysGroup" style="display:none;">
-                    <label class="form-label" for="requestNumberOfDays" data-i18n="ui_number_of_days">Number of Days</label>
-                    <input type="number" id="requestNumberOfDays" class="form-control" min="1" step="1" inputmode="numeric" placeholder="Enter number of days" required>
-                </div>
-                <div class="form-group" id="loanAmountGroup" style="display:none;">
-                    <label class="form-label" for="requestLoanAmount" data-i18n="ui_loan_amount">Loan Amount (SAR)</label>
-                    <div style="position:relative;">
-                        <input type="number" id="requestLoanAmount" class="form-control" min="1" step="0.01" inputmode="decimal" placeholder="0.00" style="padding-inline-end:4rem;">
-                        <span style="position:absolute; inset-inline-end:1rem; top:50%; transform:translateY(-50%); font-weight:800; color:var(--color-text-secondary);" data-i18n="ui_sar">SAR</span>
-                    </div>
-                </div>
-                <div class="form-group" id="loanReasonGroup" style="display:none;">
-                    <label class="form-label" for="requestLoanReason" data-i18n="ui_loan_reason">Loan Reason</label>
-                    <textarea id="requestLoanReason" class="form-control" rows="3" maxlength="2000" data-i18n-placeholder="ui_loan_reason_placeholder" placeholder="Explain why you need the loan"></textarea>
-                </div>
-                <div id="requestShortLeaveFields" style="display:none;">
-                    <div class="form-group">
-                        <label class="form-label" for="requestShortLeaveReason" data-i18n="ui_short_leave_reason">Short Leave Reason</label>
-                        <select id="requestShortLeaveReason" class="form-control">
-                            <option value="" data-i18n="ui_select_reason">Select reason</option>
-                            <option value="I am running late to the office." data-i18n="ui_running_late">I am running late to the office.</option>
-                            <option value="I will be out for a meeting." data-i18n="ui_out_for_meeting">I will be out for a meeting.</option>
-                            <option value="I need to attend an urgent family matter." data-i18n="ui_urgent_family_matter">I need to attend an urgent family matter.</option>
-                            <option value="I have an important outing to run." data-i18n="ui_important_outing">I have an important outing to run.</option>
-                        </select>
-                    </div>
-                    <div class="form-group">
-                        <label class="form-label" for="requestShortLeaveDuration" data-i18n="ui_duration">Duration</label>
-                        <select id="requestShortLeaveDuration" class="form-control">
-                            <option value="15" data-i18n="ui_15_mins">15 Minutes</option>
-                            <option value="60" data-i18n="ui_1_hour">1 Hour</option>
-                            <option value="120" data-i18n="ui_2_hours">2 Hours</option>
-                            <option value="180" data-i18n="ui_3_hours">3 Hours</option>
-                            <option value="1440" data-i18n="ui_1_day">1 Day</option>
-                        </select>
-                    </div>
-                </div>
-                <div class="form-actions" style="margin-top: 2rem; display: flex; justify-content: flex-end; gap: 1rem;">
-                    <button type="button" class="btn btn-secondary" onclick="document.getElementById('requestModal').classList.remove('active')" data-i18n="html_cancel">Cancel</button>
-                    <button type="submit" class="btn btn-primary" data-i18n="html_submit_request">Submit Request</button>
-                </div>
-            </form>
-        </div>
-    </div>
+
 
     <!-- User Modal -->
     
@@ -1008,23 +917,23 @@
         </div>
     </div>
     <!-- Request Modal -->
-    <div class="modal" id="requestModal">
+    <div class="modal" id="requestModal" role="dialog" aria-modal="true" aria-labelledby="requestModalTitle">
         <div class="modal-content fade-in-up" style="max-width: 600px">
             <div class="modal-header">
-                <h2><i data-lucide="file-signature"></i> New Request</h2>
-                <button class="icon-btn" onclick="document.getElementById('requestModal').classList.remove('active')">
+                <h2 id="requestModalTitle">New Request</h2>
+                <button class="icon-btn" type="button" aria-label="Close" onclick="closeRequestModal()">
                     <i data-lucide="x"></i>
                 </button>
             </div>
             <form autocomplete="off" onsubmit="handleCreateRequest(event)">
                 <div class="form-group">
-                    <label class="form-label" data-i18n="html_employee">Employee</label>
+                    <label class="form-label" for="requestEmployeeId" data-i18n="html_employee">Employee</label>
                     <select id="requestEmployeeId" class="form-control" required>
                         <!-- Filled by JS -->
                     </select>
                 </div>
                 <div class="form-group">
-                    <label class="form-label" data-i18n="html_request_type">Request Type</label>
+                    <label class="form-label" for="requestType" data-i18n="html_request_type">Request Type</label>
                     <select id="requestType" class="form-control" required onchange="handleNewRequestTypeChange(this.value)">
                         <option value="Leave Request" data-i18n="html_leave_request">Leave Request</option>
                         <option value="IT Support" data-i18n="html_it_support">IT Support</option>
@@ -1034,7 +943,7 @@
                     </select>
                 </div>
                 <div class="form-group" id="leaveTypeGroup">
-                    <label class="form-label" data-i18n="html_leave_type">Leave Type</label>
+                    <label class="form-label" for="requestLeaveType" data-i18n="html_leave_type">Leave Type</label>
                     <select id="requestLeaveType" class="form-control" onchange="handleRequestLeaveTypeChange(this.value)">
                         <option value="Annual/Vacation" data-i18n="html_annual_vacation">Annual/Vacation</option>
                         <option value="Sick Leave" data-i18n="html_sick_leave">Sick Leave</option>
@@ -1044,9 +953,25 @@
                         <option value="Short Leave" data-i18n="ui_short_leave">Short Leave</option>
                     </select>
                 </div>
+                <div class="form-group" id="requestLeaveDatesGroup" style="display:none;">
+                    <div style="display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:1rem;">
+                        <div>
+                            <label class="form-label" for="requestLeaveStart" data-i18n="start_date">Start Date</label>
+                            <input id="requestLeaveStart" type="date" class="form-control" onchange="syncRequestLeaveDatesToDays()">
+                        </div>
+                        <div>
+                            <label class="form-label" for="requestLeaveEnd" data-i18n="end_date">End Date</label>
+                            <input id="requestLeaveEnd" type="date" class="form-control" onchange="syncRequestLeaveDatesToDays()">
+                        </div>
+                    </div>
+                </div>
                 <div class="form-group" id="leaveDaysGroup" style="display:none;">
                     <label class="form-label" for="requestNumberOfDays" data-i18n="ui_number_of_days">Number of Days</label>
-                    <input type="number" id="requestNumberOfDays" class="form-control" min="1" step="1" inputmode="numeric" placeholder="Enter number of days" required>
+                    <input type="number" id="requestNumberOfDays" class="form-control" min="1" step="1" inputmode="numeric" readonly aria-readonly="true">
+                </div>
+                <div class="form-group" id="leaveReasonGroup" hidden>
+                    <label class="form-label" for="leaveReason" data-i18n="reason">Reason</label>
+                    <textarea id="leaveReason" class="form-control" rows="2"></textarea>
                 </div>
                 <div class="form-group" id="loanAmountGroup" style="display:none;">
                     <label class="form-label" for="requestLoanAmount" data-i18n="ui_loan_amount">Loan Amount (SAR)</label>
@@ -1082,7 +1007,7 @@
                     </div>
                 </div>
                 <div class="form-actions" style="margin-top: 2rem; display: flex; justify-content: flex-end; gap: 1rem;">
-                    <button type="button" class="btn btn-secondary" onclick="document.getElementById('requestModal').classList.remove('active')" data-i18n="html_cancel">Cancel</button>
+                    <button type="button" class="btn btn-secondary" onclick="closeRequestModal()" data-i18n="html_cancel">Cancel</button>
                     <button type="submit" class="btn btn-primary" data-i18n="html_submit_request">Submit Request</button>
                 </div>
             </form>
@@ -1737,7 +1662,7 @@
     <script defer src="js/document-ocr.js?v=2026091503"></script>
     <script defer src="js/runtime-config-resolver.js?v=2026100201"></script>
     <script defer src="runtime-config.js"></script>
-    <script defer src="js/db.js?v=2026121404"></script>
+    <script defer src="js/db.js?v=2026121405"></script>
     <script defer src="js/shared-services.js?v=2026121201"></script>
     <script defer src="js/data.js?v=2026121404"></script>
     <script defer src="js/contract.js?v=2026121317"></script>
@@ -1747,7 +1672,8 @@
     <script defer src="js/enterprise-beta.js"></script>
     <script defer src="js/whatsapp-inbox.js?v=2026121317"></script>
     <script defer src="js/attendance.js?v=2026121404"></script>
-    <script defer src="js/app.js?v=2026121404"></script>
+    <script defer src="js/leave.js?v=2026121405"></script>
+    <script defer src="js/app.js?v=2026121405"></script>
 
     <!-- Payroll Log Sales Modal -->
     <div class="modal" id="payrollLogSalesModal">

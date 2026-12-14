@@ -16,7 +16,7 @@ test('the request management page exposes a self-request action for administrato
 test('admin self-request mode does not fetch or select another employee', () => {
     assert.match(app, /window\.showNewRequestModal = async \(ownRequestOnly = false\) =>/);
     assert.match(app, /const signedInProfile = currentUserProfile\?\.id === currentUser\.id \? currentUserProfile : currentUser/);
-    assert.match(app, /const users = selfOnly \? \[signedInProfile\] : await db\.fetchUsers\(\)/);
+    assert.match(app, /const users = selfOnly \? \[signedInProfile\] : await db\.fetchEmployeeDirectory\(currentUser\.id, 'company'\)/);
     assert.match(app, /if \(selfOnly\) \{\s*empSelect\.value = currentUser\.id;\s*empSelect\.disabled = true;/);
 });
 
@@ -27,5 +27,6 @@ test('leave and generic submissions use the signed-in identity in self-request m
 });
 
 test('the self-request mode resets after a successful submission', () => {
-    assert.match(app, /document\.getElementById\('requestModal'\)\.classList\.remove\('active'\);\s*window\.requestModalSelfOnly = false;/);
+    assert.match(app, /window\.closeRequestModal = function[\s\S]*?modal\.classList\.remove\('active'\);[\s\S]*?window\.requestModalSelfOnly = false;/);
+    assert.match(app, /toast_request_submitted_successfully'\), 'success'\);\s*closeRequestModal\(\);/);
 });

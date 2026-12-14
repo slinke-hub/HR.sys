@@ -11,8 +11,8 @@ const migration = fs.readFileSync(path.join(root, 'supabase', 'migrations', '202
 assert.match(html, /id="requestLeaveStart"[^>]*type="date"/);
 assert.match(html, /id="requestLeaveEnd"[^>]*type="date"/);
 assert.match(app, /syncRequestLeaveDatesToDays/);
-assert.match(app, /db\.createRequest\(empId, reqType, leaveType, loanAmount, numberOfDays, null, startDate, endDate\)/);
-assert.match(db, /async createRequest\(employeeId, requestType, leaveType, loanAmount = null, numberOfDays = null, notes = null, startDate = null, endDate = null\)/);
+assert.match(app, /db\.createRequest\(empId, reqType, leaveType, loanAmount, numberOfDays, null, startDate, endDate, loanReason\)/);
+assert.match(db, /async createRequest\(employeeId, requestType, leaveType, loanAmount = null, numberOfDays = null, notes = null, startDate = null, endDate = null, loanReason = null\)/);
 assert.match(db, /async updateEmployeeRequest\(sourceTable, sourceId, patch\)/);
 assert.match(db, /rpc\('admin_update_employee_request'/);
 assert.match(app, /request-edit-button/);

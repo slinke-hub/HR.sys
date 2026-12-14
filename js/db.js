@@ -891,14 +891,14 @@ const db = {
     },
 
     async fetchMyRequestStatuses() {
-        if (!supabaseClient) return [];
+        if (!supabaseClient) return null;
         try {
             const { data, error } = await supabaseClient.rpc('get_my_request_statuses');
             if (error) throw error;
             return (data || []).map(applyI18nGetters);
         } catch (error) {
             console.error('fetchMyRequestStatuses Error:', error);
-            return [];
+            return null;
         }
     },
 
@@ -1193,6 +1193,57 @@ const db = {
         }
     },
 
+    // The calendar needs dates and routing, never medical reasons or loan details.
+    async fetchLeaveLedger(employeeIds) {
+        if (!supabaseClient || !Array.isArray(employeeIds) || !employeeIds.length) return null;
+        const read = async (table, fields) => {
+            const rows = [];
+            for (let i = 0; i < employeeIds.length; i += 75) {
+                const ids = employeeIds.slice(i, i + 75);
+                for (let offset = 0; ; offset += 500) {
+                    let query = supabaseClient.from(table).select(fields).in('employee_id', ids);
+                    if (table === 'requests') query = query.eq('request_type', 'Leave Request');
+                    const { data, error } = await query.order('id').range(offset, offset + 499);
+                    if (error || !Array.isArray(data)) throw error || new Error('Leave data unavailable');
+                    rows.push(...data);
+                    if (data.length < 500) break;
+                }
+            }
+            return rows;
+        };
+        try {
+            const fields = 'id, employee_id, created_at, status, leave_type, start_date, end_date';
+            const [leaves, requests] = await Promise.all([
+                read('leave_requests', fields + ', short_leave_duration_minutes'),
+                read('requests', fields + ', request_type, number_of_days')
+            ]);
+            return { leaves, requests };
+        } catch { return null; }
+    },
+    async fetchLeaveAllowances() {
+        if (!supabaseClient) return null;
+        try {
+            const { data, error } = await supabaseClient.from('profiles')
+                .select('id, emp_index, full_name, display_name_ar, department_id, annual_leave_allowance, sick_leave_allowance')
+                .eq('is_active', true).order('emp_index');
+            return error || !Array.isArray(data) ? null : data.map(applyI18nGetters);
+        } catch { return null; }
+    },
+    async fetchLeaveStages(ids) {
+        if (!supabaseClient) return null;
+        const workflows = [];
+        try {
+            for (let i = 0; i < ids.length; i += 75) {
+                const { data, error } = await supabaseClient.from('request_approval_workflows')
+                    .select('source_id, source_table, employee_id, status, current_step, steps:request_approval_steps(step_order, stage_key, status, approver_id)')
+                    .in('source_id', ids.slice(i, i + 75)).in('source_table', ['requests', 'leave_requests'])
+                    .eq('status', 'PENDING').is('archived_at', null);
+                if (error || !Array.isArray(data)) return null;
+                workflows.push(...data);
+            }
+            return workflows;
+        } catch { return null; }
+    },
     async fetchLeaveRequests(userId = null, { unavailable = [] } = {}) {
         if (!supabaseClient) return unavailable;
         try {

@@ -302,6 +302,7 @@ h4 {
 /* Toast Notifications */
 .toast-container {
   position: fixed;
+  pointer-events: none;
   bottom: var(--space-6);
   right: var(--space-6);
   display: flex;
