@@ -1002,7 +1002,7 @@ const db = {
 
 
     async fetchTimePunches(userId = null) {
-        if (!supabaseClient) return [];
+        if (!supabaseClient) return null;
         try {
             let query = supabaseClient
                 .from('attendance')
@@ -1021,7 +1021,7 @@ const db = {
             }).sort((a, b) => new Date(b.punch_time) - new Date(a.punch_time));
         } catch (error) {
             console.error("Error fetching time punches:", error.message);
-            return [];
+            return null;
         }
     },
 
@@ -3584,9 +3584,11 @@ const db = {
             const today = getRiyadhDateISO();
             const { data, error } = await supabaseClient
                 .from('attendance')
-                .select('*')
+                .select('id, employee_id, date, clock_in_time, clock_out_time')
                 .eq('employee_id', employeeId)
                 .eq('date', today)
+                .order('clock_out_time', { ascending: false, nullsFirst: true })
+                .order('clock_in_time', { ascending: false })
                 .limit(1)
                 .maybeSingle();
             if (error) throw error;
@@ -3666,7 +3668,7 @@ const db = {
     },
 
     async clockOut(attendanceId, location, type, overtimeHours, locationDetails = null) {
-        if (!supabaseClient) return { success: false };
+        if (!supabaseClient || !attendanceId || !locationDetails?.employeeId || !locationDetails.clockInTime) return { success: false };
         try {
             const updates = {
                 clock_out_time: new Date().toISOString(),
@@ -3681,12 +3683,19 @@ const db = {
                 updates.order_location_shared_at = locationDetails.capturedAt;
                 updates.order_location_photo_path = locationDetails.photoPath;
             }
-            const { error } = await supabaseClient
+            const { data, error } = await supabaseClient
                 .from('attendance')
                 .update(updates)
-                .eq('id', attendanceId);
+                .eq('id', attendanceId)
+                .eq('employee_id', locationDetails.employeeId)
+                .eq('clock_in_time', locationDetails.clockInTime)
+                .eq('date', getRiyadhDateISO(new Date(updates.clock_out_time)))
+                .is('clock_out_time', null)
+                .select('id, employee_id, date, clock_in_time, clock_out_time, clock_out_type, overtime_hours')
+                .maybeSingle();
             if (error) throw error;
-            return { success: true };
+            if (!data?.clock_out_time) return { success: false, stale: true };
+            return { success: true, data };
         } catch (error) {
             console.error("clockOut Error:", error);
             return { success: false, error };
@@ -3740,10 +3749,18 @@ const db = {
             if (type === 'OUT' && changes.onlyIfOpen) {
                 updateQuery = updateQuery.is('clock_out_time', null);
             }
+            if (changes.originalTime) {
+                updateQuery = updateQuery.eq(type === 'IN' ? 'clock_in_time' : 'clock_out_time', changes.originalTime);
+                const editedColumn = type === 'IN' ? 'clock_in_edited_at' : 'clock_out_edited_at';
+                updateQuery = changes.editedAt ? updateQuery.eq(editedColumn, changes.editedAt) : updateQuery.is(editedColumn, null);
+                if (changes.pairedTime) updateQuery = updateQuery.eq(type === 'IN' ? 'clock_out_time' : 'clock_in_time', changes.pairedTime);
+                else if (type === 'IN') updateQuery = updateQuery.is('clock_out_time', null);
+            }
             const { data, error } = await updateQuery
                 .select()
                 .maybeSingle();
             if (error) throw error;
+            if (!data && changes.originalTime) return { success: false, stale: true };
             if (!data) throw new Error('This employee has already been clocked out.');
             return { success: true, data };
         } catch (error) {

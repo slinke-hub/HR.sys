@@ -53,7 +53,7 @@ async function scenario(page, role, lang, theme, width, mode) {
                 return offline ? null : [{ employee_id:'self', status:'PENDING' }, { employee_id:'other', status:'PENDING' }];
             },
             fetchLeaveRequests: async () => [],
-            fetchTodayAttendance: async () => offline ? false : { id: 'punch', clock_in_time: date(0) + 'T05:30:00Z' },
+            fetchTodayAttendance: async () => offline ? false : { id: 'punch', employee_id:'self', date:date(0), clock_in_time: date(0) + 'T05:30:00Z' },
             fetchEmployeesRadarAttendance: async () => { calls.push('radar'); return []; },
             fetchDashboardKpiCounts: async () => null
         });
@@ -123,8 +123,15 @@ async function scenario(page, role, lang, theme, width, mode) {
         assert.equal(await page.$eval('#focus-attention', el => el.hidden), true);
         await page.click('.ui02-command-card--teal button');
         assert.equal(await page.evaluate(() => document.activeElement.id), 'dashboardAnnouncements');
-        await page.evaluate(() => updateDashboardAttendance({ clock_out_time: '2026-12-14T10:00:00Z' }));
+        await page.evaluate(async () => {
+            requestRequiredAttendanceLocation = async () => ({label:'24.7,46.6'});
+            db.clockOut = async () => ({success:true, data:{...currentTodayAttendance, clock_out_time:new Date().toISOString()}});
+            handleClockOutPrompt('punch');
+            await executeClockOut('OFFICE');
+        });
         assert.equal(await view('.ui02-command-card--attendance strong'), lang === 'ar' ? 'تم الانصراف' : 'Clocked out');
+        assert.equal(await page.$eval('#attendanceClockButton', el => el.disabled), false);
+        assert.equal(await page.$eval('#attendanceClockButton', el => el.getAttribute('onclick')), 'handleClockIn()');
     }
     console.log('PASS', role, lang, width, mode);
 }

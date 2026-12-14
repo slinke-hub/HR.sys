@@ -9,6 +9,7 @@ let viewSessionEpoch = 0;
 const pristineTaskPanelMarkup = document.getElementById('taskSidePanel')?.innerHTML || '';
 function clearSessionViewState() {
     viewSessionEpoch += 1;
+    window.resetAttendanceSession?.();
     window.closeEmployeeDetailsCard?.();
     window.currentAdminUsers = [];
     window.stopEmployeesRadar?.();
@@ -2971,6 +2972,7 @@ function canCurrentUserUseFeature(featureId) {
     return !((permission?.disabled_features || []).includes(featureId));
 }
 function hasExplicitPageGrant(viewId) {
+    if (viewId === 'users') return canCurrentUserManageUsers();
     if (!viewId || isAdminRole(currentUserRole || currentUserProfile?.role)) return true;
     if (Array.isArray(window.appUserPermissions) && window.appUserPermissions.includes(viewId)) return true;
     const normalizedRole = normalizeAccessValue(currentUserRole || currentUserProfile?.role || '');
@@ -3046,6 +3048,7 @@ window.updateSidebarVisibility = async function () {
     const hrSuiteBetaNav = document.getElementById('navHrSuiteBeta');
 
     const isAdmin = isAdminRole(normalizedRole);
+    const canManageUsers = canCurrentUserManageUsers();
     const canShowPage = viewId => hasExplicitPageGrant(viewId);
 
     document.querySelectorAll('.sidebar-nav > .nav-item[data-view]').forEach(item => {
@@ -3055,7 +3058,7 @@ window.updateSidebarVisibility = async function () {
 
     if (adminNav) adminNav.style.display = canShowPage('admin') ? 'flex' : 'none';
     if (headerNavAdmin) headerNavAdmin.style.display = isAdmin ? 'inline-flex' : 'none';
-    if (usersNav) usersNav.style.display = canShowPage('users') ? 'flex' : 'none';
+    if (usersNav) usersNav.style.display = canManageUsers ? 'flex' : 'none';
     if (analyticsNav) analyticsNav.style.display = 'none';
     if (employeesNav) employeesNav.style.display = canShowPage('employees') ? 'flex' : 'none';
     if (departmentsNav) departmentsNav.style.display = canShowPage('departments') ? 'flex' : 'none';
@@ -3571,7 +3574,7 @@ async function renderDashboard() {
     const isClockedIn = !!todayAttendance?.clock_in_time && !todayAttendance.clock_out_time;
     const clockedOut = !!todayAttendance?.clock_out_time;
     const canClock = !attendanceUnavailable && canCurrentUserUseFeature('attendance_clock');
-    window.currentTodayAttendance = todayAttendance || null;
+    if (currentView === 'dashboard') window.currentTodayAttendance = todayAttendance || null;
     const announcementsUnavailable = announcements === null;
     const announcementsList = Array.isArray(announcements) ? announcements : [];
     const requestsAvailable = Array.isArray(dashboardLeaves) && Array.isArray(dashboardGenericRequests);
@@ -3952,14 +3955,21 @@ async function renderDashboard() {
             </div>
         </div>
 
+        ${renderClockOutModals()}
+    `;
+}
+
+function renderClockOutModals() {
+    const label = attendanceLog.label;
+    return `
         <!-- Clock Out Modal -->
-        <div class="modal" id="clockOutModal">
+        <div class="modal" id="clockOutModal" role="dialog" aria-modal="true" aria-labelledby="clockOutHeading">
             <div class="modal-content" style="max-width: 400px; text-align:center;">
                 <div class="modal-header">
-                    <h3>${t('attendance_clock_out')}</h3>
-                    <button class="close-modal" onclick="closeClockOutModal()"><i data-lucide="x" aria-hidden="true"></i></button>
+                    <h3 id="clockOutHeading">${t('attendance_clock_out')}</h3>
+                    <button class="close-modal" aria-label="${label('Close', 'إغلاق')}" onclick="closeClockOutModal()"><i data-lucide="x" aria-hidden="true"></i></button>
                 </div>
-                <p style="margin-bottom: 1.5rem; color:var(--color-text-secondary);">Please select your logout location:</p>
+                <p style="margin-bottom: 1.5rem; color:var(--color-text-secondary);">${label('Choose where you’re clocking out. An order location requires a photo.', 'اختر موقع الانصراف. يتطلب الانصراف من موقع الطلب صورة.')}</p>
                 <div style="display: flex; flex-direction:column; gap: 1rem;">
                     <button id="officeLocationClockOutButton" class="btn-primary" onclick="executeClockOut('OFFICE')">${t('attendance_location_office')}</button>
                     <button id="orderLocationClockOutButton" class="btn-primary" style="background:var(--color-warning);" onclick="executeClockOut('ORDER')">${t('attendance_location_order')}</button>
@@ -3970,22 +3980,22 @@ async function renderDashboard() {
         <div class="modal" id="orderClockOutCameraModal" role="dialog" aria-modal="true" aria-labelledby="orderClockOutCameraTitle">
             <div class="modal-content order-clockout-camera-modal">
                 <div class="modal-header">
-                    <h3 id="orderClockOutCameraTitle">Order location photo</h3>
-                    <button type="button" class="close-modal" onclick="cancelOrderClockOutPhoto()" aria-label="Cancel photo capture" title="Cancel photo capture"><i data-lucide="x" aria-hidden="true"></i></button>
+                    <h3 id="orderClockOutCameraTitle">${label('Order location photo', 'صورة موقع الطلب')}</h3>
+                    <button type="button" class="close-modal" onclick="cancelOrderClockOutPhoto()" aria-label="${label('Cancel photo capture', 'إلغاء التصوير')}" title="${label('Cancel photo capture', 'إلغاء التصوير')}"><i data-lucide="x" aria-hidden="true"></i></button>
                 </div>
-                <p class="order-clockout-camera-help">Take a current photo at the order location to complete clock out.</p>
+                <p class="order-clockout-camera-help">${label('Take a current photo at the order location to complete clock out.', 'التقط صورة حديثة في موقع الطلب لإتمام الانصراف.')}</p>
                 <div class="order-clockout-camera-stage">
                     <video id="orderClockOutCameraVideo" autoplay playsinline muted></video>
-                    <img id="orderClockOutCameraPreview" alt="Captured order location photo" hidden>
+                    <img id="orderClockOutCameraPreview" alt="${label('Captured order location photo', 'الصورة الملتقطة لموقع الطلب')}" hidden>
                     <canvas id="orderClockOutCameraCanvas" hidden></canvas>
                 </div>
-                <p id="orderClockOutCameraStatus" class="text-muted" aria-live="polite">Requesting camera access…</p>
+                <p id="orderClockOutCameraStatus" class="text-muted" aria-live="polite">${label('Requesting camera access…', 'جارٍ طلب إذن الكاميرا…')}</p>
                 <input id="orderClockOutCameraInput" type="file" accept="image/*" capture="environment" hidden onchange="useOrderClockOutPhotoFile(this.files?.[0])">
                 <div class="order-clockout-camera-actions">
-                    <button id="orderClockOutCaptureButton" type="button" class="btn-primary" onclick="captureOrderClockOutPhoto()">Take photo</button>
-                    <button id="orderClockOutDeviceCameraButton" type="button" class="btn btn-secondary" onclick="document.getElementById('orderClockOutCameraInput').click()">Use device camera</button>
-                    <button id="orderClockOutRetakeButton" type="button" class="btn btn-secondary" onclick="retakeOrderClockOutPhoto()" hidden>Retake</button>
-                    <button id="orderClockOutConfirmPhotoButton" type="button" class="btn-primary" onclick="confirmOrderClockOutPhoto()" hidden>Use photo</button>
+                    <button id="orderClockOutCaptureButton" type="button" class="btn-primary" onclick="captureOrderClockOutPhoto()">${label('Take photo', 'التقاط صورة')}</button>
+                    <button id="orderClockOutDeviceCameraButton" type="button" class="btn btn-secondary" onclick="document.getElementById('orderClockOutCameraInput').click()">${label('Use device camera', 'استخدام كاميرا الجهاز')}</button>
+                    <button id="orderClockOutRetakeButton" type="button" class="btn btn-secondary" onclick="retakeOrderClockOutPhoto()" hidden>${label('Retake', 'إعادة التصوير')}</button>
+                    <button id="orderClockOutConfirmPhotoButton" type="button" class="btn-primary" onclick="confirmOrderClockOutPhoto()" hidden>${label('Use photo', 'استخدام الصورة')}</button>
                 </div>
             </div>
         </div>
@@ -4335,29 +4345,30 @@ async function startOrderClockOutCamera() {
     const status = document.getElementById('orderClockOutCameraStatus');
     const capture = document.getElementById('orderClockOutCaptureButton');
     if (!navigator.mediaDevices?.getUserMedia) {
-        if (status) status.textContent = 'Live camera preview is unavailable. Tap “Use device camera” instead.';
+        if (status) status.textContent = attendanceLog.label('Live preview unavailable. Choose “Use device camera”.', 'المعاينة غير متاحة. اختر استخدام كاميرا الجهاز.');
         if (capture) capture.hidden = true;
         return;
     }
     try {
-        if (status) status.textContent = 'Please allow camera access.';
-        orderClockOutMediaStream = await navigator.mediaDevices.getUserMedia({
+        if (status) status.textContent = attendanceLog.label('Please allow camera access.', 'يرجى السماح بالوصول إلى الكاميرا.');
+        const stream = await navigator.mediaDevices.getUserMedia({
             video: { facingMode: { ideal: 'environment' } },
             audio: false
         });
-        if (!document.getElementById('orderClockOutCameraModal')?.classList.contains('show')) {
-            stopOrderClockOutCamera();
+        if (!status?.isConnected || !document.getElementById('orderClockOutCameraModal')?.classList.contains('show')) {
+            stream.getTracks().forEach(track => track.stop());
             return;
         }
+        orderClockOutMediaStream = stream;
         const video = document.getElementById('orderClockOutCameraVideo');
         if (video) {
             video.srcObject = orderClockOutMediaStream;
             await video.play();
         }
-        if (status) status.textContent = 'Position the order location in the frame, then take the photo.';
+        if (status) status.textContent = attendanceLog.label('Frame the order location and take the photo.', 'وجّه الكاميرا نحو موقع الطلب والتقط الصورة.');
     } catch (error) {
         console.warn('Camera access failed:', error);
-        if (status) status.textContent = 'Camera permission was not granted. Enable it in browser settings or tap “Use device camera”.';
+        if (status) status.textContent = attendanceLog.label('Allow camera access or choose “Use device camera”.', 'اسمح بالوصول إلى الكاميرا أو اختر استخدام كاميرا الجهاز.');
         if (capture) capture.hidden = true;
     }
 }
@@ -4385,6 +4396,7 @@ window.captureOrderClockOutPhoto = function () {
     canvas.height = Math.round(video.videoHeight * scale);
     canvas.getContext('2d').drawImage(video, 0, 0, canvas.width, canvas.height);
     canvas.toBlob(blob => {
+        if (!canvas.isConnected || !orderClockOutPhotoResolve) return;
         if (!blob) return showToast(window.t('msg_toast_6') || 'Unable to capture the photo. Please try again.', 'danger');
         showOrderClockOutPhotoPreview(blob);
     }, 'image/jpeg', 0.82);
@@ -4403,7 +4415,7 @@ function showOrderClockOutPhotoPreview(blob) {
     document.getElementById('orderClockOutDeviceCameraButton').hidden = true;
     document.getElementById('orderClockOutRetakeButton').hidden = false;
     document.getElementById('orderClockOutConfirmPhotoButton').hidden = false;
-    document.getElementById('orderClockOutCameraStatus').textContent = 'Review the photo before continuing.';
+    document.getElementById('orderClockOutCameraStatus').textContent = attendanceLog.label('Review the photo before continuing.', 'راجع الصورة قبل المتابعة.');
 }
 
 window.useOrderClockOutPhotoFile = function (file) {
@@ -4425,6 +4437,7 @@ window.confirmOrderClockOutPhoto = function () {
     if (!orderClockOutPhotoBlob) return showToast(window.t('msg_toast_8') || 'Take a photo before continuing.', 'warning');
     const blob = orderClockOutPhotoBlob;
     stopOrderClockOutCamera();
+    resetOrderClockOutPhotoUI();
     document.getElementById('orderClockOutCameraModal')?.classList.remove('show');
     const resolve = orderClockOutPhotoResolve;
     orderClockOutPhotoResolve = null;
@@ -4534,243 +4547,307 @@ const setDashboardClockInAction = (button) => {
     button.setAttribute('aria-label', t('attendance_clock_in'));
 };
 
-window.handleClockIn = async () => {
-    if (!window.requireFeature('attendance_clock', currentLang === 'ar' ? 'تسجيل الحضور والانصراف معطل لحسابك.' : 'Clock in and clock out are disabled for your account.')) return;
+let pendingPunch = null;
+
+window.resetAttendanceSession = () => {
+    pendingPunch = null;
+    currentAttendanceId = null;
+    window.cancelOrderClockOutPhoto();
+    attendanceLog.clear();
+};
+
+function startPunch() {
     const button = document.getElementById('attendanceClockButton');
-    if (button?.disabled) return;
-    if (button) {
-        button.disabled = true;
-        button.dataset.originalText = button.textContent;
-        setDashboardClockButtonLabel(button, currentLang === 'ar' ? 'بانتظار إذن الموقع...' : 'Waiting for location permission...');
+    if (pendingPunch || !button || button.disabled || !currentUser?.id ||
+        !window.requireFeature('attendance_clock', attendanceLog.label('Attendance is disabled.', 'تسجيل الحضور معطل.'))) return;
+    const epoch = viewSessionEpoch;
+    const employeeId = currentUser.id;
+    const session = () => epoch === viewSessionEpoch && currentUser?.id === employeeId;
+    button.disabled = true;
+    button.setAttribute('aria-busy', 'true');
+    const original = button.textContent.trim();
+    const action = {
+        button, employeeId, session,
+        active: () => session() && button.isConnected && pendingPunch === action && canCurrentUserUseFeature('attendance_clock'),
+        finish: () => {
+            if (pendingPunch !== action) return;
+            pendingPunch = null;
+            button.disabled = false;
+            button.removeAttribute('aria-busy');
+            setDashboardClockButtonLabel(button, original);
+        }
+    };
+    pendingPunch = action;
+    return action;
+}
+
+async function showSavedPunch(action, record) {
+    if (!action.session()) return;
+    window.currentTodayAttendance = record;
+    currentAttendanceId = record.clock_out_time ? null : record.id;
+    action.finish();
+    if (currentView === 'time' || (currentView === 'dashboard' && !action.button.isConnected)) {
+        return renderView(currentView, true);
     }
+    if (currentView !== 'dashboard') return;
+    updateDashboardAttendance(record);
+    if (record.clock_out_time) setDashboardClockInAction(action.button);
+    else setDashboardClockOutAction(action.button, record.id);
+}
+
+window.handleClockIn = async () => {
+    const action = startPunch();
+    if (!action) return;
+    const label = attendanceLog.label;
+    let saving = false;
     try {
-        const location = await requestRequiredAttendanceLocation(currentLang === 'ar' ? 'تسجيل الحضور' : 'clock in');
-        if (button) setDashboardClockButtonLabel(button, currentLang === 'ar' ? 'جارٍ تسجيل الحضور...' : 'Clocking in...');
+        setDashboardClockButtonLabel(action.button, label('Locating…', 'جارٍ تحديد الموقع…'));
+        const location = await requestRequiredAttendanceLocation(label('clock in', 'تسجيل الحضور'));
+        if (!action.active()) return;
+        saving = true;
+        setDashboardClockButtonLabel(action.button, label('Clocking in…', 'جارٍ تسجيل الحضور…'));
         const result = await db.clockIn(currentUser.id, location.label);
-        if (!result.success || !result.data) throw result.error || new Error('Clock in was not saved.');
+        if (!action.session()) return;
+        if (!result.success || !result.data) {
+            if (result.error?.code === '23505') {
+                showToast(label('Already clocked in. Refreshing attendance.', 'تم تسجيل حضورك مسبقًا. جارٍ التحديث.'), 'info');
+                if (action.active()) await renderView(currentView, true);
+                return;
+            }
+            throw new Error('Clock-in failed');
+        }
         showToast(t('toast_clocked_in_successfully'), 'success');
-        currentAttendanceId = result.data.id;
-        window.currentTodayAttendance = result.data;
-        updateDashboardAttendance(result.data);
-        if (button) {
-            button.disabled = false;
-            setDashboardClockOutAction(button, result.data.id);
-        }
+        await showSavedPunch(action, result.data);
     } catch (error) {
-        console.warn('Clock-in location verification failed:', error);
-        showToast(getAttendanceLocationErrorMessage(error, currentLang === 'ar' ? 'تسجيل الحضور' : 'clock in'), 'danger');
-        if (button) {
-            button.disabled = false;
-            setDashboardClockButtonLabel(button, button.dataset.originalText || t('attendance_clock_in'));
-        }
+        if (action.active()) showToast(saving ? label('Clock-in could not be confirmed. Refresh before retrying.', 'تعذر تأكيد الحضور. حدّث الصفحة قبل إعادة المحاولة.') :
+            getAttendanceLocationErrorMessage(error, label('clock in', 'تسجيل الحضور')), 'danger');
+    } finally {
+        action.finish();
     }
 };
 
 window.handleClockOutPrompt = (attendanceId) => {
-    if (!window.requireFeature('attendance_clock', currentLang === 'ar' ? 'تسجيل الحضور والانصراف معطل لحسابك.' : 'Clock in and clock out are disabled for your account.')) return;
+    if (pendingPunch || !attendanceId || attendanceId !== window.currentTodayAttendance?.id || !window.requireFeature('attendance_clock',
+        attendanceLog.label('Attendance is disabled.', 'تسجيل الحضور معطل.'))) return;
     currentAttendanceId = attendanceId;
     document.getElementById('clockOutModal').classList.add('show');
+    document.getElementById('officeLocationClockOutButton').focus();
 };
-window.closeClockOutModal = () => document.getElementById('clockOutModal')?.classList.remove('show');
+window.closeClockOutModal = () => {
+    if (pendingPunch) return;
+    document.getElementById('clockOutModal')?.classList.remove('show');
+    document.getElementById('attendanceClockButton')?.focus();
+};
 
 window.executeClockOut = async (type) => {
     const attendance = window.currentTodayAttendance;
-    const attendanceId = currentAttendanceId || attendance?.id;
-    if (!attendanceId || !attendance?.clock_in_time) {
+    const attendanceId = currentAttendanceId;
+    const modal = document.getElementById('clockOutModal');
+    if (!['OFFICE', 'ORDER'].includes(type) || !modal?.classList.contains('show')) return;
+    if (!attendanceId || attendance?.id !== attendanceId || !attendance.clock_in_time || attendance.clock_out_time ||
+        attendance.employee_id !== currentUser?.id || (attendance.date && attendance.date !== getRiyadhDateISO())) {
         showToast(t('toast_no_active_clock_in_found_for_today'), 'danger');
         closeClockOutModal();
+        if (!pendingPunch) await renderView(currentView, true);
         return;
     }
-
-    let locationDetails = null;
-    let orderPhotoPath = null;
-    let locationLabel = '';
-    const clockOutButtons = [document.getElementById('officeLocationClockOutButton'), document.getElementById('orderLocationClockOutButton')].filter(Boolean);
+    const action = startPunch();
+    if (!action) return;
+    const label = attendanceLog.label;
     const locationButton = document.getElementById(type === 'ORDER' ? 'orderLocationClockOutButton' : 'officeLocationClockOutButton');
-    const restoreClockOutButtons = () => clockOutButtons.forEach(button => {
-        button.disabled = false;
-        button.textContent = button.dataset.originalText || (button.id === 'orderLocationClockOutButton' ? t('attendance_location_order') : t('attendance_location_office'));
-    });
-    clockOutButtons.forEach(button => {
-        button.disabled = true;
-        button.dataset.originalText = button.dataset.originalText || button.textContent;
-    });
-    if (locationButton) {
-        locationButton.textContent = currentLang === 'ar' ? 'بانتظار إذن الموقع...' : 'Waiting for location permission...';
-    }
+    const original = locationButton.textContent;
+    const buttons = [...modal.querySelectorAll('button')];
+    buttons.forEach(button => { button.disabled = true; });
+    let stage = 'location';
+    let orderPhotoPath = null;
     try {
-        locationDetails = await requestRequiredAttendanceLocation(currentLang === 'ar' ? 'تسجيل الانصراف' : 'clock out');
-        locationLabel = locationDetails.label;
-    } catch (error) {
-        restoreClockOutButtons();
-        console.warn('Clock-out location verification failed:', error);
-        showToast(getAttendanceLocationErrorMessage(error, currentLang === 'ar' ? 'تسجيل الانصراف' : 'clock out'), 'danger');
-        return;
-    }
-    if (type === 'ORDER') {
-        try {
-            if (locationButton) locationButton.textContent = 'Location received — opening camera...';
+        locationButton.textContent = label('Locating…', 'جارٍ تحديد الموقع…');
+        const locationDetails = await requestRequiredAttendanceLocation(label('clock out', 'تسجيل الانصراف'));
+        if (!action.active()) return;
+        const locationLabel = locationDetails.label;
+        locationDetails.employeeId = action.employeeId;
+        locationDetails.clockInTime = attendance.clock_in_time;
+        if (type === 'ORDER') {
+            stage = 'photo';
+            locationButton.textContent = label('Waiting for photo…', 'بانتظار الصورة…');
             const photoBlob = await requestOrderClockOutPhoto();
-            if (locationButton) locationButton.textContent = 'Uploading photo…';
-            const uploadResult = await db.uploadAttendanceClockOutPhoto(attendanceId, currentUser.id, photoBlob);
-            if (!uploadResult.success || !uploadResult.path) throw uploadResult.error || new Error('The order location photo could not be uploaded.');
+            if (!action.active()) return;
+            locationButton.textContent = label('Uploading photo…', 'جارٍ رفع الصورة…');
+            const uploadResult = await db.uploadAttendanceClockOutPhoto(attendanceId, action.employeeId, photoBlob);
+            if (!uploadResult.success || !uploadResult.path) throw new Error('Upload failed');
             orderPhotoPath = uploadResult.path;
+            if (!action.active()) {
+                if (action.session()) await db.deleteAttendanceClockOutPhoto(orderPhotoPath);
+                return;
+            }
             locationDetails.photoPath = orderPhotoPath;
-            if (locationButton) locationButton.textContent = 'Photo received — clocking out…';
-        } catch (error) {
-            restoreClockOutButtons();
-            const message = error?.message === 'Photo capture cancelled'
-                ? 'A current photo is required to clock out from an order location.'
-                : error?.code === 1
-                    ? 'Location permission is required to clock out from an order location.'
-                    : error?.message || 'Unable to get your current location or photo. Please check permissions and try again.';
-            showToast(message, 'danger');
-            return;
         }
-    }
-    restoreClockOutButtons();
-    const overtime = Math.max(0, (Date.now() - new Date(attendance.clock_in_time).getTime()) / 3600000 - 8).toFixed(2);
-    const button = document.getElementById('attendanceClockButton');
-
-    // Optimistic UI: the selected action is reflected immediately while the
-    // database request completes in the background.
-    closeClockOutModal();
-    if (button) {
-        button.disabled = false;
-        setDashboardClockInAction(button);
-    }
-    currentAttendanceId = null;
-    window.currentTodayAttendance = {
-        ...attendance, clock_out_time: new Date().toISOString(), clock_out_location: locationLabel, clock_out_type: type, ...(locationDetails ? {
-            order_location_latitude: locationDetails.latitude,
-            order_location_longitude: locationDetails.longitude,
-            order_location_accuracy: locationDetails.accuracy,
-            order_location_shared_at: locationDetails.capturedAt,
-            order_location_photo_path: orderPhotoPath
-        } : {})
-    };
-
-    const result = await db.clockOut(attendanceId, locationLabel, type, overtime, locationDetails);
-    if (result.success) {
-        updateDashboardAttendance(window.currentTodayAttendance);
+        stage = 'save';
+        locationButton.textContent = label('Clocking out…', 'جارٍ تسجيل الانصراف…');
+        const overtime = Math.max(0, (Date.now() - Date.parse(attendance.clock_in_time)) / 3600000 - 8).toFixed(2);
+        const result = await db.clockOut(attendanceId, locationLabel, type, overtime, locationDetails);
+        if (!action.session()) return;
+        if (!result.success || !result.data?.clock_out_time) {
+            // A lost response may still mean a committed update. Only remove
+            // an upload when the database definitively declined the write.
+            if (orderPhotoPath && (result.stale || result.error?.code?.match?.(/^[0-9A-Z]{5}$/))) {
+                await db.deleteAttendanceClockOutPhoto(orderPhotoPath);
+            }
+            if (!action.session()) return;
+            if (result.stale) {
+                showToast(label('The shift changed. Refreshing attendance.', 'تغير سجل الدوام. جارٍ تحديث الحضور.'), 'info');
+                if (action.active()) await renderView(currentView, true);
+                return;
+            }
+            throw new Error('Clock-out failed');
+        }
+        modal.classList.remove('show');
         showToast(t('toast_clocked_out_successfully'), 'success');
-        return;
+        await showSavedPunch(action, result.data);
+    } catch (error) {
+        if (!action.active()) return;
+        if (stage === 'location') {
+            console.warn('Clock-out location verification failed');
+            showToast(getAttendanceLocationErrorMessage(error, label('clock out', 'تسجيل الانصراف')), 'danger');
+        } else if (stage === 'photo') {
+            showToast(label('A current photo is required. Please retake the photo and try again.', 'يتطلب الانصراف صورة حديثة. أعد التقاط الصورة وحاول مجددًا.'), 'warning');
+        } else {
+            showToast(label('Clock-out could not be confirmed. Refresh before retrying.', 'تعذر تأكيد الانصراف. حدّث الصفحة قبل إعادة المحاولة.'), 'danger');
+        }
+    } finally {
+        buttons.forEach(button => { button.disabled = false; });
+        locationButton.textContent = original;
+        action.finish();
     }
-
-    if (orderPhotoPath) await db.deleteAttendanceClockOutPhoto(orderPhotoPath);
-
-    // Restore the Clock Out state if the database rejects the update.
-    window.currentTodayAttendance = attendance;
-    currentAttendanceId = attendanceId;
-    if (button) {
-        setDashboardClockOutAction(button, attendanceId);
-    }
-    showToast(result.error?.message || t('toast_error_clocking_out'), 'danger');
 };
 
 // Render Time & Attendance
+function renderAttendanceRow(record, company, canEditAttendance) {
+    const { label, duration, status, date, time, dayKey } = attendanceLog;
+    const { employee, start, end, state, day } = record;
+    const unknown = label('Unknown employee', 'موظف غير معروف');
+    const employeeName = employee ? directoryName(employee) : unknown;
+    const editorTitle = currentLang === 'ar' ? 'تم التعديل بواسطة' : 'Edited by';
+    const cell = (p, title) => {
+        if (!p) return `<td data-caption="${title}">—</td>`;
+        const editor = window.attendanceEmployeeCache[p.edited_by];
+        const map = p.clock_out_type === 'AUTO' ? '' : attendanceLocationToMapsUrl(p.location);
+        const mapTitle = label('Open map', 'فتح الخريطة') + ' · ' + title;
+        const editTitle = label('Edit', 'تعديل') + ' · ' + title + ' · ' + employeeName;
+        const details = `<div class="shift-punch">
+            <bdi dir="ltr">${time(p.punch_time)}</bdi>
+            ${map ? `<a href="${escapeHTML(map)}" target="_blank" rel="noopener noreferrer" aria-label="${mapTitle}" title="${mapTitle}"><i data-lucide="map-pin"></i></a>` : ''}
+            </div>
+            ${dayKey(p.punch_time) && dayKey(p.punch_time) !== day ? `<small>${date(dayKey(p.punch_time))}</small>` : ''}
+            ${p.clock_out_type === 'ORDER' ? `<small>${label('Order location', 'موقع الطلب')}</small>` : ''}
+            ${company && p.edited_by ? `<small>${editorTitle} · <bdi>${escapeHTML(editor ? directoryName(editor) : label('Administrator', 'مسؤول'))}</bdi></small>` : ''}`;
+        return canEditAttendance ? `<td><button type="button" class="shift-edit" data-punch="${escapeHTML(p.id)}" onclick="openAttendanceEditModal(this.dataset.punch)" aria-label="${escapeHTML(editTitle)}" title="${escapeHTML(editTitle)}"><i data-lucide="pencil"></i></button><span class="shift-caption">${title}</span>${details}</td>`
+            : `<td data-caption="${title}">${details}</td>`;
+    };
+    return `<tr class="attendance-record-row">
+        <td class="shift-date">${date(day)}</td>
+        ${company ? `<td class="shift-person"><bdi>${escapeHTML(employeeName)}</bdi><small dir="ltr">${employee ? escapeHTML(directoryId(employee)) : '—'}</small></td>` : ''}
+        ${cell(start, label('Clock in', 'الحضور'))}
+        ${cell(end, label('Clock out', 'الانصراف'))}
+        <td data-caption="${label('Hours', 'الساعات')}">${record.elapsed === null ? '—' : duration(record.elapsed)}</td>
+        <td data-caption="${label('Overtime', 'الإضافي')}">${record.overtime ? duration(record.overtime) : '—'}</td>
+        <td class="shift-state"><span data-shift="${state}">${status(state)}</span></td>
+    </tr>`;
+}
+
 async function renderTime() {
-    const viewerProfile = currentUserProfile || await db.getUserProfile(currentUser?.id);
-    const normalizedRole = String(currentUserRole || viewerProfile?.role || '').toUpperCase();
-    const jobTitle = String(viewerProfile?.job_title || '').trim().toUpperCase();
-    const isSystemAdmin = isAdminRole(normalizedRole) || isExecutiveAdminProfile(viewerProfile);
-    const canEditAttendance = isSystemAdmin;
+    const epoch = viewSessionEpoch;
+    const viewerId = currentUser?.id;
+    if (!viewerId || !hasExplicitPageGrant('time')) return '';
+    const viewerProfile = currentUserProfile || await db.getUserProfile(viewerId);
+    if (epoch !== viewSessionEpoch || currentView !== 'time') return '';
+    const normalizedRole = normalizeAccessValue(currentUserRole || viewerProfile?.role);
+    const jobTitle = normalizeAccessValue(viewerProfile?.job_title_en || viewerProfile?.job_title);
+    const canEditAttendance = isAdminRole(normalizedRole) || isExecutiveAdminProfile(viewerProfile);
     const canViewAllAttendance = isAdminRole(normalizedRole) || isExecutiveAdminProfile(viewerProfile) ||
         ['HR MANAGER', 'FINANCE MANAGER', 'ACCOUNTANT MANAGER'].includes(jobTitle);
-    const [punches, employees] = await Promise.all([
+    const [punches, employees, attendance] = await Promise.all([
         db.fetchTimePunches(canViewAllAttendance ? null : currentUser?.id),
-        canViewAllAttendance ? db.fetchUsers() : Promise.resolve([viewerProfile || currentUser])
+        canViewAllAttendance ? db.fetchEmployeeDirectory(viewerId, 'company') : [viewerProfile],
+        db.fetchTodayAttendance(viewerId, { unavailable: false })
     ]);
-    const employeeMap = Object.fromEntries((employees || []).filter(Boolean).map(employee => [employee.id, employee]));
-    window.attendanceEmployeeCache = employeeMap;
-    window.attendancePunchCache = Object.fromEntries((punches || []).map(punch => [punch.id, punch]));
-    const dateKey = value => {
-        const parts = new Intl.DateTimeFormat('en-CA', {
-            timeZone: 'Asia/Riyadh', year: 'numeric', month: '2-digit', day: '2-digit'
-        }).formatToParts(new Date(value));
-        const dateParts = Object.fromEntries(parts.map(part => [part.type, part.value]));
-        return `${dateParts.year}-${dateParts.month}-${dateParts.day}`;
-    };
-    const formatAttendanceSessionDate = value => {
-        if (!value || !/^\d{4}-\d{2}-\d{2}$/.test(String(value))) return '';
-        return new Date(`${value}T12:00:00+03:00`).toLocaleDateString(currentLang === 'ar' ? 'ar-SA' : undefined, { timeZone: 'Asia/Riyadh' });
-    };
-    const initialVisibleCount = punches.length;
-    const mapLink = location => {
-        const value = String(location || '').trim();
-        const match = value.match(/^(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)$/);
-        const href = match
-            ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${match[1]},${match[2]}`)}`
-            : (window.isGoogleMapsLocationLink?.(value) ? value : '');
-        if (!href) return '<span class="text-muted">—</span>';
-        return `<a class="attendance-location-link" href="${escapeHTML(href)}" target="_blank" rel="noopener noreferrer" title="${escapeHTML(localizeRuntimeText('Open map'))}"><i data-lucide="map-pin"></i><span>${escapeHTML(localizeRuntimeText('Open map'))}</span></a>`;
-    };
-
-    let tableRows = punches.map(p => `
-        <tr class="attendance-record-row" data-attendance-date="${dateKey(p.punch_time)}" data-employee-name="${escapeHTML(String(window.formatEmployeeName(employeeMap[p.employee_id]) || '').toLowerCase())}" data-employee-id="${escapeHTML(String(employeeMap[p.employee_id]?.iqama_number || p.employee_id || '').toLowerCase())}">
-            <td>${new Date(p.punch_time).toLocaleDateString(currentLang === 'ar' ? 'ar-SA' : undefined, { timeZone: 'Asia/Riyadh' })}</td>
-            <td>${new Date(p.punch_time).toLocaleTimeString(currentLang === 'ar' ? 'ar-SA' : undefined, { timeZone: 'Asia/Riyadh' })}</td>
-            ${canViewAllAttendance ? `<td><strong>${escapeHTML(window.formatEmployeeName(employeeMap[p.employee_id]) || 'Unknown employee')}</strong></td><td>${escapeHTML(employeeMap[p.employee_id]?.iqama_number || p.employee_id)}</td>` : ''}
-            <td>${p.punch_type}</td>
-            <td><span class="status-badge ${p.punch_type === 'IN' ? 'success' : 'info'}">${p.punch_type}</span></td>
-            <td>${p.clock_out_type === 'AUTO'
-                ? `<span class="status-badge info">${currentLang === 'ar' ? 'انصراف تلقائي' : 'Automatic clock-out'}</span>${p.attendance_date ? `<small class="attendance-auto-session-date">${escapeHTML(t('attendance_auto_session_date'))}: ${escapeHTML(formatAttendanceSessionDate(p.attendance_date))}</small>` : ''}`
-                : mapLink(p.location)}</td>
-            ${canViewAllAttendance ? `<td>${p.edited_by ? `<strong>${escapeHTML(window.formatEmployeeName(employeeMap[p.edited_by]) || (currentLang === 'ar' ? 'مسؤول' : 'Administrator'))}</strong>` : '<span class="text-muted">—</span>'}</td>` : ''}
-            ${canEditAttendance ? `<td><button type="button" class="icon-btn attendance-edit-button" onclick="openAttendanceEditModal('${escapeHTML(p.id)}')" aria-label="${currentLang === 'ar' ? 'تعديل سجل الحضور' : 'Edit attendance record'}" title="${currentLang === 'ar' ? 'تعديل' : 'Edit'}"><i data-lucide="pencil"></i></button></td>` : ''}
-        </tr>
-    `).join('');
-
-    if (punches.length === 0) {
-        tableRows = `<tr><td colspan="${canViewAllAttendance ? (canEditAttendance ? 9 : 8) : 5}" style="text-align: center; color: var(--color-text-secondary); padding: 2rem;">${t('time_no_punches')}</td></tr>`;
-    }
-
-    const empName = window.formatEmployeeName(viewerProfile) || window.formatEmployeeName(currentUser?.user_metadata) || 'Employee';
-    const pageTitle = isSystemAdmin ? t('nav_time') : `${t('nav_time')} - ${escapeHTML(empName)}`;
-    return `
-        <div class="page-header">
-            <div>
-                <h1 class="page-title">${pageTitle}</h1>
-                <p class="page-subtitle">${t('timesheet_sub')}</p>
+    if (epoch !== viewSessionEpoch || currentView !== 'time' || viewerId !== currentUser?.id) return '';
+    const { label, date, time, status } = attendanceLog;
+    const today = getRiyadhDateISO();
+    const unavailable = attendance === false || (attendance && (attendance.employee_id !== viewerId ||
+        !attendance.id || !Number.isFinite(Date.parse(attendance.clock_in_time)) || attendance.date !== today));
+    const active = !unavailable && attendance?.clock_in_time && !attendance.clock_out_time;
+    window.currentTodayAttendance = unavailable ? null : attendance;
+    const allowed = (punches || []).filter(p => canViewAllAttendance || p.employee_id === viewerId);
+    window.attendanceEmployeeCache = Object.fromEntries((employees || []).filter(Boolean).map(u => [u.id, {
+        emp_index: u.emp_index, full_name: u.full_name, full_name_en: u.full_name_en, display_name_ar: u.display_name_ar
+    }]));
+    window.attendancePunchCache = Object.fromEntries(allowed.map(p => [p.id, p]));
+    const shifts = attendanceLog.group(allowed, today, window.attendanceEmployeeCache);
+    attendanceLog.load(shifts);
+    const scope = canViewAllAttendance ? label('Employee shifts', 'سجلات الموظفين') : label('My shifts', 'سجلاتي');
+    const retry = `<button class="btn btn-secondary" type="button" onclick="renderView('time', true)"><i data-lucide="refresh-cw"></i>${label('Refresh', 'تحديث')}</button>`;
+    const inLabel = label('Clock in', 'الحضور');
+    const outLabel = label('Clock out', 'الانصراف');
+    const hours = label('Hours', 'الساعات');
+    const overtime = label('Overtime', 'الساعات الإضافية');
+    const review = label('Needs review', 'بحاجة للمراجعة');
+    const state = unavailable ? label('Status unavailable', 'الحالة غير متاحة') : active ? status('active') :
+        attendance?.clock_out_time ? label('Clocked out', 'تم الانصراف') : label('Not clocked in', 'لم تسجل حضورك');
+    const limit = canViewAllAttendance ? 1000 : 250;
+    const search = label('Name or employee ID', 'الاسم أو الرقم الوظيفي');
+    return `<section id="attendanceWorkspace" data-company="${canViewAllAttendance}" data-edit="${canEditAttendance}">
+        <header class="shift-heading"><div><h1 class="page-title">${t('nav_time')}</h1>
+            <p class="page-subtitle">${date(today)} · ${label('Riyadh time', 'توقيت الرياض')}</p></div>${retry}</header>
+        <div class="card shift-today">
+            <div class="shift-identity"><span class="shift-icon"><i data-lucide="clock-3"></i></span>
+                <div><small>${label('My attendance today', 'حضوري اليوم')}</small><strong role="status">${state}</strong></div>
             </div>
+            ${!unavailable && attendance?.clock_in_time ? `<div class="shift-times"><span>${inLabel} <bdi dir="ltr">${time(attendance.clock_in_time)}</bdi></span>
+                ${attendance.clock_out_time ? `<span>${outLabel} <bdi dir="ltr">${time(attendance.clock_out_time)}</bdi></span>` : ''}</div>` : ''}
+            ${unavailable ? `<small>${label('Refresh before recording attendance.', 'حدّث الصفحة قبل تسجيل الحضور.')}</small>` :
+                !canCurrentUserUseFeature('attendance_clock') ? '' : active ?
+                `<button id="attendanceClockButton" class="btn shift-out" type="button" onclick="handleClockOutPrompt(window.currentTodayAttendance?.id)"><i data-lucide="log-out"></i><span class="dashboard-clock-button-label">${t('attendance_clock_out')}</span></button>` :
+                `<button id="attendanceClockButton" class="btn btn-primary" type="button" onclick="handleClockIn()"><i data-lucide="log-in"></i><span class="dashboard-clock-button-label">${t('attendance_clock_in')}</span></button>`}
         </div>
-        <div class="card">
-            <div class="card-title">${t('timesheet')}</div>
-            ${canViewAllAttendance ? `<div class="attendance-filters" aria-label="Attendance filters">
-                <div class="form-group"><label class="form-label" for="attendanceFilterDate">Date</label><input type="date" id="attendanceFilterDate" class="form-control" value="" onchange="applyAttendanceFilters()"></div>
-                <div class="form-group"><label class="form-label" for="attendanceFilterName">Employee Name</label><input type="search" id="attendanceFilterName" class="form-control" placeholder="Search employee name" oninput="applyAttendanceFilters()"></div>
-                <div class="form-group"><label class="form-label" for="attendanceFilterId">ID Number</label><input type="search" id="attendanceFilterId" class="form-control" placeholder="Search Iqama / ID" oninput="applyAttendanceFilters()"></div>
-                <button type="button" class="btn btn-secondary attendance-filter-clear" onclick="clearAttendanceFilters()"><i data-lucide="rotate-ccw"></i> Clear</button>
-            </div>` : ''}
-            <div class="table-responsive">
-                <table class="data-table">
-                    <thead>
-                        <tr>
-                            <th>${t('date')}</th>
-                            <th>${t('time_time')}</th>
-                            ${canViewAllAttendance ? '<th>Employee Name</th><th>ID Number</th>' : ''}
-                            <th>${t('time_punch_type')}</th>
-                            <th>${t('status')}</th>
-                            <th>Location</th>
-                            ${canViewAllAttendance ? `<th>${currentLang === 'ar' ? 'تم التعديل بواسطة' : 'Edited by'}</th>` : ''}
-                            ${canEditAttendance ? `<th>${currentLang === 'ar' ? 'الإجراءات' : 'Actions'}</th>` : ''}
-                        </tr>
-                    </thead>
-                    <tbody>
-                        ${tableRows}
-                        ${punches.length ? `<tr id="attendanceNoFilterResults" ${initialVisibleCount ? 'hidden' : ''}><td colspan="${canViewAllAttendance ? (canEditAttendance ? 9 : 8) : 5}" style="text-align:center;padding:2rem;color:var(--color-text-secondary);">No attendance records match these filters.</td></tr>` : ''}
-                    </tbody>
-                </table>
+        <div class="card shift-log">
+            <h2>${scope}</h2>
+            ${!Array.isArray(punches) ? `<p role="alert">${label('Could not load attendance. Refresh to try again.', 'تعذر تحميل سجلات الحضور. حدّث الصفحة للمحاولة مجددًا.')}</p>` : `
+            <p class="shift-note">${label('Totals reflect filtered shifts. Hours include completed shifts and automatic clock-outs.', 'الإجماليات حسب التصفية. تشمل الساعات فترات العمل المكتملة والانصراف التلقائي.')}
+            ${shifts.length >= limit ? label(`Latest ${limit} shifts only.`, `آخر ${limit} سجل فقط.`) : ''}</p>
+            ${!employees ? `<p role="alert">${label('Employee names are unavailable.', 'أسماء الموظفين غير متاحة.')}</p>` : ''}
+            <div class="shift-metrics" aria-live="polite">
+                <div><span>${label('Shifts', 'فترات العمل')}</span><strong data-log-count></strong></div>
+                <div><span>${label('Recorded hours', 'الساعات المسجلة')}</span><strong data-log-hours></strong></div>
+                <div><span>${overtime}</span><strong data-log-extra></strong></div>
+                <button type="button" onclick="attendanceLog.apply('review')"><span>${review}<i data-lucide="filter"></i></span><strong data-log-review></strong></button>
             </div>
-        </div>
-    `;
+            <form class="shift-filters" onsubmit="event.preventDefault()" aria-label="${scope}">
+                ${canViewAllAttendance ? `<label>${search}<input type="search" id="attendanceFilterName" name="person" class="form-control" autocomplete="off" placeholder="${label('Search employees', 'بحث عن موظف')}" oninput="applyAttendanceFilters()"></label>` : ''}
+                <label>${label('Shift date', 'تاريخ الحضور')}<input type="date" name="day" id="attendanceFilterDate" class="form-control" value="" onchange="applyAttendanceFilters()"></label>
+                <label>${label('Status', 'الحالة')}<select name="state" id="attendanceFilterState" class="form-control" onchange="applyAttendanceFilters()">
+                    <option value="">${label('All shifts', 'كل السجلات')}</option>
+                    <option value="review">${review}</option>
+                    ${['active', 'closed', 'auto', 'missing', 'invalid'].map(key => `<option value="${key}">${status(key)}</option>`).join('')}
+                    <option value="overtime">${overtime}</option>
+                </select></label>
+                <button type="button" class="btn btn-secondary" onclick="clearAttendanceFilters()"><i data-lucide="rotate-ccw"></i>${label('Reset', 'إعادة ضبط')}</button>
+            </form>
+            <table id="shiftTable" class="data-table"><thead><tr>
+                <th scope="col">${t('date')}</th>${canViewAllAttendance ? `<th scope="col">${label('Employee', 'الموظف')}</th>` : ''}
+                <th scope="col">${inLabel}</th><th scope="col">${outLabel}</th><th scope="col">${hours}</th>
+                <th scope="col">${overtime}</th><th scope="col">${label('Status', 'الحالة')}</th>
+            </tr></thead><tbody></tbody></table>
+            <p id="attendanceNoFilterResults" role="status" hidden>${shifts.length ? label('No matching shifts. Try clearing the filters.', 'لا توجد سجلات مطابقة. جرّب إعادة ضبط التصفية.') : t('time_no_punches')}</p>
+            <div data-log-pages hidden><button type="button" data-log-prev class="btn btn-secondary" onclick="attendanceLog.apply('prev')">${label('Previous', 'السابق')}</button>
+                <span id="attendanceRange" role="status"></span><button type="button" data-log-next class="btn btn-secondary" onclick="attendanceLog.apply('next')">${label('Next', 'التالي')}</button></div>`}
+        </div></section>
+        ${renderClockOutModals()}`;
 }
 
 function toAttendanceDateTimeLocal(value) {
-    const date = new Date(value);
-    if (Number.isNaN(date.getTime())) return '';
-    const pad = number => String(number).padStart(2, '0');
-    return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+    const day = attendanceLog.dayKey(value);
+    return day ? day + 'T' + attendanceLog.time(value) : '';
 }
 
 function attendanceLocationToMapsUrl(value) {
@@ -4786,6 +4863,7 @@ window.closeAttendanceEditModal = function () {
 };
 
 window.openAttendanceEditModal = function (punchId) {
+    if (currentView !== 'time' || !hasExplicitPageGrant('time')) return;
     const canEdit = isAdminRole(currentUserRole) || isExecutiveAdminProfile();
     if (!canEdit) {
         showToast(currentLang === 'ar' ? 'هذه الخاصية متاحة للمسؤول فقط.' : 'Only administrators can edit attendance.', 'danger');
@@ -4829,12 +4907,17 @@ window.openAttendanceEditModal = function (punchId) {
     document.getElementById('attendanceEditPunchType').value = punch.punch_type;
     document.getElementById('attendanceEditTime').value = toAttendanceDateTimeLocal(punch.punch_time);
     document.getElementById('attendanceEditLocation').value = attendanceLocationToMapsUrl(punch.location);
-    document.getElementById('attendanceEditClockOutType').value = punch.clock_out_type || 'OFFICE';
+    const typeSelect = document.getElementById('attendanceEditClockOutType');
+    typeSelect.options[0].text = attendanceLog.label('Office', 'المكتب');
+    typeSelect.options[1].text = attendanceLog.label('Order location', 'موقع الطلب');
+    typeSelect.querySelector('[value="AUTO"]')?.remove();
+    if (punch.clock_out_type === 'AUTO') typeSelect.add(new Option(attendanceLog.status('auto'), 'AUTO'));
+    typeSelect.value = punch.clock_out_type || 'OFFICE';
     document.getElementById('attendanceEditOvertime').value = String(Math.max(0, Number(punch.overtime_hours) || 0));
     modal.querySelectorAll('.attendance-edit-out-field').forEach(field => { field.hidden = punch.punch_type !== 'OUT'; });
     document.getElementById('attendanceEditTitle').textContent = currentLang === 'ar' ? 'تعديل سجل الحضور' : `Edit ${punch.punch_type === 'IN' ? 'clock-in' : 'clock-out'}`;
     document.getElementById('attendanceEditEmployee').textContent = window.formatEmployeeName(employee) || punch.employee_id;
-    document.getElementById('attendanceEditTimeLabel').textContent = currentLang === 'ar' ? 'التاريخ والوقت' : 'Date and time';
+    document.getElementById('attendanceEditTimeLabel').textContent = attendanceLog.label('Date and time (Riyadh)', 'التاريخ والوقت (الرياض)');
     document.getElementById('attendanceEditLocationLabel').textContent = currentLang === 'ar' ? 'رابط الموقع على خرائط Google' : 'Google Maps location link';
     document.getElementById('attendanceEditLocationHint').textContent = currentLang === 'ar' ? 'ألصق رابط موقع صالحًا من خرائط Google.' : 'Paste a valid Google Maps location link.';
     document.getElementById('attendanceEditTypeLabel').textContent = currentLang === 'ar' ? 'نوع موقع تسجيل الانصراف' : 'Clock-out location type';
@@ -4842,11 +4925,14 @@ window.openAttendanceEditModal = function (punchId) {
     document.getElementById('attendanceEditCancel').textContent = currentLang === 'ar' ? 'إلغاء' : 'Cancel';
     document.querySelector('#attendanceEditSave span').textContent = currentLang === 'ar' ? 'حفظ التغييرات' : 'Save changes';
     modal.classList.add('show');
+    document.getElementById('attendanceEditTime').focus();
     if (window.lucide) window.lucide.createIcons();
 };
 
 window.handleAttendanceEditSubmit = async function (event) {
     event.preventDefault();
+    const epoch = viewSessionEpoch;
+    if (currentView !== 'time' || !hasExplicitPageGrant('time')) return;
     if (!(isAdminRole(currentUserRole) || isExecutiveAdminProfile())) {
         showToast(currentLang === 'ar' ? 'هذه الخاصية متاحة للمسؤول فقط.' : 'Only administrators can edit attendance.', 'danger');
         return;
@@ -4855,21 +4941,43 @@ window.handleAttendanceEditSubmit = async function (event) {
     const attendanceId = document.getElementById('attendanceEditRecordId').value;
     const punchType = document.getElementById('attendanceEditPunchType').value;
     const localTime = document.getElementById('attendanceEditTime').value;
+    const original = window.attendancePunchCache?.[punchId];
+    if (!original || original.attendance_id !== attendanceId || original.punch_type !== punchType) return;
+    const paired = window.attendancePunchCache[attendanceId + (punchType === 'IN' ? '-out' : '-in')];
+    // A location-only correction must retain the seconds of the recorded punch.
+    const punchTime = localTime === toAttendanceDateTimeLocal(original.punch_time) ? original.punch_time : localTime + '+03:00';
+    const at = Date.parse(punchTime);
+    const other = Date.parse(paired?.punch_time);
+    if (!Number.isFinite(at) || at > Date.now() || (punchType === 'IN' ? at > other : at < other)) {
+        showToast(attendanceLog.label('Check the shift times. Clock-out must follow clock-in and neither can be in the future.',
+            'تحقق من التوقيت. يجب أن يلي الانصراف الحضور وألا يكون أي منهما في المستقبل.'), 'warning');
+        return;
+    }
     const location = document.getElementById('attendanceEditLocation').value.trim();
     if (!location || !window.isGoogleMapsLocationLink?.(location)) {
         showToast(currentLang === 'ar' ? 'أدخل رابط موقع صالحًا من خرائط Google.' : 'Enter a valid Google Maps location link.', 'warning');
         return;
     }
     const saveButton = document.getElementById('attendanceEditSave');
+    if (saveButton?.disabled) return;
     if (saveButton) saveButton.disabled = true;
     const result = await db.updateAttendancePunch(attendanceId, punchType, {
-        punchTime: localTime,
+        punchTime,
+        originalTime: original.punch_time,
+        editedAt: original.edited_at,
+        pairedTime: paired?.punch_time,
         localDate: localTime.slice(0, 10),
         location,
         clockOutType: document.getElementById('attendanceEditClockOutType').value,
         overtimeHours: document.getElementById('attendanceEditOvertime').value
     });
     if (saveButton) saveButton.disabled = false;
+    if (epoch !== viewSessionEpoch || currentView !== 'time' || !saveButton?.isConnected) return;
+    if (result.stale) {
+        showToast(attendanceLog.label('Shift changed. Review the latest times before editing.', 'تغير السجل. راجع آخر توقيت قبل التعديل.'), 'warning');
+        await renderView('time', true);
+        return;
+    }
     if (!result.success) {
         showToast(result.error?.message || (currentLang === 'ar' ? 'تعذر تحديث سجل الحضور.' : 'Attendance could not be updated.'), 'danger');
         return;
@@ -4877,7 +4985,7 @@ window.handleAttendanceEditSubmit = async function (event) {
     delete window.attendancePunchCache?.[punchId];
     window.closeAttendanceEditModal();
     showToast(currentLang === 'ar' ? 'تم تحديث سجل الحضور.' : 'Attendance updated successfully.', 'success');
-    await renderView('time');
+    await renderView('time', true);
 };
 
 function formatTaskCommentAttachmentSize(value) {
@@ -5328,29 +5436,8 @@ window.closeTaskDetailsModal = function () {
     window.clearTaskCommentAttachments?.();
 };
 
-window.applyAttendanceFilters = function () {
-    const date = document.getElementById('attendanceFilterDate')?.value || '';
-    const name = document.getElementById('attendanceFilterName')?.value.trim().toLowerCase() || '';
-    const id = document.getElementById('attendanceFilterId')?.value.trim().toLowerCase() || '';
-    let visible = 0;
-    document.querySelectorAll('.attendance-record-row').forEach(row => {
-        const matches = (!date || row.dataset.attendanceDate === date) &&
-            (!name || row.dataset.employeeName.includes(name)) &&
-            (!id || row.dataset.employeeId.includes(id));
-        row.hidden = !matches;
-        if (matches) visible += 1;
-    });
-    const empty = document.getElementById('attendanceNoFilterResults');
-    if (empty) empty.hidden = visible !== 0;
-};
-
-window.clearAttendanceFilters = function () {
-    ['attendanceFilterDate', 'attendanceFilterName', 'attendanceFilterId'].forEach(id => {
-        const field = document.getElementById(id);
-        if (field) field.value = '';
-    });
-    window.applyAttendanceFilters();
-};
+window.applyAttendanceFilters = () => attendanceLog.apply();
+window.clearAttendanceFilters = () => attendanceLog.apply('reset');
 
 window.uploadTaskAttachment = async function (input) {
     const files = Array.from(input?.files || []);
@@ -13825,6 +13912,11 @@ window.renderView = async function (viewId, isBack = false) {
     if (viewId !== 'crm') window.MogamCrmDashboard?.unmount?.();
     document.body.classList.remove('crm-dashboard-active');
     if (currentView === 'employees' || viewId === 'employees') window.currentAdminUsers = [];
+    if (currentView === 'time' && viewId !== 'time') attendanceLog.clear();
+    if (currentView === 'time' || currentView === 'dashboard') {
+        if (orderClockOutPhotoReject) window.cancelOrderClockOutPhoto();
+        document.getElementById('attendanceEditModal')?.remove();
+    }
     currentView = viewId;
 
     if (!currentUser && viewId !== 'login') {
@@ -13874,7 +13966,7 @@ window.renderView = async function (viewId, isBack = false) {
 
     // Keep the last task workspace available for an instant return. Its data is
     // refreshed below while the cached workspace remains visible.
-    if (viewId === 'dashboard' || viewId === 'users' || viewId === 'admin' || viewId === 'employees' || viewId === 'profile') {
+    if (viewId === 'dashboard' || viewId === 'users' || viewId === 'admin' || viewId === 'employees' || viewId === 'profile' || viewId === 'time') {
         delete window.viewHTMLCache[viewId];
     }
 
@@ -13976,11 +14068,12 @@ window.renderView = async function (viewId, isBack = false) {
             window.closeMobileNavigation({ restoreFocus: false });
         }
         console.log("renderView: updating viewContainer.innerHTML for", viewId);
-        if (viewId !== 'employees' && viewId !== 'profile') window.viewHTMLCache[viewId] = content;
+        if (viewId !== 'employees' && viewId !== 'profile' && viewId !== 'time') window.viewHTMLCache[viewId] = content;
         // Always update the view with the fresh content!
         viewContainer.innerHTML = content;
         applyFeatureAccessControls(viewContainer);
         translateArabicInterface(viewContainer);
+        if (viewId === 'time') attendanceLog.apply('restore');
         applySemanticStatusIcons(viewContainer);
         applyIconOnlyButtonNames(document);
         try {
@@ -14007,7 +14100,7 @@ window.renderView = async function (viewId, isBack = false) {
         console.log("renderView: done updating DOM.");
     } else {
         console.log("renderView: skipped DOM update because currentView changed.");
-        if (viewId !== 'employees' && viewId !== 'profile') window.viewHTMLCache[viewId] = content;
+        if (viewId !== 'employees' && viewId !== 'profile' && viewId !== 'time') window.viewHTMLCache[viewId] = content;
     }
 
     // Show Back only when the app has an in-app parent or the current URL is
@@ -20816,7 +20909,7 @@ document.addEventListener('keydown', function (event) {
 const pageFilterSelector = 'table.data-table tbody tr, .card, .task-card, .list-group-item, .project-card, .client-card';
 function getPageFilterItems() {
     const root = document.getElementById('viewContainer');
-    if (root?.querySelector('.people-directory')) return [];
+    if (root?.querySelector('.people-directory, #attendanceWorkspace')) return [];
     return [...(root?.querySelectorAll(pageFilterSelector) || [])].filter(item => {
         if (item.tagName === 'TR' && item.cells.length === 1 && item.cells[0].colSpan > 1) return false;
         return !item.querySelector(pageFilterSelector) && item.getClientRects().length > 0;

@@ -40,7 +40,7 @@ assert.match(app, /const canAssignTasksCompanyWide = \(\) => isTaskAdmin\(\) \|\
 assert.match(app, /const getTaskAssignmentDirectory = \(\) =>/);
 assert.match(app, /taskUsersPromise = canAssignTasksCompanyWide\(\) \? db\.fetchAllProfiles\(true\) : db\.fetchUsers\(\)/);
 assert.match(app, /if \(canAssignTasksCompanyWide\(\)\) \{\s*employees = getTaskAssignmentDirectory\(\)/);
-assert.match(app, /const users = canAssignTasksCompanyWide\(\)/);
+assert.match(app, /(?:const|let) users = canAssignTasksCompanyWide\(\)\s*\?\s*getTaskAssignmentDirectory\(\)/);
 assert.match(app, /getTaskAssignmentDirectory\(\)\.map\(\(user, index\) =>/);
 assert.match(assignmentMigration, /CREATE OR REPLACE FUNCTION public\.can_assign_tasks_company_wide/);
 assert.match(assignmentMigration, /CREATE POLICY executive_company_tasks_update/);
