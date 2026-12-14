@@ -1,11 +1,10 @@
-import { cp, mkdir, readdir, readFile, rm } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
 import { dirname, relative, resolve, sep } from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { buildCrmWeb } from './build-crm-web.mjs';
 
 const projectRoot = resolve(import.meta.dirname, '..');
 const outputRoot = resolve(projectRoot, 'www-vercel');
-const productionRoot = resolve(projectRoot, 'www-production');
-const previewRoot = resolve(projectRoot, 'www');
 const productionRef = 'bbbetcdioiaozdjkvwxu';
 const stagingRef = 'jcfyyxsuspukcmybyhjj';
 const productionOrigin = `https://${productionRef}.supabase.co`;
@@ -64,10 +63,10 @@ async function readTextFiles(root) {
   return texts.join('\n');
 }
 
-function runBuilder(builder) {
+function runBuilder(builder, target) {
   const result = spawnSync(process.execPath, [resolve(projectRoot, builder)], {
     cwd: projectRoot,
-    env: process.env,
+    env: { ...process.env, HR_SYS_BUILD_OUTPUT: target },
     stdio: 'inherit',
   });
   if (result.error) throw result.error;
@@ -125,8 +124,15 @@ if (environment === 'preview') {
 const builder = environment === 'production'
   ? 'scripts/build-production.mjs'
   : 'scripts/build-preview.mjs';
-const sourceRoot = environment === 'production' ? productionRoot : previewRoot;
-runBuilder(builder);
-await copySelectedBuild(sourceRoot);
-await verifyOutput(environment);
+// Capacitor owns www. Never clear it or put staging configuration in it for a web build.
+const scratch = await mkdtemp(resolve(projectRoot, 'node_modules', '.hrsys-phase1-artifacts-vercel-'));
+try {
+  const sourceRoot = resolve(scratch, 'site');
+  runBuilder(builder, sourceRoot);
+  await buildCrmWeb(sourceRoot);
+  await copySelectedBuild(sourceRoot);
+  await verifyOutput(environment);
+} finally {
+  await rm(scratch, {recursive:true, force:true});
+}
 console.log(`Vercel ${environment} bundle created in ${outputRoot}.`);

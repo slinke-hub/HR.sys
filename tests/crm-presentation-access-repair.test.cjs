@@ -18,8 +18,9 @@ assert.match(migration, /ADD COLUMN IF NOT EXISTS completion_requested_at timest
 assert.match(migration, /ADD COLUMN IF NOT EXISTS completion_approved_by uuid/);
 assert.match(migration, /ADD COLUMN IF NOT EXISTS completion_approved_at timestamptz/);
 assert.match(migration, /GRANT EXECUTE ON FUNCTION public\.start_crm_presentation_approval\(uuid, text\) TO authenticated/);
-assert.match(db, /startCrmPresentationApproval Error:[\s\S]*message: error\?\.message/);
+assert.match(db, /startCrmQuoteProposal Error:[^}]*message: error\?\.message/);
+assert.match(db, /startCrmQuoteProposalAndAdvance Error:[^}]*message: error\?\.message/);
 assert.match(html, /js\/db\.js\?v=\d+/);
-assert.match(worker, /muqam-hr-mobile-v255/);
+assert.ok(Number(worker.match(/muqam-hr-mobile-v(\d+)/)?.[1]) >= 255);
 
 console.log('CRM presentation submitter access repair tests passed.');

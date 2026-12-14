@@ -5,7 +5,7 @@ const path = require('node:path');
 const app = fs.readFileSync(path.join(__dirname, '../js/app.js'), 'utf8');
 const dbSource = fs.readFileSync(path.join(__dirname, '../js/db.js'), 'utf8');
 const start = app.indexOf('function canContinueDealQuoteProposal(');
-const end = app.indexOf('\nfunction renderDealWorkflowContents(', start);
+const end = app.indexOf('\nfunction renderCrmDealCommentTree(', start);
 assert(start >= 0 && end > start);
 const ctx = { canonicalDealLifecycleStage: stage => stage };
 vm.runInNewContext(app.slice(start, end), ctx);
@@ -27,6 +27,8 @@ const storage = {upload:async () => ({error:null}), remove:async () => ({error:n
 const client = {storage:{from:() => storage}, rpc:async (name) => {calls.push(name); return {data:{id:'new'}, error:null};}};
 const obj = vm.runInNewContext(`({${dbSource.slice(methodStart,methodEnd)}\n}})`, {
   supabaseClient:client, validateStorageUploadFile:()=>null, crypto:{randomUUID:()=> 'synthetic'},
+  CRM_PRESENTATION_MIME_TYPES: new Set(['application/pdf']), CRM_PRESENTATION_PARALLEL_UPLOADS: 2,
+  getStorageUploadMimeType: () => 'application/pdf', uploadCrmPresentationFile: async () => {},
   createStorageReference:()=> 'synthetic', console, Date
 });
 (async () => {

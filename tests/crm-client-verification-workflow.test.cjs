@@ -34,16 +34,22 @@ assert.match(migration, /client\.created_by = v_employee_id/);
 assert.match(migration, /jsonb_set\(v_result, '\{verified_metric_available\}', 'true'::jsonb, true\)/);
 
 assert.match(app, /const canCurrentUserReviewClientVerification = \(\) => canCurrentUserViewClientGrowthScoreboard\(\)/);
-assert.match(app, /canCurrentUserReviewClientVerification\(\) \? `<button[\s\S]*openCRMClientVerification/);
+assert.match(app, /canCurrentUserReviewClientVerification\(\) && \['NEEDS_REVIEW','NEEDS_CORRECTION','UNVERIFIED'\]\.includes\(String\(c\.verification_status \|\| ''\)\.toUpperCase\(\)\) \? `<button.*openCRMClientVerification/);
 assert.match(app, /window\.openCRMClientVerification = async function \(clientId\)/);
 assert.match(app, /if \(!canCurrentUserReviewClientVerification\(\)\)/);
-assert.match(app, /required = isVerified/);
-assert.match(app, /note\.required = select\?\.value === 'NEEDS_CORRECTION'/);
-assert.match(app, /db\.reviewClientVerification\(clientId, status, checks, note\)/);
+// The later screening migration supersedes the manual three-checkbox review above.
+const screening = read('supabase/migrations/20261212180000_crm_client_auto_screening.sql');
+assert.match(screening, /IF auth\.uid\(\) IS NULL OR NOT public\.crm_client_verification_reviewer\(auth\.uid\(\)\) THEN/);
+assert.match(screening, /v_status NOT IN \('REVIEWED','NEEDS_CORRECTION'\)/);
+assert.match(screening, /v_note IS NOT NULL AND char_length\(v_note\)>500/);
+assert.match(app, /<option value="REVIEWED">[\s\S]*<option value="NEEDS_CORRECTION">/);
+assert.match(app, /name="note" maxlength="500"/);
+assert.match(app, /note\.required = false/);
+assert.match(app, /db\.reviewClientVerification\(clientId, status, \{\}, note\)/);
 assert.match(app, /window\.switchClientWorkspaceTab\('growth', growthTab\)/);
 assert.match(db, /rpc\('review_crm_client_verification'/);
 assert.match(db, /rpc\('get_crm_client_verification_history'/);
-assert.match(index, /js\/app\.js\?v=2026121216/);
+assert.ok(Number(index.match(/js\/app\.js\?v=(\d+)/)?.[1]) >= 2026121216);
 assert.match(i18n, /crm_verify_status_unverified:[\s\S]*crm_verify_status_verified:[\s\S]*crm_verify_status_needs_correction:/);
 assert.match(i18n, /crm_verify_status_heading:[\s\S]*crm_verify_status_unverified:[\s\S]*crm_verify_status_verified:[\s\S]*crm_verify_status_needs_correction:/);
 

@@ -7,6 +7,8 @@ supabase/.env.*
 supabase/.temp/
 node_modules/
 www/
+www-production/
+www-vercel/
 scratch/
 tmp/
 outputs/

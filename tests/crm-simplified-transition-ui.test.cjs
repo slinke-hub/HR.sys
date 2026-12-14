@@ -43,7 +43,7 @@ async function negotiationWorkflowScenario() {
   const calls = [];
   const card = { getAttribute: name => name === 'data-stage' ? 'DISCUSSION' : '' };
   const window = {
-    openDealWorkflowModal: id => calls.push(['workflow', id]),
+    openCrmPresentationRequest: (kind, id, options) => calls.push([kind, id, options.advanceToNegotiation]),
     moveDealCard: () => calls.push(['restore']),
     refreshCrmDashboardInBackground: () => {}
   };
@@ -53,8 +53,8 @@ async function negotiationWorkflowScenario() {
   vm.runInNewContext(source.slice(start, end), context);
   const event = { preventDefault() {}, dataTransfer: { getData: key => key === 'dealId' ? 'synthetic' : 'DISCUSSION' } };
   const result = await window.dropDeal(event, 'NEGOTIATION');
-  assert.equal(result.reason, 'workflow_required');
-  assert.deepEqual(calls, [['workflow', 'synthetic']]);
+  assert.equal(result.reason, 'quote_proposal_upload_required');
+  assert.deepEqual(calls, [['QUOTE_PROPOSAL', 'synthetic', true]]);
 }
 
 async function previousStageScenario() {
