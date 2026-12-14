@@ -24,11 +24,14 @@ export function stageLabel(value, lang) {
 // file submission, loss reasons, and project creation.
 export function destinations(raw) {
   switch (raw) {
-    case 'LEAD': return ['QUALIFICATION'];
+    case 'LEAD': return ['QUALIFICATION', 'LOST'];
     case 'CONTACT':
     case 'CONTACTED':
-    case 'QUALIFICATION': return ['LEAD', 'DISCUSSION'];
-    case 'DISCUSSION': return ['QUALIFICATION'];
+    case 'QUALIFICATION': return ['LEAD', 'DISCUSSION', 'LOST'];
+    case 'PITCH':
+    case 'PROPOSAL': return ['LOST'];
+    // Closing from Discussion starts the required forms. It never writes a terminal stage directly.
+    case 'DISCUSSION': return ['QUALIFICATION', 'WON', 'LOST'];
     case 'NEGOTIATION': return ['WON', 'LOST'];
     default: return [];
   }
