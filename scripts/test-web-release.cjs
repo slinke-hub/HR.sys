@@ -27,7 +27,7 @@ const checks = [
     'navigation-search-rendered', 'assistant-interaction', 'attendance-interaction',
     'dashboard-interaction', 'documents-interaction', 'inbox-interaction',
     'leave-interaction', 'payroll-interaction', 'people-interaction',
-    'performance-interaction', 'recruitment-interaction',
+    'performance-interaction', 'recruitment-interaction', 'release-rendering',
 ];
 const failures = [];
 for (const check of checks) {

@@ -189,19 +189,39 @@ const leavePlanner = (() => {
         document.getElementById('leaveMonth').textContent = first.toLocaleDateString(lang(),{month:'long',year:'numeric',timeZone:'UTC'});
         const inMonth = matches.filter(r => r.start ? r.start <= iso(last) && r.end >= iso(first) : r.created.startsWith(month));
         const covers = (r,day) => r.start && r.start <= day && day <= r.end;
-        const cells = Array.from({length:7},(_,i)=>`<span>${new Date(Date.UTC(2023,0,1+i)).toLocaleDateString(lang(),{weekday:'short',timeZone:'UTC'})}</span>`);
-        for (let i=0;i<first.getUTCDay();i++) cells.push('<span></span>');
+        const cells = document.createDocumentFragment();
+        for (let i=0;i<7;i++) {
+            const heading = document.createElement('span');
+            heading.textContent = new Date(Date.UTC(2023,0,1+i)).toLocaleDateString(lang(),{weekday:'short',timeZone:'UTC'});
+            cells.append(heading);
+        }
+        for (let i=0;i<first.getUTCDay();i++) cells.append(document.createElement('span'));
         for (let i=1;i<=last.getUTCDate();i++) {
             const day = month+'-'+String(i).padStart(2,'0');
             const events = inMonth.filter(r=>covers(r,day));
             const a = events.filter(r=>r.state==='approved').length;
             const p = events.filter(r=>r.state==='pending').length;
-            const title = `${pretty(day)} · ${statusName('approved')} ${a} · ${statusName('pending')} ${p}`;
-            cells.push(`<button type="button" data-day="${day}" ${day === today ? 'aria-current="date"' : ''}
-                aria-pressed="${selectedDay === day}" title="${title}" aria-label="${title}" onclick="leavePlanner.pick(this.dataset.day)">
-                ${i}<span class="lv-dots">${a ? '<i class="lv-approved"></i>' : ''}${p ? '<i class="lv-pending"></i>' : ''}</span></button>`);
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.dataset.day = day;
+            button.textContent = String(i);
+            button.title = `${pretty(day)} · ${statusName('approved')} ${a} · ${statusName('pending')} ${p}`;
+            if (day === today) button.setAttribute('aria-current','date');
+            button.setAttribute('aria-pressed',String(selectedDay === day));
+            button.setAttribute('aria-label',button.title);
+            button.addEventListener('click',()=>leavePlanner.pick(day));
+            const dots = document.createElement('span');
+            dots.className = 'lv-dots';
+            for (const [count, className] of [[a,'lv-approved'],[p,'lv-pending']]) {
+                if (!count) continue;
+                const dot = document.createElement('i');
+                dot.className = className;
+                dots.append(dot);
+            }
+            button.append(dots);
+            cells.append(button);
         }
-        document.getElementById('leaveCalendar').innerHTML = cells.join('');
+        document.getElementById('leaveCalendar').replaceChildren(cells);
         const items = (selectedDay ? inMonth.filter(r=>covers(r,selectedDay)) : allDates ? matches : inMonth)
             .sort((a,b) => Number(b.state==='pending')-Number(a.state==='pending') || (b.start || b.created).localeCompare(a.start || a.created));
         document.getElementById('lvClearDay').hidden = !selectedDay;

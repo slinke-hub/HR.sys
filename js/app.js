@@ -34,6 +34,12 @@ function clearSessionViewState() {
     window.hrAssistant?.reset();
     window.inbox?.reset();
     window.projectCache = {};
+    window.assignedProjectTodoContext = null;
+    window.projectManagerProfiles = [];
+    window.preAuthorizedProjectDetail = null;
+    window.activeProjectDetailId = null;
+    window.activeTaskDependencies = [];
+    window.taskDependenciesByRecord = new WeakMap();
     window.closeEmployeeDetailsCard?.();
     window.currentAdminUsers = [];
     window.stopEmployeesRadar?.();
@@ -534,7 +540,7 @@ const canManageTaskDependencies = task => {
 };
 
 function taskDependencyContext(task) {
-    const dependencies = Array.isArray(task?._dependencies) ? task._dependencies : [];
+    const dependencies = window.taskDependenciesByRecord?.get(task) || [];
     const predecessorIds = new Set(dependencies.filter(item => item.relationship === 'depends_on').map(item => item.predecessor_task_id));
     const successorIds = new Set(dependencies.filter(item => item.relationship === 'unlocks').map(item => item.successor_task_id));
     const taskId = String(task?.id || '');
@@ -1135,7 +1141,7 @@ document.getElementById('requestModal')?.addEventListener('keydown', event => {
     if (event.key === 'Escape' && !event.currentTarget.querySelector('button[type=submit]').disabled) closeRequestModal();
 });
 
-function compressProfileImage(file) {
+function compressProfileImage(file, maxDimension = 320) {
     return new Promise((resolve, reject) => {
         if (!file?.type?.startsWith('image/')) return reject(new Error('Please select a valid image file.'));
         const reader = new FileReader();
@@ -1144,7 +1150,6 @@ function compressProfileImage(file) {
             const image = new Image();
             image.onerror = () => reject(new Error('The selected image could not be opened.'));
             image.onload = () => {
-                const maxDimension = 320;
                 const scale = Math.min(1, maxDimension / Math.max(image.width, image.height));
                 const canvas = document.createElement('canvas');
                 canvas.width = Math.max(1, Math.round(image.width * scale));
@@ -1158,14 +1163,21 @@ function compressProfileImage(file) {
     });
 }
 
-window.previewEditUserPhoto = function (input) {
+window.previewEditUserPhoto = async function (input) {
     const file = input?.files?.[0];
     const preview = document.getElementById('editAvatarPreview');
     if (!file || !preview) return;
-    const objectUrl = URL.createObjectURL(file);
-    preview.src = objectUrl;
-    preview.hidden = false;
-    preview.onload = () => URL.revokeObjectURL(objectUrl);
+    const epoch = viewSessionEpoch;
+    try {
+        const jpeg = await compressProfileImage(file);
+        if (epoch !== viewSessionEpoch || input.files?.[0] !== file) return;
+        preview.src = jpeg;
+        preview.hidden = false;
+    } catch (error) {
+        if (epoch !== viewSessionEpoch || input.files?.[0] !== file) return;
+        input.value = '';
+        showToast(error.message, 'warning');
+    }
 };
 
 window.handleNewRequestTypeChange = function (requestType) {
@@ -5314,10 +5326,13 @@ async function prepareTeamworkTaskDetail(task) {
             db.fetchTaskDependencies ? db.fetchTaskDependencies(task.id) : Promise.resolve([])
         ]);
         if (taskSessionEpoch !== viewSessionEpoch) return;
-        task._dependencies = taskDependencies || [];
-        window.activeTaskDependencies = task._dependencies;
+        if (window.activeTaskDetail !== task) return;
+        const dependencies = Array.isArray(taskDependencies) ? taskDependencies : [];
+        window.taskDependenciesByRecord ||= new WeakMap();
+        window.taskDependenciesByRecord.set(task, dependencies);
+        window.activeTaskDependencies = dependencies;
         const canManageDependencies = !task.archived_at && canManageTaskDependencies(task);
-        const successorDependencies = task._dependencies.filter(item => item.relationship === 'unlocks');
+        const successorDependencies = dependencies.filter(item => item.relationship === 'unlocks');
         const taskActions = header?.querySelector('.task-detail-actions');
         if (taskActions) {
             taskActions.querySelector('.task-handoff-context')?.remove();
@@ -6262,7 +6277,7 @@ async function renderAdmin() {
                 <div class="directory-actions">
                     <button type="button" class="btn-secondary btn-sm" onclick="window.showEmployeeDetailsCard('${u.id}')" title="View details"><i data-lucide="eye"></i><span>View</span></button>
                     <button type="button" class="btn-primary btn-sm" onclick="window.showEditUserModal('${u.id}')" title="Edit user"><i data-lucide="user-pen"></i><span>Edit</span></button>
-                    <button type="button" class="btn-secondary btn-sm" onclick="navigateToContract('${u.id}', '${(window.formatEmployeeName(u) || 'Employee').replace(/'/g, "\\'")}')" title="${t('users_contract')}"><i data-lucide="file-signature"></i></button>
+                    <button type="button" class="btn-secondary btn-sm" data-employee-id="${escapeHTML(String(u.id))}" data-employee-name="${escapeHTML(String(window.formatEmployeeName(u) || 'Employee'))}" onclick="navigateToContract(this.dataset.employeeId, this.dataset.employeeName)" title="${t('users_contract')}"><i data-lucide="file-signature"></i></button>
                     <button type="button" class="btn-secondary btn-sm" style="color: var(--color-warning);" onclick="showAdminPasswordResetModal('${u.id}')" title="${t('password_reset_button')}"><i data-lucide="key"></i></button>
                     <button type="button" class="btn-secondary btn-sm" style="color:${u.is_active === false ? 'var(--color-success)' : 'var(--color-warning)'};" onclick="window.toggleUserLock('${u.id}', ${u.is_active !== false})" title="${u.is_active === false ? 'Unlock user' : 'Lock user'}"><i data-lucide="${u.is_active === false ? 'unlock' : 'lock'}"></i></button>
                     <button type="button" class="btn-secondary btn-sm" style="color: var(--color-danger);" onclick="handleDeleteUser('${u.id}')" title="Remove User"><i data-lucide="trash-2"></i></button>
@@ -7093,7 +7108,7 @@ async function renderUsers() {
                                         <div class="directory-actions">
                                             <button type="button" class="btn-secondary btn-sm directory-view-button" onclick="window.showEmployeeDetailsCard('${u.id}')" title="View employee details"><i data-lucide="eye"></i><span>View</span></button>
                                             <button type="button" class="btn-primary btn-sm directory-edit-button" onclick="window.showEditUserModal('${u.id}')" title="Edit user"><i data-lucide="user-pen"></i><span>Edit</span></button>
-                                            <button class="btn-secondary" style="padding: 0.4rem;" onclick="navigateToContract('${u.id}', '${(window.formatEmployeeName(u) || 'Employee').replace(/'/g, "\\'")}')" title="${t('users_contract')}">
+                                            <button class="btn-secondary" style="padding: 0.4rem;" data-employee-id="${escapeHTML(String(u.id))}" data-employee-name="${escapeHTML(String(window.formatEmployeeName(u) || 'Employee'))}" onclick="navigateToContract(this.dataset.employeeId, this.dataset.employeeName)" title="${t('users_contract')}">
                                                 <i data-lucide="file-signature" style="width:14px;height:14px;"></i>
                                             </button>
                                             <button class="btn-secondary" style="padding: 0.4rem; font-size: 0.8rem; color: var(--color-warning);" onclick="showAdminPasswordResetModal('${u.id}')" title="${t('password_reset_button')}">
@@ -14416,8 +14431,8 @@ async function renderDepartments() {
         })).filter(group => group.roles.length);
         const searchText = `${department.name} ${roles.map(role => role.title).join(' ')}`.toLowerCase();
         const editAction = department.id
-            ? `editDepartment('${department.id}')`
-            : `showDepartmentCatalogModal('${department.name.replace(/'/g, "\\'")}')`;
+                ? 'editDepartment(this.dataset.departmentId)'
+                : 'showDepartmentCatalogModal(this.dataset.departmentName)';
         return `
             <article class="department-manager-card" data-department-card data-search="${escapeHTML(searchText)}" data-levels="${escapeHTML(grouped.map(group => group.level).join('|'))}">
                 <div class="department-manager-card-head">
@@ -14430,7 +14445,7 @@ async function renderDepartments() {
                         <p>${currentLang === 'ar' ? `${roles.length} مسمى وظيفي · ${employees.length} موظف` : `${roles.length} job titles · ${employees.length} employees`}</p>
                     </div>
                     <div class="department-manager-actions">
-                        <button class="btn btn-icon" aria-label="Edit department" title="Edit department" onclick="${editAction}"><i data-lucide="edit-3"></i></button>
+                        <button class="btn btn-icon" aria-label="Edit department" title="Edit department" data-department-id="${escapeHTML(String(department.id || ''))}" data-department-name="${escapeHTML(String(department.name || ''))}" onclick="${editAction}"><i data-lucide="edit-3"></i></button>
                         ${department.id ? `<button class="btn btn-icon department-delete-button" aria-label="Delete department" title="Delete department" onclick="deleteDepartment('${department.id}')"><i data-lucide="trash-2"></i></button>` : ''}
                     </div>
                 </div>
@@ -17987,13 +18002,10 @@ window.handleCreateDepartment = async (e) => {
 };
 
 // CRM Modals
-let crmClientBusinessCardPreviewUrl = '';
 let crmClientBusinessCardScanVersion = 0;
 
 function resetClientBusinessCardImport(clearRecognizedValues = true) {
     crmClientBusinessCardScanVersion += 1;
-    if (crmClientBusinessCardPreviewUrl) URL.revokeObjectURL(crmClientBusinessCardPreviewUrl);
-    crmClientBusinessCardPreviewUrl = '';
     const fileInput = document.getElementById('crmClientBusinessCardFile');
     const preview = document.getElementById('crmClientBusinessCardPreview');
     const image = document.getElementById('crmClientBusinessCardImage');
@@ -18042,9 +18054,14 @@ window.handleClientBusinessCardUpload = async function (file) {
     const preview = document.getElementById('crmClientBusinessCardPreview');
     const image = document.getElementById('crmClientBusinessCardImage');
     const submitButton = document.getElementById('crmClientSubmitBtn');
-    crmClientBusinessCardPreviewUrl = URL.createObjectURL(file);
-    if (image) image.src = crmClientBusinessCardPreviewUrl;
-    if (preview) preview.hidden = false;
+    const epoch = viewSessionEpoch;
+    if (image && preview && allowedType) {
+        compressProfileImage(file, 1024).then(jpeg => {
+            if (epoch !== viewSessionEpoch || scanVersion !== crmClientBusinessCardScanVersion) return;
+            image.src = jpeg;
+            preview.hidden = false;
+        }).catch(() => { /* Recognition and manual entry remain available. */ });
+    }
     if (submitButton) submitButton.disabled = true;
     setClientBusinessCardStatus('crm_business_card_scanning', 'working', 0);
 
@@ -20135,9 +20152,9 @@ function projectTodoList(todos, project, canManage) {
         const isOverdue = !isDone && !Number.isNaN(dueDate.getTime()) && dueDate < new Date();
         const toggleLabel = isDone ? projectText('reopen') : projectText('complete');
         return `<article class="project-todo-item ${isDone ? 'is-complete' : ''} ${isOverdue ? 'is-overdue' : ''}">
-            <button class="project-todo-check" type="button" ${canToggle ? `onclick="toggleProjectTodo('${project.id}','${todo.id}',${isDone ? 'false' : 'true'})"` : 'disabled'} aria-label="${escapeHTML(toggleLabel)}"><i data-lucide="${isDone ? 'circle-check-big' : 'circle'}"></i></button>
+            <button class="project-todo-check" type="button" ${canToggle ? `data-project="${escapeHTML(String(project.id))}" data-todo="${escapeHTML(String(todo.id))}" onclick="toggleProjectTodo(this.dataset.project,this.dataset.todo,${isDone ? 'false' : 'true'})"` : 'disabled'} aria-label="${escapeHTML(toggleLabel)}"><i data-lucide="${isDone ? 'circle-check-big' : 'circle'}"></i></button>
             <div class="project-todo-copy"><strong>${escapeHTML(todo.title || '')}</strong><div><span><i data-lucide="users-round"></i>${escapeHTML(assigneeNames)}</span><time><i data-lucide="calendar-clock"></i>${projectDateTime(todo.due_at)}</time></div></div>
-            <div class="project-todo-actions">${canToggle ? `<button class="btn btn-secondary btn-sm" type="button" onclick="toggleProjectTodo('${project.id}','${todo.id}',${isDone ? 'false' : 'true'})">${toggleLabel}</button>` : ''}${canManage ? `<button class="btn btn-icon project-todo-delete" type="button" onclick="deleteProjectTodo('${project.id}','${todo.id}')" title="${projectText('remove')}" aria-label="${projectText('remove')}"><i data-lucide="trash-2"></i></button>` : ''}</div>
+            <div class="project-todo-actions">${canToggle ? `<button class="btn btn-secondary btn-sm" type="button" data-project="${escapeHTML(String(project.id))}" data-todo="${escapeHTML(String(todo.id))}" onclick="toggleProjectTodo(this.dataset.project,this.dataset.todo,${isDone ? 'false' : 'true'})">${escapeHTML(toggleLabel)}</button>` : ''}${canManage ? `<button class="btn btn-icon project-todo-delete" type="button" data-project="${escapeHTML(String(project.id))}" data-todo="${escapeHTML(String(todo.id))}" onclick="deleteProjectTodo(this.dataset.project,this.dataset.todo)" title="${projectText('remove')}" aria-label="${projectText('remove')}"><i data-lucide="trash-2"></i></button>` : ''}</div>
         </article>`;
     }).join('');
 }
@@ -20163,16 +20180,20 @@ function projectAttachmentList(attachments, canManage) {
 }
 
 async function fetchAssignedProjectTodoContext(projectId, todoId = null) {
+    const epoch = viewSessionEpoch;
     const cached = window.assignedProjectTodoContext;
     if (cached?.projectId === projectId && (!todoId || cached?.todoId === todoId) && cached?.items?.length) return cached;
     const result = await db.fetchAssignedProjectTodoContext(projectId, todoId);
+    if (epoch !== viewSessionEpoch) return null;
     const context = result.success ? { projectId, todoId, items: result.data } : null;
     window.assignedProjectTodoContext = context;
     return context;
 }
 
 async function openAssignedProjectTodoDetail(projectId, todoId = null) {
+    const epoch = viewSessionEpoch;
     const context = await fetchAssignedProjectTodoContext(projectId, todoId);
+    if (epoch !== viewSessionEpoch) return false;
     if (!context?.items?.length) {
         showToast(projectText('todoUnavailable'), 'warning');
         return false;
@@ -20181,7 +20202,8 @@ async function openAssignedProjectTodoDetail(projectId, todoId = null) {
     const profileDirectory = new Map((window.projectManagerProfiles || []).map(profile => [profile.id, profile]));
     if (currentUserProfile?.id) profileDirectory.set(currentUserProfile.id, currentUserProfile);
     window.projectManagerProfiles = [...profileDirectory.values()];
-    const project = { id: projectId, project_name: context.items[0].project_name };
+    if (context.items.some(item => String(item.project_id) !== String(projectId))) return false;
+    const project = { id: context.items[0].project_id, project_name: context.items[0].project_name };
     const todos = context.items.map(item => ({
         id: item.todo_id,
         project_id: item.project_id,
@@ -20243,7 +20265,8 @@ window.openProjectTodoNotification = async function (projectId, todoId, options 
 };
 
 window.openProjectDetail = async function (id) {
-    if (!id) return false;
+    if (typeof id !== 'string' || !/^[A-Za-z0-9_-]+$/.test(id)) return false;
+    const epoch = viewSessionEpoch;
     const preAuthorized = window.preAuthorizedProjectDetail;
     const usePreAuthorized = preAuthorized?.userId === currentUser?.id
         && preAuthorized?.projectId === String(id)
@@ -20252,6 +20275,7 @@ window.openProjectDetail = async function (id) {
     const detailResult = usePreAuthorized
         ? { success: true, data: preAuthorized.data }
         : await db.fetchProjectDetails(id);
+    if (epoch !== viewSessionEpoch) return false;
     if (!detailResult?.success || !detailResult.data?.project || String(detailResult.data.project.id) !== String(id)) {
         // Preserve the existing To-Do-only path for assignees who are not
         // Project members. That helper performs its own secure assignment
@@ -20270,6 +20294,7 @@ window.openProjectDetail = async function (id) {
         canCurrentUserUseCRM(),
         db.fetchProjectOperationalSummary(id)
     ]);
+    if (epoch !== viewSessionEpoch || window.activeProjectDetailId !== id) return false;
     const operationalSummary = operationalSummaryResult?.success && hasProjectOperationalSummary(operationalSummaryResult.data)
         ? operationalSummaryResult.data
         : null;
