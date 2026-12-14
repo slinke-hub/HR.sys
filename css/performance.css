@@ -1,0 +1,95 @@
+#performanceCenter, #pfDialog {
+  color:var(--text-primary); font-size:.92rem; line-height:1.5; overflow-wrap:anywhere;
+}
+#performanceCenter { container-type:inline-size; min-width:0; padding-bottom:calc(5rem + env(safe-area-inset-bottom)) }
+.pf-head, .pf-actions, .pf-tools, .pf-panel nav { display:flex; flex-wrap:wrap; gap:.65rem; align-items:center }
+.pf-head { justify-content:space-between }
+.pf-head h2 { font-size:1.4rem; line-height:1.35; margin:0; font-weight:700 }
+.pf-head span, .pf-stats span, .pf-message, #pfReport p, :is(#performanceCenter,#pfDialog) small { color:var(--text-secondary); font-size:.86rem }
+.pf-btn, #performanceCenter :is(input,select), #pfDialog :is(input:not([type=checkbox]),select,textarea) {
+  min-width:0; max-width:100%; min-height:42px; font:inherit; font-size:.88rem; padding:.55rem .9rem; border-radius:.75rem;
+  background:var(--bg-surface); color:var(--text-primary); border:1px solid var(--border-default)
+}
+#pfPerson { max-width:min(17rem,70vw) }
+.pf-btn { cursor:pointer; font-weight:600; scroll-margin-block:6rem }
+:is(#performanceCenter,#pfDialog) .pf-btn.pf-primary {
+  background:var(--action-primary-bg); border-color:transparent; color:var(--action-primary-text)!important;
+}
+#pfDialog .pf-btn:disabled { cursor:default; color:var(--text-secondary)!important; background:var(--bg-subtle)!important }
+.pf-btn:hover, .pf-stats button:hover { border-color:var(--brand-primary); color:var(--brand-primary) }
+:is(#performanceCenter,#pfDialog) :focus-visible { outline:2px solid var(--brand-primary); outline-offset:2px }
+.pf-stats { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,12rem),1fr)); gap:1rem; margin:1.25rem 0 }
+.pf-stats button { display:grid; gap:.5rem; min-width:0; text-align:start; background:var(--bg-surface); color:var(--text-primary);
+  border:1px solid var(--border-default); border-radius:1.1rem; padding:1.2rem; cursor:pointer; font:inherit }
+.pf-stats button[aria-pressed=true] { border-color:var(--brand-primary); background:var(--brand-primary-soft) }
+.pf-stats strong { font-size:1.6rem; font-variant-numeric:tabular-nums }
+.pf-stats button > * { min-width:0; white-space:normal; overflow-wrap:anywhere }
+#performanceCenter .pf-stats button, #performanceCenter .pf-panel nav button { white-space:normal }
+#performanceCenter progress { display:block; width:100%; height:7px; margin:.35rem 0; border:0; border-radius:7px;
+  background:var(--border-default); accent-color:var(--brand-primary); overflow:hidden }
+#performanceCenter progress::-webkit-progress-bar { background:var(--border-default) }
+#performanceCenter progress::-webkit-progress-value { background:var(--brand-primary); border-radius:7px }
+.pf-panel, #pfDialog { background:var(--bg-surface); border:1px solid var(--border-default); border-radius:1.1rem; padding:clamp(.85rem,2vw,1.45rem) }
+.pf-panel nav { gap:.35rem; border-bottom:1px solid var(--border-default); margin-bottom:1.1rem }
+.pf-panel nav button { min-height:42px; font:inherit; font-weight:600; background:transparent; cursor:pointer;
+  padding:.65rem .95rem; color:var(--text-secondary); border:0; border-bottom:3px solid transparent }
+.pf-panel nav [aria-pressed=true] { border-color:var(--brand-primary); color:var(--brand-primary) }
+.pf-tools { margin-bottom:1rem }
+.pf-tools input { flex:1 1 12rem }
+.pf-message { background:var(--bg-subtle); border-radius:.7rem; padding:1rem; margin-block:.7rem }
+.pf-list article { display:grid; align-items:center; gap:1.25rem; grid-template-columns:1.5fr 1fr 1fr 7rem;
+  padding:1.15rem .2rem; border-top:1px solid var(--border-default) }
+.pf-list article:first-child { border:0 }
+.pf-list small { display:block; margin-top:.3rem }
+.pf-tag { display:inline-block; padding:.3rem .65rem; border-radius:.6rem; font-weight:600; font-size:.8rem; background:var(--bg-subtle) }
+.pf-tag:is(.pf-COMPLETED,.pf-ACKNOWLEDGED) { color:#136441; background:#dbf6e8 }
+.pf-tag.pf-OVERDUE { background:var(--danger-soft); color:var(--danger) }
+.pf-tag:is(.pf-ACTIVE,.pf-IN_PROGRESS,.pf-PUBLISHED) { background:var(--brand-primary-soft); color:var(--brand-primary) }
+.pf-value { font-size:.87rem; font-variant-numeric:tabular-nums }
+#pfReport table { width:100%; border-collapse:collapse; font-variant-numeric:tabular-nums }
+#pfReport p { margin-block:1rem }
+#pfReport :is(td,th) { border-bottom:1px solid var(--border-default); text-align:start; padding:.85rem .5rem; white-space:normal }
+#pfDialog { position:fixed; margin:auto; width:min(31rem,94vw); max-height:90dvh; overflow:auto; box-shadow:0 18px 80px #0003 }
+#pfDialog::backdrop { background:#0b162b88 }
+#pfDialog > p { margin-top:.4rem }
+#pfDialog form { display:grid; grid-template-columns:minmax(0,1fr); gap:.9rem; margin-top:1rem }
+#pfDialog label { display:grid; gap:.35rem; min-width:0 }
+#pfDialog label > :is(input:not([type=checkbox]),select,textarea) { width:100% }
+#pfDialog .pf-check { display:flex; align-items:center; gap:.6rem; font-size:.87rem }
+#pfDialog input[type=checkbox] { width:1.2rem; height:1.2rem; flex:none; accent-color:var(--brand-primary) }
+#pfDialog textarea { width:100%; resize:vertical }
+#pfDialog .pf-pair { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:.7rem }
+#pfDialog .pf-actions button { flex:1 }
+.pf-detail p { white-space:pre-wrap }
+#pfError { color:var(--danger) }
+#pfError:empty { display:none }
+@container (max-width:760px) {
+  .pf-head .pf-actions:has(#pfPerson) { width:100% }
+  #performanceCenter #pfPerson { min-width:0; flex:1 }
+  .pf-stats { grid-template-columns:repeat(auto-fit,minmax(min(100%,5rem),1fr)); gap:.4rem; margin:1rem 0 }
+  .pf-stats button { grid-template-rows:1fr auto auto 1fr; padding:.65rem; gap:.25rem; align-items:start }
+  .pf-stats strong { font-size:1.05rem }
+  #performanceCenter .pf-stats :is(span,small) { font-size:.77rem }
+  .pf-panel nav { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)) }
+  .pf-panel nav button { padding:.45rem .2rem; font-size:.82rem; min-width:0 }
+  .pf-tools { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:.5rem }
+  .pf-tools input { grid-column:1 / -1 }
+  .pf-list article { grid-template-columns:minmax(0,1fr) minmax(0,.85fr); gap:.85rem }
+  .pf-list article > div:nth-child(2) { text-align:end }
+  #pfReport :is(table,tbody) { display:block }
+  #pfReport thead { position:absolute; clip-path:inset(50%); width:1px; height:1px; overflow:hidden }
+  #pfReport tr { display:block; border-top:1px solid var(--border-default); padding:.6rem 0 }
+  #pfReport tr td { display:flex; justify-content:space-between; gap:1rem; padding:.3rem 0; border:0 }
+  #pfReport td::before { content:attr(data-label); color:var(--text-secondary) }
+}
+@container (max-width:345px) {
+  .pf-stats { grid-template-columns:1fr }
+  .pf-stats button { grid-template-columns:minmax(0,1fr) auto; grid-template-rows:auto auto; align-items:center; column-gap:.75rem; padding:.55rem .7rem }
+  .pf-stats strong { font-size:.93rem; text-align:end }
+  .pf-stats small { text-align:end }
+}
+@container (max-width:290px) {
+  .pf-tools { grid-template-columns:minmax(0,1fr) }
+  .pf-list article { grid-template-columns:minmax(0,1fr) }
+  .pf-list article > div:nth-child(2) { text-align:start }
+}

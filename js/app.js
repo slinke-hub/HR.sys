@@ -13,6 +13,7 @@ function clearSessionViewState() {
     window.resetLeaveSession?.();
     window.resetPayrollSession?.();
     window.resetDocumentsSession?.();
+    window.resetPerformanceSession?.();
     window.closeEmployeeDetailsCard?.();
     window.currentAdminUsers = [];
     window.stopEmployeesRadar?.();
@@ -7123,226 +7124,7 @@ window.handleAssignManager = async function (id, managerId) {
     }
 }
 
-// Render Performance
-async function renderPerformance() {
-    const goals = await db.fetchGoals(currentUserRole === 'ADMIN' ? null : currentUser.id);
-    const isManager = currentUserRole === 'ADMIN' || (currentUserRole === 'MANAGER' || currentUserRole === 'SUPERVISOR') || currentUserRole === 'SUPERVISOR';
-    return `
-        <div class="page-header fade-in-up">
-            <div>
-                <h1 class="page-title">${t('nav_performance')}</h1>
-                <p class="page-subtitle">${t('perf_sub')}</p>
-            </div>
-            ${isManager ? `
-            <button class="btn btn-primary" id="generatePerfBtn" onclick="generatePerformanceReport()">
-                <i data-lucide="bar-chart-2"></i> Generate Performance Report
-            </button>` : ''}
-        </div>
-
-        <!-- Performance Report Panel (hidden until generated) -->
-        <div id="perfReportSection" style="display:none; margin-bottom: 1.5rem;">
-            <div class="card fade-in-up">
-                <div class="card-title" style="display:flex; justify-content:space-between; align-items:center;">
-                    <span><i data-lucide="award" style="margin-right:8px; width:20px; height:20px; vertical-align:middle; color:var(--color-accent);"></i>${t('ui_employee_performance_report')}</span>
-                    <div style="display:flex; align-items:center; gap: 1rem;">
-                        <span id="perfReportDate" style="font-size:0.8rem; font-weight:400; color:var(--color-text-secondary);"></span>
-                        <button class="btn btn-primary" onclick="printPerformanceReport()" title="Print Report" style="display:flex; align-items:center; gap:0.4rem; padding: 0.35rem 0.85rem; font-size:0.8rem;">
-                            <i data-lucide="printer" style="width: 14px; height: 14px;"></i> Print
-                        </button>
-                    </div>
-                </div>
-                <div id="perfReportBody"></div>
-            </div>
-        </div>
-
-        <div class="card fade-in-up">
-            <div class="card-title">${t('perf_my_goals')}</div>
-            <div class="table-responsive">
-                <table class="data-table">
-                    <thead><tr><th>${t('perf_title_th')}</th><th>${t('perf_due_date')}</th><th>${t('req_status')}</th><th>${t('perf_rating')}</th></tr></thead>
-                    <tbody>
-                        ${goals.length === 0 ? `<tr><td colspan="4">${t('perf_no_goals')}</td></tr>` : goals.map(g => `
-                            <tr>
-                                <td>${g.title}</td>
-                                <td>${new Date(g.due_date).toLocaleDateString()}</td>
-                                <td><span class="status-badge ${g.status === 'DONE' ? 'success' : 'warning'}">${g.status}</span></td>
-                                <td>${g.rating || '-'} / 5</td>
-                            </tr>
-                        `).join('')}
-                    </tbody>
-                </table>
-            </div>
-        </div>
-    `;
-}
-
-window.generatePerformanceReport = async function () {
-    const btn = document.getElementById('generatePerfBtn');
-    if (btn) { btn.disabled = true; btn.innerHTML = '<span class="spinner-sm" style="margin-right: 0.5rem;"></span> Generating...'; }
-    if (window.lucide) window.lucide.createIcons();
-
-    // Fetch tasks and full Employee Directory in parallel
-    const [tasks, directoryUsers] = await Promise.all([
-        db.fetchTasksWithProfiles(),
-        db.fetchUsers()
-    ]);
-
-    // Build a fast id→profile map from the Employee Directory
-    const dirUserMap = {};
-    directoryUsers.forEach(u => { dirUserMap[u.id] = u; });
-
-    // Group tasks by employee
-    const empMap = {};
-    tasks.forEach(task => {
-        if (!task.assignee_id) return;
-        const id = task.assignee_id;
-        if (!empMap[id]) {
-            // Authoritative source: Employee Directory profile
-            const profile = dirUserMap[id] || task.profiles || {};
-            const name = currentLang === 'ar'
-                ? (profile.display_name_ar || profile.full_name || 'Unknown')
-                : (profile.full_name || profile.display_name || 'Unknown');
-            const jobTitle = currentLang === 'ar'
-                ? (profile.job_title_ar || profile.job_title || '')
-                : (profile.job_title || '');
-            empMap[id] = {
-                id,
-                name,
-                job_title: jobTitle,
-                total: 0,
-                done: 0,
-                inProgress: 0,
-                overdue: 0
-            };
-        }
-        empMap[id].total++;
-        if (task.status === 'DONE') empMap[id].done++;
-        else if (task.status === 'IN_PROGRESS') empMap[id].inProgress++;
-        // Check overdue: due_date in the past and not done
-        if (task.due_date && task.status !== 'DONE') {
-            const due = new Date(task.due_date);
-            if (due < new Date()) empMap[id].overdue++;
-        }
-    });
-
-    const employees = Object.values(empMap);
-    if (employees.length === 0) {
-        document.getElementById('perfReportBody').innerHTML = `<p style="color:var(--color-text-secondary); text-align:center; padding:2rem;">No task data available to generate a report.</p>`;
-        document.getElementById('perfReportSection').style.display = 'block';
-        if (btn) { btn.disabled = false; btn.innerHTML = '<i data-lucide="bar-chart-2"></i> Generate Performance Report'; if (window.lucide) window.lucide.createIcons(); }
-        return;
-    }
-
-    // Compute score: (done / total * 100) - (overdue * 5 penalty), clamped 0–100
-    employees.forEach(e => {
-        const completionRate = e.total > 0 ? (e.done / e.total) * 100 : 0;
-        const penalty = e.overdue * 5;
-        e.score = Math.max(0, Math.round(completionRate - penalty));
-        e.completionRate = Math.round(completionRate);
-    });
-
-    // Sort best to worst
-    employees.sort((a, b) => b.score - a.score);
-
-    const getRatingLabel = (score) => {
-        if (score >= 85) return { label: 'Excellent', cls: 'success' };
-        if (score >= 65) return { label: 'Good', cls: 'info' };
-        if (score >= 40) return { label: 'Average', cls: 'warning' };
-        return { label: 'Needs Improvement', cls: 'danger' };
-    };
-
-    // Medals are reserved for genuine target achievers, not rank alone.
-    // The existing Excellent threshold is the performance target (85/100).
-    const targetScore = 85;
-    const rows = employees.map((e, i) => {
-        const { label, cls } = getRatingLabel(e.score);
-        const rank = `#${i + 1}`;
-        const targetAchiever = e.score >= targetScore && i < 3;
-        const achieverLabel = currentLang === 'ar' ? 'حقق الهدف' : 'Target achieved';
-        const rankLabel = targetAchiever
-            ? `<span class="performance-target-achiever" role="img" aria-label="${achieverLabel}" title="${achieverLabel}"><i data-lucide="trophy" aria-hidden="true"></i></span> `
-            : '';
-        return `
-        <tr>
-            <td style="font-weight:600;">${rankLabel}${rank} ${escapeHTML(e.name)}</td>
-            <td style="color:var(--color-text-secondary); font-size:0.85rem;">${escapeHTML(e.job_title)}</td>
-            <td>${e.total}</td>
-            <td><span style="color:var(--color-success); font-weight:600;">${e.done}</span></td>
-            <td><span style="color:var(--color-danger);">${e.overdue}</span></td>
-            <td>
-                <div style="display:flex; align-items:center; gap:8px;">
-                    <div style="flex:1; background:var(--color-border); border-radius:999px; height:8px; overflow:hidden;">
-                        <div style="width:${e.completionRate}%; height:100%; background:${e.completionRate >= 70 ? 'var(--color-success)' : e.completionRate >= 40 ? 'var(--color-warning)' : 'var(--color-danger)'}; border-radius:999px; transition:width 0.8s ease;"></div>
-                    </div>
-                    <span style="font-size:0.8rem; min-width:38px;">${e.completionRate}%</span>
-                </div>
-            </td>
-            <td><span style="font-weight:700; font-size:1rem;">${e.score}</span><span style="color:var(--color-text-secondary); font-size:0.75rem;">/100</span></td>
-            <td><span class="status-badge ${cls}">${label}</span></td>
-        </tr>`;
-    }).join('');
-
-    document.getElementById('perfReportBody').innerHTML = `
-        <div style="overflow-x:auto;">
-            <table class="data-table">
-                <thead>
-                    <tr>
-                        <th>Employee</th>
-                        <th>${t('ui_role')}</th>
-                        <th>${t('ui_total_tasks')}</th>
-                        <th>${t('ui_completed')}</th>
-                        <th>${t('ui_overdue')}</th>
-                        <th style="min-width:160px;">${t('ui_completion_rate')}</th>
-                        <th>${t('ui_score')}</th>
-                        <th>${t('ui_rating')}</th>
-                    </tr>
-                </thead>
-                <tbody>${rows}</tbody>
-            </table>
-        </div>
-        <p style="font-size:0.75rem; color:var(--color-text-secondary); margin-top:1rem; padding-top:0.5rem; border-top:1px solid var(--color-border);">
-            <i data-lucide="info" style="width:13px;height:13px;vertical-align:middle;margin-right:4px;"></i>
-            ${taskDetailText('Score = Completion Rate − (Overdue Tasks × 5 penalty points). Clamped between 0 and 100.', 'النتيجة = معدل الإنجاز − (المهام المتأخرة × 5 نقاط جزائية). وتكون النتيجة بين 0 و100.')}
-        </p>`;
-
-    document.getElementById('perfReportDate').textContent = `Generated: ${new Date().toLocaleString()}`;
-    document.getElementById('perfReportSection').style.display = 'block';
-
-    if (btn) { btn.disabled = false; btn.innerHTML = '<i data-lucide="refresh-cw"></i> Regenerate Report'; }
-    if (window.lucide) window.lucide.createIcons();
-
-    // Smooth scroll to report
-    document.getElementById('perfReportSection').scrollIntoView({ behavior: 'smooth', block: 'start' });
-};
-
-window.printPerformanceReport = () => {
-    const reportBody = document.getElementById('perfReportBody');
-    if (!reportBody) return;
-
-    // Clone the node to clean it up for print without affecting the DOM
-    const printNode = reportBody.cloneNode(true);
-
-    // Remove lucide icons for cleaner print, or we can just rely on the print CSS to handle it
-    const printContents = `
-        <h2 style="color: #0000FF; margin-top: 0; text-align: center;">${t('ui_employee_performance_report')}</h2>
-        <p style="text-align: center; color: #666; margin-bottom: 30px;">
-            <small>Generated: ${new Date().toLocaleString()}</small>
-        </p>
-        ${printNode.innerHTML}
-        <br>
-        <p style="text-align: right; margin-top: 40px;"><small style="color: #666;">Printed on ${new Date().toLocaleString()}</small></p>
-    `;
-
-    window.printWithLetterhead(t('ui_employee_performance_report') || 'Employee Performance Report', printContents);
-};
-
-// Add spin keyframe if not already present
-if (!document.getElementById('perfSpinStyle')) {
-    const s = document.createElement('style');
-    s.id = 'perfSpinStyle';
-    s.textContent = '@keyframes spin { to { transform: rotate(360deg); } }';
-    document.head.appendChild(s);
-}
+// Performance, appraisal and learning routes share js/performance.js.
 
 // Render Documents
 window.handleDocSubmit = async function (e) {
@@ -13616,6 +13398,7 @@ window.switchTransTab = function (tabId, btn) {
 window.viewHTMLCache = window.viewHTMLCache || {};
 
 const uncachedRequestViews = new Set(['leave','leave_calculator','requests','approvals','archived']);
+const performanceViews = new Set(['performance','appraisals_beta','lms_beta']);
 window.renderView = async function (viewId, isBack = false) {
     const renderSessionEpoch = viewSessionEpoch;
     if (!viewId) return;
@@ -13635,6 +13418,10 @@ window.renderView = async function (viewId, isBack = false) {
     document.body.classList.remove('crm-dashboard-active');
     if (currentView === 'employees' || viewId === 'employees') window.currentAdminUsers = [];
     if (currentView === 'time' && viewId !== 'time') attendanceLog.clear();
+    if (performanceViews.has(currentView) || performanceViews.has(viewId)) {
+        window.resetPerformanceSession?.();
+        for (const page of performanceViews) delete window.viewHTMLCache[page];
+    }
     if (currentView === 'documents' || viewId === 'documents') {
         window.resetDocumentsSession?.();
         delete window.viewHTMLCache.documents;
@@ -13743,7 +13530,12 @@ window.renderView = async function (viewId, isBack = false) {
             case 'archived_contracts': content = await renderArchivedContracts(); break;
             case 'schedule': content = await renderSchedule(); break;
             case 'notifications': content = await renderNotifications(); break;
-            case 'performance': content = await renderPerformance(); break;
+            case 'performance':
+            case 'lms_beta':
+            case 'appraisals_beta':
+                content = await performanceCenter.render(viewId);
+                if (!content) return;
+                break;
             case 'documents':
                 content = await renderDocuments();
                 if (!content) return;
@@ -13772,8 +13564,6 @@ window.renderView = async function (viewId, isBack = false) {
             case 'whatsapp_inbox': content = await window.renderWhatsAppInbox(); break;
             case 'hr_suite_beta': content = await window.renderHrSuiteBeta(); break;
             case 'ats_beta': content = window.renderAtsBeta(); break;
-            case 'lms_beta': content = window.renderLmsBeta(); break;
-            case 'appraisals_beta': content = window.renderAppraisalsBeta(); break;
             case 'surveys_beta': content = window.renderSurveysBeta(); break;
             case 'shifts_beta': content = window.renderShiftsBeta(); break;
             case 'expenses_beta': content = window.renderExpensesBeta(); break;
@@ -13806,7 +13596,7 @@ window.renderView = async function (viewId, isBack = false) {
             window.closeMobileNavigation({ restoreFocus: false });
         }
         console.log("renderView: updating viewContainer.innerHTML for", viewId);
-        if (!['employees','profile','time','payroll','documents'].includes(viewId) && !uncachedRequestViews.has(viewId)) window.viewHTMLCache[viewId] = content;
+        if (!['employees','profile','time','payroll','documents'].includes(viewId) && !uncachedRequestViews.has(viewId) && !performanceViews.has(viewId)) window.viewHTMLCache[viewId] = content;
         // Always update the view with the fresh content!
         viewContainer.innerHTML = content;
         applyFeatureAccessControls(viewContainer);
@@ -13839,7 +13629,7 @@ window.renderView = async function (viewId, isBack = false) {
         console.log("renderView: done updating DOM.");
     } else {
         console.log("renderView: skipped DOM update because currentView changed.");
-        if (!['employees','profile','time','payroll','documents'].includes(viewId) && !uncachedRequestViews.has(viewId)) window.viewHTMLCache[viewId] = content;
+        if (!['employees','profile','time','payroll','documents'].includes(viewId) && !uncachedRequestViews.has(viewId) && !performanceViews.has(viewId)) window.viewHTMLCache[viewId] = content;
     }
 
     // Show Back only when the app has an in-app parent or the current URL is
@@ -20683,7 +20473,7 @@ document.addEventListener('keydown', function (event) {
 const pageFilterSelector = 'table.data-table tbody tr, .card, .task-card, .list-group-item, .project-card, .client-card';
 function getPageFilterItems() {
     const root = document.getElementById('viewContainer');
-    if (root?.querySelector('.people-directory, #attendanceWorkspace, #leaveWorkspace, #payrollWorkspace, #docCenter, .lv-report, #myRequests')) return [];
+    if (root?.querySelector('.people-directory, #attendanceWorkspace, #leaveWorkspace, #payrollWorkspace, #docCenter, #performanceCenter, .lv-report, #myRequests')) return [];
     return [...(root?.querySelectorAll(pageFilterSelector) || [])].filter(item => {
         if (item.tagName === 'TR' && item.cells.length === 1 && item.cells[0].colSpan > 1) return false;
         return !item.querySelector(pageFilterSelector) && item.getClientRects().length > 0;

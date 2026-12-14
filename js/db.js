@@ -1527,33 +1527,60 @@ const db = {
     // ==========================================
     // PERFORMANCE GOALS
     // ==========================================
-    async fetchGoals(employeeId = null) {
-        if (!supabaseClient) return [];
-        try {
-            let query = supabaseClient.from('performance_goals').select('*').order('created_at', { ascending: false });
-            if (employeeId) {
-                query = query.eq('employee_id', employeeId);
+    // Page-specific projections keep draft feedback, task contents and private
+    // directory details out of unrelated views. RLS is still authoritative.
+    async fetchPerformanceRows(kind, employeeIds, scope) {
+        if (!supabaseClient || !Array.isArray(employeeIds) || !employeeIds.length) return null;
+        if (kind==='people' && (employeeIds.length!==1 || !['company','team'].includes(scope))) return null;
+        const sources = {
+            people:['profiles','id,full_name,emp_index,manager_id',',display_name_ar'],
+            goals:['performance_goals','id,employee_id,title,description,due_date,status,rating,created_at',
+                ',target_value,current_value,metric_unit,revision'],
+            reviews:['performance_reviews','id,employee_id,reviewer_id,review_period,rating,status,comments,created_at,employee_feedback,published_at,acknowledged_at,revision'],
+            learning:['employee_training','id,employee_id,activity_title,learning_plan,required_training,due_date,status,completion_date,created_at,revision,training_courses(title,is_mandatory)'],
+            tasks:['tasks','id,assignee_id,due_date,status']
+        };
+        if (!Object.hasOwn(sources,kind)) return null;
+        const [table,fields,extra=''] = sources[kind];
+        const read = async columns=>{
+            const data = [];
+            for (let i=0; i<employeeIds.length; i+=75) {
+                const group=employeeIds.slice(i,i+75);
+                let offset=0;
+                for (;;) {
+                    let query=supabaseClient.from(table).select(columns,{count:'exact'});
+                    if (kind==='people') {
+                        query=query.eq('is_active',true);
+                        if (scope==='team') query=query.or(`id.eq.${group[0]},manager_id.eq.${group[0]}`);
+                    } else query=query.in(kind==='tasks'?'assignee_id':'employee_id',group);
+                    const page=await query.order('id').range(offset,offset+249);
+                    if (page.error) throw page.error;
+                    if (!Array.isArray(page.data) || !Number.isInteger(page.count)) return null;
+                    data.push(...page.data);
+                    offset+=page.data.length;
+                    if (offset===page.count) break;
+                    if (!page.data.length || offset>page.count) return null;
+                }
             }
-            const { data, error } = await query;
-            if (error) throw error;
-            return (Array.isArray(data) ? data.map(applyI18nGetters) : applyI18nGetters(data));
+            return data;
+        };
+        try {
+            return {rows:await read(fields+extra),legacy:false};
         } catch (error) {
-            console.error("fetchGoals Error:", error);
-            return [];
+            if (extra && ['42703','PGRST204'].includes(error?.code)) {
+                try { return {rows:await read(fields),legacy:kind==='goals'}; } catch { return null; }
+            }
+            return null;
         }
     },
-    async createGoal(employeeId, title, description, dueDate) {
-        if (!supabaseClient) return { success: false };
+    async savePerformanceAction(action,employeeId,details) {
+        if (!supabaseClient || !employeeId) return false;
         try {
-            const { error } = await supabaseClient
-                .from('performance_goals')
-                .insert([{ employee_id: employeeId, title, description, due_date: dueDate }]);
-            if (error) throw error;
-            return { success: true };
-        } catch (error) {
-            console.error("createGoal Error:", error);
-            return { success: false, error };
-        }
+            const {data,error} = await supabaseClient.rpc('record_performance_action',{
+                p_action:action,p_employee:employeeId,p_data:details
+            });
+            return !error && typeof data==='string' && !!data;
+        } catch { return false; }
     },
     // ==========================================
     // DOCUMENT REQUESTS
