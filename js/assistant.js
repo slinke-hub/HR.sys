@@ -38,6 +38,7 @@ window.hrAssistant = (() => {
         if (!session) return;
         const {dialog,input}=session;
         session.pending?.abort();
+        window.removeEventListener('resize',positionDialog);
         session=null;
         input.value='';
         dialog.close();
@@ -294,6 +295,14 @@ window.hrAssistant = (() => {
         else choices(s,item,suggestions(s),locale);
         finish(s);
     }
+    // The top bar can place the launcher on either side regardless of text direction.
+    function positionDialog() {
+        if (!session) return;
+        const rect=trigger.getBoundingClientRect();
+        const dialog=session.dialog;
+        dialog.dataset.side=rect.left+rect.width/2 < document.documentElement.clientWidth/2 ? 'left' : 'right';
+        dialog.style.setProperty('--ha-launcher-bottom',Math.ceil(rect.bottom)+'px');
+    }
     function open() {
         if (!available()||session) return;
         const L=(en,ar)=>label(lang(),en,ar);
@@ -329,6 +338,8 @@ window.hrAssistant = (() => {
         dialog.addEventListener('close',()=>close(s));
         document.body.append(dialog);
         welcome(s);
+        positionDialog();
+        window.addEventListener('resize',positionDialog);
         dialog.showModal();
         input.focus({preventScroll:true});
     }

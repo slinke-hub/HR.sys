@@ -56,7 +56,27 @@ async function setup(page,lang,width,role='EMPLOYEE'){
             await page.$eval(input,(el,v)=>{el.value=v;el.form.requestSubmit();},value);
         };
         const last=()=>page.$eval('.ha-log > :last-child',el=>el.innerText);
+        const checkPosition=async()=>{
+            const layout=await page.evaluate(()=>{
+                const icon=document.querySelector('#hrAssistantButton').getBoundingClientRect();
+                const panel=document.querySelector('#hrAssistant');
+                const rect=panel.getBoundingClientRect();
+                const css=getComputedStyle(panel);
+                return {
+                    iconLeft:icon.left+icon.width/2 < document.documentElement.clientWidth/2,
+                    panelLeft:rect.left < document.documentElement.clientWidth-rect.right,
+                    inside:rect.top>=0 && rect.bottom<=innerHeight+1 && rect.left>=0 && rect.right<=innerWidth+1,
+                    ring:css.backgroundImage.includes('conic-gradient') && css.borderTopWidth==='2px',
+                    motion:css.animationName,
+                    reduced:matchMedia('(prefers-reduced-motion: reduce)').matches
+                };
+            });
+            assert.equal(layout.panelLeft,layout.iconLeft,'Assistant must open on the same physical side as its icon');
+            assert.ok(layout.inside && layout.ring, JSON.stringify(layout));
+            assert.equal(layout.motion,layout.reduced?'none':'ha-ring-sweep');
+        };
         const capture=async name=>{
+            await checkPosition();
             if(process.env.ASSISTANT_SCREENSHOTS) {
                 fs.mkdirSync(path.join(root,'outputs'),{recursive:true});
                 await page.screenshot({path:path.join(root,'outputs','assistant-'+name+'.png')});
@@ -80,6 +100,10 @@ async function setup(page,lang,width,role='EMPLOYEE'){
         await open();
         assert.equal(await page.evaluate(()=>document.activeElement.tagName),'INPUT');
         await capture('welcome');
+        await page.setViewport({width:390,height:820});
+        await capture('mobile-en');
+        await page.setViewport({width:1280,height:900});
+        await checkPosition();
         await page.click('.ha-more');
         assert.equal(await page.$('[data-topic="recruit"],[data-topic="controls"],[data-topic="payslip"]'),null);
         await page.click('[data-topic="annual"]');
@@ -111,6 +135,11 @@ async function setup(page,lang,width,role='EMPLOYEE'){
         await ask('where can I clock in');
         await page.click('.ha-link');
         assert.deepEqual(await page.evaluate(()=>visits),['time']);
+        await page.emulateMediaFeatures([{name:'prefers-reduced-motion',value:'reduce'}]);
+        await setup(page,'ar',1280);
+        await open();
+        await capture('desktop-ar');
+        await page.keyboard.press('Escape');
         await setup(page,'ar',390);
         await open();
         await ask('كم باقي لي من الإجازة السنوية؟');
