@@ -52,6 +52,7 @@
     <link rel="stylesheet" href="css/people.css?v=2026121403">
     <link rel="stylesheet" href="css/attendance.css?v=2026121404">
     <link rel="stylesheet" href="css/leave.css?v=2026121405">
+    <link rel="stylesheet" href="css/payroll.css?v=2026121406">
     <style>
         @media (hover: none) and (pointer: coarse) {
             [draggable="true"] {
@@ -67,7 +68,6 @@
     <!-- payroll-modal-color-fix -->
     <style>
         #successModal .modal-content *,
-        #payrollProcessingModal .modal-content *,
         #payrollLogSalesModal .modal-content *,
         #payrollLogAbsenceModal .modal-content *,
         #payrollNewLoanModal .modal-content * {
@@ -802,16 +802,6 @@
     </div>
 
     
-    <!-- Payroll Processing Modal -->
-    <div class="modal" id="payrollProcessingModal">
-        <div class="modal-content" style="max-width: 400px; text-align: center">
-            <div class="modal-body" style="padding: 2.5rem 1.5rem;">
-                <div class="spinner" style="margin: 0 auto 1.5rem; border-left-color: var(--color-primary); width: 48px; height: 48px;"></div>
-                <h3 style="margin-bottom: 0.5rem;" data-i18n="ui_payroll_engine">Payroll Engine</h3>
-                <p class="text-secondary" style="font-size: 1.1rem;" id="payrollProcessingMessage" data-i18n="ui_running_calculations">Running calculations...</p>
-            </div>
-        </div>
-    </div>
 
     <!-- Delete User Modal -->
     <div class="modal" id="deleteUserModal">
@@ -862,16 +852,6 @@
     
 
     
-    <!-- Payroll Processing Modal -->
-    <div class="modal" id="payrollProcessingModal">
-        <div class="modal-content" style="max-width: 400px; text-align: center">
-            <div class="modal-body" style="padding: 2.5rem 1.5rem;">
-                <div class="spinner" style="margin: 0 auto 1.5rem; border-left-color: var(--color-primary); width: 48px; height: 48px;"></div>
-                <h3 style="margin-bottom: 0.5rem;" data-i18n="ui_payroll_engine">Payroll Engine</h3>
-                <p class="text-secondary" style="font-size: 1.1rem;" id="payrollProcessingMessage" data-i18n="ui_running_calculations">Running calculations...</p>
-            </div>
-        </div>
-    </div>
 
     <!-- Delete User Modal -->
     <div class="modal" id="deleteUserModal">
@@ -1662,18 +1642,18 @@
     <script defer src="js/document-ocr.js?v=2026091503"></script>
     <script defer src="js/runtime-config-resolver.js?v=2026100201"></script>
     <script defer src="runtime-config.js"></script>
-    <script defer src="js/db.js?v=2026121405"></script>
+    <script defer src="js/db.js?v=2026121406"></script>
     <script defer src="js/shared-services.js?v=2026121201"></script>
     <script defer src="js/data.js?v=2026121404"></script>
     <script defer src="js/contract.js?v=2026121317"></script>
-    <script defer src="js/payroll.js?v=2026121317"></script>
+    <script defer src="js/payroll.js?v=2026121406"></script>
     <script defer src="js/crm-dashboard.bundle.js?v=2026121314"></script>
     <script defer src="js/hr-suite-beta.js?v=2026090901"></script>
     <script defer src="js/enterprise-beta.js"></script>
     <script defer src="js/whatsapp-inbox.js?v=2026121317"></script>
     <script defer src="js/attendance.js?v=2026121404"></script>
     <script defer src="js/leave.js?v=2026121405"></script>
-    <script defer src="js/app.js?v=2026121405"></script>
+    <script defer src="js/app.js?v=2026121406"></script>
 
     <!-- Payroll Log Sales Modal -->
     <div class="modal" id="payrollLogSalesModal">

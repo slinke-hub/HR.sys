@@ -11,6 +11,7 @@ function clearSessionViewState() {
     viewSessionEpoch += 1;
     window.resetAttendanceSession?.();
     window.resetLeaveSession?.();
+    window.resetPayrollSession?.();
     window.closeEmployeeDetailsCard?.();
     window.currentAdminUsers = [];
     window.stopEmployeesRadar?.();
@@ -5996,23 +5997,7 @@ function initCharts() {
 // ==========================================
 // PAYROLL
 // ==========================================
-window.handleViewPayslip = function (month, netPay) {
-    const modal = document.getElementById('viewPayslipModal');
-    if (!modal) {
-        window.showAppMessageModal(`SAP Detailed Payslip for ${month}\n------------------------\nBase Salary: $${(netPay * 0.8).toFixed(2)}\nAllowances: $${(netPay * 0.2).toFixed(2)}\n\nNet Pay: $${netPay.toFixed(2)}`);
-        return;
-    }
-
-    document.getElementById('payslipModalMonth').textContent = `SAP Detailed Payslip for ${month}`;
-    document.getElementById('payslipModalBase').textContent = `$${(netPay * 0.8).toFixed(2)}`;
-    document.getElementById('payslipModalAllowances').textContent = `$${(netPay * 0.2).toFixed(2)}`;
-    document.getElementById('payslipModalNet').textContent = `$${netPay.toFixed(2)}`;
-
-    modal.classList.add('active');
-    if (window.lucide) window.lucide.createIcons();
-}
-
-// Render Payroll
+// Payslip details are rendered from stored amounts in payroll.js.
 
 
 // Render Admin Hub
@@ -13680,6 +13665,10 @@ window.renderView = async function (viewId, isBack = false) {
     document.body.classList.remove('crm-dashboard-active');
     if (currentView === 'employees' || viewId === 'employees') window.currentAdminUsers = [];
     if (currentView === 'time' && viewId !== 'time') attendanceLog.clear();
+    if (currentView === 'payroll' || viewId === 'payroll') {
+        window.resetPayrollSession?.();
+        delete window.viewHTMLCache.payroll;
+    }
     if (uncachedRequestViews.has(currentView) && currentView !== viewId) window.resetLeaveSession();
     if (uncachedRequestViews.has(viewId)) delete window.viewHTMLCache[viewId];
     if (currentView === 'time' || currentView === 'dashboard') {
@@ -13765,7 +13754,10 @@ window.renderView = async function (viewId, isBack = false) {
             case 'leave_calculator': content = await renderLeaveCalculator(); break;
             case 'requests': content = String(currentUserRole || '').toUpperCase() === 'EMPLOYEE' ? await renderMyRequestStatuses() : await renderEmployeeRequestsWithApprovalHistory(); break;
             case 'archived': content = await renderArchivedRequests(); break;
-            case 'payroll': content = await renderPayrollModule(); break;
+            case 'payroll':
+                content = await renderPayrollModule();
+                if (!content) return;
+                break;
             case 'expenses': content = await renderExpenses(); break;
             case 'analytics': content = await renderAnalytics(); break;
             case 'admin': content = await renderAdmin(); break;
@@ -13837,7 +13829,7 @@ window.renderView = async function (viewId, isBack = false) {
             window.closeMobileNavigation({ restoreFocus: false });
         }
         console.log("renderView: updating viewContainer.innerHTML for", viewId);
-        if (viewId !== 'employees' && viewId !== 'profile' && viewId !== 'time' && !uncachedRequestViews.has(viewId)) window.viewHTMLCache[viewId] = content;
+        if (!['employees','profile','time','payroll'].includes(viewId) && !uncachedRequestViews.has(viewId)) window.viewHTMLCache[viewId] = content;
         // Always update the view with the fresh content!
         viewContainer.innerHTML = content;
         applyFeatureAccessControls(viewContainer);
@@ -13870,7 +13862,7 @@ window.renderView = async function (viewId, isBack = false) {
         console.log("renderView: done updating DOM.");
     } else {
         console.log("renderView: skipped DOM update because currentView changed.");
-        if (viewId !== 'employees' && viewId !== 'profile' && viewId !== 'time' && !uncachedRequestViews.has(viewId)) window.viewHTMLCache[viewId] = content;
+        if (!['employees','profile','time','payroll'].includes(viewId) && !uncachedRequestViews.has(viewId)) window.viewHTMLCache[viewId] = content;
     }
 
     // Show Back only when the app has an in-app parent or the current URL is
@@ -20714,7 +20706,7 @@ document.addEventListener('keydown', function (event) {
 const pageFilterSelector = 'table.data-table tbody tr, .card, .task-card, .list-group-item, .project-card, .client-card';
 function getPageFilterItems() {
     const root = document.getElementById('viewContainer');
-    if (root?.querySelector('.people-directory, #attendanceWorkspace, #leaveWorkspace, .lv-report, #myRequests')) return [];
+    if (root?.querySelector('.people-directory, #attendanceWorkspace, #leaveWorkspace, #payrollWorkspace, .lv-report, #myRequests')) return [];
     return [...(root?.querySelectorAll(pageFilterSelector) || [])].filter(item => {
         if (item.tagName === 'TR' && item.cells.length === 1 && item.cells[0].colSpan > 1) return false;
         return !item.querySelector(pageFilterSelector) && item.getClientRects().length > 0;

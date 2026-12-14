@@ -1,0 +1,69 @@
+#payrollWorkspace, #payrollSlip { color:var(--text-primary); font-size:.92rem; line-height:1.5; overflow-wrap:anywhere }
+#payrollWorkspace { container-type:inline-size; min-width:0 }
+#payrollWorkspace [hidden] { display:none!important }
+.pr-head, .pr-tools, .pr-tabs { display:flex; flex-wrap:wrap; align-items:center; gap:.65rem }
+.pr-head { justify-content:space-between }
+.pr-head h2 { font-size:1.38rem; margin:0; font-weight:700 }
+.pr-head span, .pr-note, .pr-table th, .pr-totals { color:var(--text-secondary); font-size:.86rem }
+.pr-head label { display:flex; align-items:center; flex-wrap:wrap; gap:.65rem }
+.pr-tabs { gap:.2rem; margin-top:1.2rem; border-bottom:1px solid var(--border-default) }
+.pr-tabs button, .pr-btn { border:1px solid var(--border-default); background:var(--bg-surface); color:var(--text-primary);
+  min-height:42px; font:inherit; font-weight:600; font-size:.86rem; padding:.55rem .95rem; border-radius:.7rem; cursor:pointer }
+.pr-tabs button { color:var(--text-secondary); background:transparent; border:0; border-radius:0; border-bottom:3px solid transparent }
+.pr-tabs [aria-pressed=true], .pr-tabs button:hover, .pr-btn:hover { border-color:var(--brand-primary); color:var(--brand-primary) }
+:is(#payrollWorkspace,#payrollSlip) .pr-btn.pr-primary {
+  background:var(--action-primary-bg); border-color:transparent; color:var(--action-primary-text)!important;
+  -webkit-text-fill-color:currentColor;
+}
+.pr-btn.pr-primary:hover { filter:brightness(.92) }
+#payrollWorkspace .pr-btn.pr-primary:disabled {
+  color:var(--text-secondary)!important; opacity:1; background:var(--bg-subtle)!important;
+}
+#payrollWorkspace .pr-review label { display:flex; gap:.6rem; align-items:center; margin-block:.85rem }
+#payrollWorkspace .pr-review label input { flex:none; margin:0 }
+#payrollWorkspace :is(input,button,select):focus-visible, #payrollSlip button:focus-visible { outline:2px solid var(--brand-primary); outline-offset:2px }
+:is(#payrollWorkspace,#payrollSlip) button:disabled { opacity:.55; cursor:default }
+#payrollWorkspace :is(input:not([type=checkbox]),select) { border:1px solid var(--border-default); background:var(--bg-surface);
+  color:var(--text-primary); border-radius:.7rem; min-height:42px; font:inherit; padding:.52rem .8rem; min-width:0; max-width:100% }
+#payrollWorkspace input[type=checkbox] { vertical-align:middle; width:1.15rem; height:1.15rem; accent-color:var(--brand-primary) }
+.pr-panel, #payrollSlip { background:var(--bg-surface); border:1px solid var(--border-default); border-radius:1.1rem; padding:clamp(.8rem,2vw,1.5rem) }
+.pr-panel { margin-top:1rem }
+.pr-tools { justify-content:flex-end; align-items:flex-end }
+.pr-tools label { display:grid; gap:.3rem; min-width:0 }
+#prFind { margin-inline-end:auto; flex:1 1 11rem; max-width:23rem }
+.pr-totals { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:.75rem; margin-block:1.25rem }
+.pr-totals div, .pr-note, .pr-review { background:var(--bg-subtle); padding:1rem; border-radius:.85rem }
+.pr-totals b { display:block; font-variant-numeric:tabular-nums; color:var(--text-primary); font-size:clamp(1rem,2.15cqi,1.5rem); margin-top:.4rem; text-align:left }
+[dir=rtl] .pr-totals b { text-align:right }
+.pr-totals div:last-child, .pr-review { background:var(--brand-primary-soft) }
+.pr-totals div:last-child b, #payrollSlip dl div:last-child { color:var(--brand-primary) }
+.pr-error, .pr-table small { color:var(--danger); background:var(--danger-soft) }
+.pr-table { width:100%; border-collapse:collapse; margin-top:1rem; font-variant-numeric:tabular-nums }
+.pr-table :is(td,th) { text-align:start; padding:.8rem .6rem; border-bottom:1px solid var(--border-default); white-space:normal }
+.pr-table :is(td,th):last-child { text-align:end }
+.pr-table tr:last-child td { border:0 }
+.pr-table tbody tr:hover { background:var(--bg-subtle) }
+.pr-review, .pr-review .pr-tools, #prEstimate { display:flex; flex-wrap:wrap; gap:.7rem; margin-top:1rem }
+.pr-review { display:block }
+#payrollSlip { width:min(29rem,94vw); max-height:90dvh; margin:auto; box-shadow:0 18px 85px #0003 }
+#payrollSlip::backdrop { background:#0b162b80 }
+#payrollSlip dl div { display:flex; gap:1rem; justify-content:space-between; padding-block:.55rem; border-top:1px solid var(--border-default) }
+#payrollSlip dl div:last-child { font-weight:700; font-size:1.18rem }
+#payrollSlip dd { margin:0; font-variant-numeric:tabular-nums }
+@container (max-width: 740px) {
+  .pr-totals { grid-template-columns:repeat(2,minmax(0,1fr)); gap:.45rem }
+  .pr-totals div { padding:.75rem }
+  .pr-table, .pr-table tbody { display:block }
+  .pr-table thead { position:absolute; clip-path:inset(50%); width:1px; height:1px; overflow:hidden }
+  .pr-table tr { display:block; border-top:1px solid var(--border-default); padding:.65rem 0 }
+  .pr-table tr td { display:flex; justify-content:space-between; align-items:center; gap:1rem; padding:.3rem 0; border:0 }
+  .pr-table td::before { content:attr(data-label); color:var(--text-secondary); font-size:.85rem }
+  .pr-tools > * { flex:1 1 auto }
+  #payrollWorkspace #prFind { flex-basis:100%; max-width:none }
+  .pr-tabs button { padding:.5rem .6rem; flex:auto }
+}
+@media print {
+  body:has(> #payrollSlip[open]) > :not(#payrollSlip), #payrollSlip .pr-tools { display:none!important }
+  #payrollSlip[open] { position:static!important; color:black!important; background:white!important; box-shadow:none; max-height:none; width:100%; overflow:visible }
+  #payrollSlip::backdrop { background:none }
+}

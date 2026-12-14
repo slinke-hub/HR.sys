@@ -5273,25 +5273,25 @@ const db = {
         }
     },
     async fetchCommissionTiers() {
-        if (!supabaseClient) return [];
+        if (!supabaseClient) return null;
         try {
             const { data, error } = await supabaseClient.from('commission_tiers').select('*').order('min_target_percentage', { ascending: true });
             if (error) throw error;
             return (data || []).map(applyI18nGetters);
         } catch (error) {
             console.error("fetchCommissionTiers Error:", error);
-            return [];
+            return null;
         }
     },
     async fetchMonthlySales(monthYear) {
-        if (!supabaseClient) return [];
+        if (!supabaseClient) return null;
         try {
             const { data, error } = await supabaseClient.from('monthly_sales').select('*, profiles!inner(full_name, display_name_ar)').eq('month_year', monthYear);
             if (error) throw error;
             return (data || []).map(applyI18nGetters);
         } catch (error) {
             console.error("fetchMonthlySales Error:", error);
-            return [];
+            return null;
         }
     },
     async saveMonthlySales(salesData) {
@@ -5306,12 +5306,12 @@ const db = {
         }
     },
     async fetchAbsences(monthYear) {
-        if (!supabaseClient) return [];
+        if (!supabaseClient) return null;
         try {
             const startDate = `${monthYear}-01`;
             const year = parseInt(monthYear.split('-')[0]);
             const month = parseInt(monthYear.split('-')[1]);
-            const endDate = new Date(year, month, 0).toISOString().split('T')[0];
+            const endDate = new Date(Date.UTC(year, month, 0)).toISOString().split('T')[0];
             
             const { data, error } = await supabaseClient.from('absences').select('*')
                 .gte('date_of_absence', startDate)
@@ -5320,7 +5320,7 @@ const db = {
             return (data || []).map(applyI18nGetters);
         } catch (error) {
             console.error("fetchAbsences Error:", error);
-            return [];
+            return null;
         }
     },
     async saveAbsence(absenceData) {
@@ -5335,14 +5335,14 @@ const db = {
         }
     },
     async fetchEmployeeLoans() {
-        if (!supabaseClient) return [];
+        if (!supabaseClient) return null;
         try {
             const { data, error } = await supabaseClient.from('employee_loans').select('*, profiles!inner(full_name, display_name_ar)').neq('status', 'PAID');
             if (error) throw error;
             return (data || []).map(applyI18nGetters);
         } catch (error) {
             console.error("fetchEmployeeLoans Error:", error);
-            return [];
+            return null;
         }
     },
     async saveEmployeeLoan(loanData) {
@@ -5369,29 +5369,32 @@ const db = {
     },
     
     async fetchReleasedPayslips(monthYear = null, employeeId = null) {
-        if (!supabaseClient) return null;
+        if (!supabaseClient || (!monthYear && !employeeId)) return null;
         try {
-            let query = supabaseClient.from('released_payslips').select('*').order('month_year', { ascending: false }).order('created_at', { ascending: false });
-            if (monthYear) query = query.eq('month_year', monthYear);
-            if (employeeId) query = query.eq('employee_id', employeeId);
-            const { data, error } = await query;
-            if (error) throw error;
-            return data || [];
-        } catch (error) {
-            console.error("fetchReleasedPayslips Error:", error);
-            return null;
-        }
+            const rows = [];
+            for (;;) {
+                let query = supabaseClient.from('released_payslips').select('*', { count: 'exact' })
+                    .order('month_year', { ascending: false }).order('id');
+                if (monthYear) query = query.eq('month_year', monthYear);
+                if (employeeId) query = query.eq('employee_id', employeeId);
+                const { data, error, count } = await query.range(rows.length, rows.length + 499);
+                if (error || !Array.isArray(data) || !Number.isInteger(count)) return null;
+                rows.push(...data);
+                if (rows.length === count) return rows;
+                if (!data.length || rows.length > count) return null;
+            }
+        } catch { return null; }
     },
-    async saveReleasedPayslips(payslipsArray) {
-        if (!supabaseClient) return { success: false };
-        try {
-            const { error } = await supabaseClient.from('released_payslips').insert(payslipsArray);
-            if (error) throw error;
-            return { success: true };
-        } catch (error) {
-            console.error("saveReleasedPayslips Error:", error);
-            return { success: false, error };
-        }
+    async fetchPayrollInputs(month) {
+        const { data, error } = await supabaseClient.rpc('payroll_review_inputs', { p_month: month });
+        if (error || !Array.isArray(data)) throw new Error('Payroll inputs unavailable');
+        return data;
+    },
+    async releaseReviewedPayslips(month, rows) {
+        const { data, error } = await supabaseClient.rpc('release_reviewed_payslips', {
+            p_month: month, p_rows: rows
+        });
+        return !error && data === rows.length;
     },
     async fetchPayrollAdjustments(monthYear) {
         if (!supabaseClient) return [];
