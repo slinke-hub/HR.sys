@@ -1,6 +1,31 @@
 # CRM V2 web pipeline
 
-Local development build, 14 December 2026. Based on the reviewed source of PR #58 at `4bb9509c`. No remote is configured in the independent local repository. The deployed application and Android checkout have not been changed.
+Local release candidate, 14 December 2026. Based on the reviewed source of PR #58 at `4bb9509c`. No remote is configured in the independent local repository. The deployed application and Android checkout have not been changed.
+
+## Release checks on 14 December 2026
+
+The [main comparison](https://github.com/slinke-hub/HR.sys/compare/4bb9509ceec7cece2a02a834280bb43a162084e4..e9811013322b0691b6bdda4fe60f5fef62f373c0) showed the same source at merge commit `e9811013` as at the reviewed base `4bb9509c`. The base Git tree is `a52ade25017667062971ff5028af041835c18d54`. The local preview and production-mode builds produced CRM revision `6035f08a6cde`. The web builds now use temporary output directories. Both preserved the content and timestamps of all 74 existing Capacitor output files and the standalone production output. A separate mobile build used another temporary directory.
+
+| Signed-in check on Security Staging | Result |
+| --- | --- |
+| Individual CRM access, without Schedule | Five stages visible. The reminder action was hidden. |
+| Sales insights for the last 30 days | One Discussion deal, zero closed deals, no win rate. Stage and owner links opened the matching record. |
+| Cancel and then save a personal meeting | Cancel left zero records. Saving created one meeting for 15 December at 09:00 Riyadh time. CRM and Schedule agreed after reload. |
+| Complete in Arabic | The reminder was completed. The deal retained its stored stage and closing date and returned to the undated queue. |
+| Remove temporary access | CRM and Schedule disappeared on reload. Sign-out and cleanup left zero active sessions and zero pending reminders for the tester. |
+
+The signed-in test used the local web build connected to staging. One completed synthetic meeting remains alongside the earlier staging deal. The temporary profile and department are inactive, the individual grants were removed and the login was blocked for one year. The earlier fixture details appear below.
+
+CRM now uses a user-scoped Schedule read that distinguishes a failed query from an empty result. A failed duplicate check blocks insertion. The web tests cover a failed check and the case where the server saves a reminder but the response is lost.
+
+All 35 CRM CommonJS scripts excluding browser, rendered and runtime suites passed. The release base passed 24 of these. Eight checks were updated in this phase to cover the actual stage adapter, order form timing, assignment and attachment controls, current screening rules, retired approval controls and versioned assets. The separate V2 browser, host form, sales and build tests passed, as did the Vercel configuration, runtime isolation and security checks.
+
+## Integration and rollback
+
+1. Start the web release branch from clean main. Recheck its tree against the reviewed base. A local comparison found overlapping edits in the other checkout in `js/app.js`, `src/crm-dashboard.jsx` and three CRM tests. Keep its working files and native project separate. If main advances, review the new changes and rerun the checks before merging.
+2. Confirm the release diff excludes native sources, mobile build scripts, database migrations and dependency changes. The web release uses existing CRM and Schedule functions. No new production migration is part of this candidate.
+3. On the hosted staging preview, verify the staging endpoint, five stages, language switch, permissions, one reminder across reload and the document handoff. Check a returning browser after its service worker updates. Keep real customer records out of acceptance tests.
+4. After release approval, record the current production deployment, merge the reviewed web change and verify production configuration and read-only navigation. If the release fails, restore the previous web deployment, reload with the previous service worker and verify CRM and Schedule access. Restoring web assets leaves saved business records in place.
 
 ## What the web app shows
 
@@ -46,7 +71,7 @@ Use Node 24 with the project's locked dependencies and an installed Puppeteer br
 - `node tests/crm-v2-sales.test.mjs` checks Riyadh date boundaries, selected periods, team credit, redacted totals, active task selection and user-specific reminders. The web browser suite also exercises chart navigation, filtered views, missing page grants and recovery from an unconfirmed reminder insert.
 - `node scripts/serve-crm-staging.mjs` uses the staging public client key from `HR_SYS_STAGING_ANON_KEY`, builds in a temporary directory and serves the preview on loopback port 4398 for up to 30 minutes. Stop with Ctrl+C. The preview checks for the staging project and excludes the production project from its connection policy.
 
-All local checks above and 15 selected regression scripts passed.
+For the broader regression check, run each `tests/crm*.test.cjs` file whose name excludes `browser`, `rendered` and `runtime` with Node. Run `node tests/vercel-config.test.cjs` and `node tests/runtime-config-isolation.test.cjs` separately.
 
 ## HR.sys Security Staging validation, 14 December 2026
 

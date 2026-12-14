@@ -50,6 +50,21 @@ const currentUser=users[0];
 const pages=new Set(['tasks','schedule','crm']);
 const hasExplicitPageGrant=page=>pages.has(page);
 const reminders=[];
+window.supabaseClient={
+  from(table){
+    if(table!=='reminders') throw Error('Unexpected table');
+    const filters=[];
+    return {
+      select(){return this;},
+      eq(key,value){filters.push(row=>row[key]===value);return this;},
+      like(key,pattern){filters.push(row=>row[key].startsWith(pattern.slice(0,-1)));return this;},
+      async order(){
+        const data=await db.fetchReminders(currentUser.id);
+        return {data:data.filter(row=>filters.every(test=>test(row))),error:null};
+      }
+    };
+  }
+};
 const db={
   fetchReminders:async id=>reminders.filter(r=>r.user_id===id).map(r=>({...r})),
   createReminder:async record=>{reminders.push({...record});return {success:true};},

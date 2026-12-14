@@ -33,7 +33,16 @@ assert.doesNotMatch(html, /id="dealApprovalProgressSection"|id="workflowSetupSec
 assert.match(html, /id="dealProjectSection"/);
 assert.match(html, /id="closeDealProjectBtn"/);
 
-assert.match(app, /const dealLifecycleStages = \[/);
+const lifecycle = app.slice(app.indexOf('const crmWebPipeline ='), app.indexOf('function canonicalDealLifecycleStage('));
+function stagesFor(pipeline) {
+  const rows = require('node:vm').runInNewContext(lifecycle + '\ndealLifecycleStages', {
+    MogamCrmDashboard: { pipeline }
+  });
+  return Array.from(rows, row => row.stage);
+}
+const webStages = ['LEAD', 'QUALIFICATION', 'DISCUSSION', 'WON', 'LOST'];
+assert.deepEqual(stagesFor({ stages: webStages }), webStages);
+assert.deepEqual(stagesFor(undefined), ['LEAD', 'QUALIFICATION', 'DISCUSSION', 'NEGOTIATION', 'WON', 'LOST']);
 assert.doesNotMatch(app, /function areDealApprovalsComplete|function ensureApprovedDealIsInDiscussion/);
 assert.match(app, /db\.startCrmQuoteProposal\(dealId\)/);
 assert.match(db, /rpc\('start_crm_quote_proposal'/);

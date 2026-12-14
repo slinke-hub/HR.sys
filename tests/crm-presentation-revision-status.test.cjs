@@ -43,7 +43,8 @@ assert.match(db, /replaceClientIdentity === true/);
 // all linked CRM tasks, not only the design-task subtype.
 assert.match(app, /task\.crm_deal_id[\s\S]*db\.fetchDealPresentationAttachments\(task\.crm_deal_id\)/);
 assert.match(app, /task-crm-presentation-assets/);
-assert.match(app, /task-crm-proposal-gallery/);
+assert.match(app, /class="task-crm-quote-files">\$\{crmProposalImages\.map/);
+assert.match(app, /isJpeg\s*\? .<figure class="task-crm-proposal-image">.*<figcaption>/);
 assert.match(app, /crmClientIdentityFiles/);
 assert.match(app, /window\.downloadCrmAttachment = async function/);
 assert.match(app, /data-download-url="\$\{escapeHTML\(file\.file_url\)\}"/);

@@ -26,8 +26,10 @@ assert.match(app, /void window\.refreshCrmDashboardInBackground\?\.\(\)/);
 assert.match(app, /return \{ success: true, dealId, oldStage, newStage \}/);
 assert.match(app, /window\.setCrmDealStageLocally\?\.\(dealId, 'LOST'\)/);
 assert.match(app, /window\.setCrmDealStageLocally\?\.\(dealId, 'WON'\)/);
-assert.match(app, /data-approval-tab="crm"/);
-assert.match(app, /handleCrmApprovalDecision/);
+// Legacy approval RPCs remain in the database. Deal transitions now use the quote workflow.
+assert.doesNotMatch(app, /data-approval-tab="crm"|handleCrmApprovalDecision/);
+assert.match(app, /if \(crmWebPipeline && \(button\.disabled \|\| !window\.requireFeature\('crm_stage_change'\)\)\) return;/);
+assert.match(app, /advanceToNegotiation\s*\? await db\.startCrmQuoteProposalAndAdvance\(dealId\)\s*: await db\.startCrmQuoteProposal\(dealId\)/);
 assert.match(app, /const canReject = isAdmin \|\| isDepartmentHead/);
 assert.match(db, /async fetchPendingCrmApprovals\(\)/);
 

@@ -12,12 +12,22 @@ function granted(user, page) {
 }
 function canSchedule(user) {
   return granted(user, 'crm') && granted(user, 'schedule') && typeof db !== 'undefined' &&
-    !!db?.createReminder && !!db.fetchReminders && !!db.updateReminderStatus;
+    !!db?.createReminder && !!window.supabaseClient?.from && !!db.updateReminderStatus;
 }
 
-async function readSchedule(user) {
-  const rows = await db.fetchReminders(user);
-  if (!canSchedule(user) || !Array.isArray(rows)) throw Error();
+async function readSchedule(user, {dealId, reminderId} = {}) {
+  // The shared Schedule list returns [] on network errors. A failed duplicate check
+  // must stop the insert, so read only this user's CRM fields with explicit errors.
+  if (!canSchedule(user)) throw Error();
+  let query = window.supabaseClient.from('reminders')
+    .select('id,user_id,description,title,status,due_date')
+    .eq('user_id',user);
+  if (dealId != null) query = query.eq('description',reminderTag(dealId));
+  else query = query.like('description',reminderTag('%'));
+  if (reminderId) query = query.eq('id',reminderId);
+  else query = query.eq('status','pending');
+  const {data:rows,error} = await query.order('due_date',{ascending:true});
+  if (error || !canSchedule(user) || !Array.isArray(rows)) throw Error();
   return rows.filter(row=>row.user_id === user && row.description?.startsWith('CRM V2 · '));
 }
 
@@ -98,10 +108,10 @@ export function FollowUps({deals, payload, lang, t, today, formatter, ownerName,
       if (fields) {
         // Recheck before insert in case Schedule changed in another tab. A retry after
         // uncertain delivery must only look up the existing reminder.
-        const existing = await readSchedule(user);
+        const existing = await readSchedule(user,{dealId:deal.id});
         if (activeSession.current !== session) return;
         if (existing.some(item=>item.status==='pending' && item.description===reminderTag(deal.id))) {
-          setReminders(existing);
+          setReminders(previous=>[...previous.filter(item=>item.description!==reminderTag(deal.id)), ...existing]);
           setSelected('');
           setNotice('found');
           return;
@@ -116,11 +126,11 @@ export function FollowUps({deals, payload, lang, t, today, formatter, ownerName,
       if (activeSession.current !== session) return;
       if (!result?.success || !canSchedule(user)) throw Error();
       // The Schedule API returns no affected rows. Confirm the current user's record.
-      const saved = await readSchedule(user);
+      const saved = await readSchedule(user,{dealId:deal.id,reminderId:id});
       if (activeSession.current !== session) return;
       if (!saved.some(item=>item.id===id &&
         item.description===reminderTag(deal.id) && item.status===(fields?'pending':'completed'))) throw Error();
-      setReminders(saved);
+      setReminders(previous=>[...previous.filter(item=>item.id!==id),...saved.filter(item=>item.status==='pending')]);
       setSelected('');
       setNotice(fields?'saved':'completed');
     } catch {

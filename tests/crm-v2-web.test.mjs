@@ -134,6 +134,21 @@ try {
   await page.waitForSelector('[data-followup="6"][data-urgency="undated"]');
   assert.equal(await page.evaluate(()=>reminders[0].status),'completed');
   await page.evaluate(()=>{
+    const from=window.supabaseClient.from;
+    window.supabaseClient.from=table=>{
+      const query=from(table);
+      query.order=async()=>({data:[],error:{message:'offline'}});
+      window.supabaseClient.from=from;
+      return query;
+    };
+  });
+  await page.click('[data-followup="6"] [data-reminder="new"]');
+  await page.click('.v2-save');
+  await page.waitForSelector('.v2-remind [role=alert]',{timeout:3000});
+  assert.equal(await page.evaluate(()=>reminders.length),1,'Failed preflight must not write a reminder');
+  await page.keyboard.press('Escape');
+  await page.waitForSelector('.v2-remind',{hidden:true});
+  await page.evaluate(()=>{
     const read=db.fetchReminders,create=db.createReminder;
     db.createReminder=async row=>{
       const result=await create(row);

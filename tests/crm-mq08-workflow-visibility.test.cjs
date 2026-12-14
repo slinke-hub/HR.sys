@@ -11,8 +11,7 @@ const data = read('js/data.js');
 const html = read('index.html');
 
 for (const id of [
-  'dealLifecycleSection', 'dealDetailsSection', 'workflowSetupSection',
-  'dealApprovalProgressSection', 'dealDocumentsSection', 'dealDocumentsTitle',
+  'dealLifecycleSection', 'dealDetailsSection', 'dealDocumentsSection', 'dealDocumentsTitle',
   'dealAttachmentForm', 'dealAttachmentList', 'dealProjectSection', 'dealActivitySection'
 ]) assert.match(html, new RegExp(`id="${id}"`), `Missing deal workflow element ${id}`);
 
@@ -20,11 +19,12 @@ assert.match(app, /const isMq08Viewer = isMq08Profile\(\)/);
 assert.match(app, /lifecycleSection\.hidden = isMq08Viewer/);
 assert.match(app, /activitySection\.hidden = isMq08Viewer/);
 assert.match(app, /attachmentForm\.hidden = isMq08Viewer/);
-assert.match(app, /setupSection\.hidden = isMq08Viewer/);
+assert.doesNotMatch(html, /id="workflowSetupSection"|id="dealApprovalProgressSection"/);
+assert.match(app, /const shareControl = !isMq08Viewer \?/);
 assert.match(app, /projectSection\.hidden = isMq08Viewer \|\| !workflow\.project/);
 assert.match(app, /documentsTitle\.dataset\.i18n = isMq08Viewer \? 'crm_attached_documents' : 'crm_documents_photos'/);
 assert.match(app, /if \(isMq08Viewer\) documentsSection\.hidden = false/);
-assert.match(app, /const canDecide = !isMq08Viewer && step\.status === 'PENDING'/);
+assert.match(app, /const canDeleteAttachment = !isMq08Viewer && \(/);
 assert.match(css, /\.deal-attachment-form\[hidden\] \{ display: none !important; \}/);
 assert.match(data, /crm_attached_documents: "Attached Documents"/);
 assert.match(data, /crm_attached_documents: "المستندات المرفقة"/);
