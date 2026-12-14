@@ -9,6 +9,8 @@ let viewSessionEpoch = 0;
 const pristineTaskPanelMarkup = document.getElementById('taskSidePanel')?.innerHTML || '';
 function clearSessionViewState() {
     viewSessionEpoch += 1;
+    window.stopEmployeesRadar?.();
+    window.currentTodayAttendance = null;
     window.closeMobileNavigation?.({ restoreFocus: false });
     window.toggleHeaderSearch?.(false);
     window.viewHTMLCache = {};
@@ -2991,7 +2993,7 @@ function applyFeatureAccessControls(root = document) {
     const selectors = {
         dashboard_kpis: '#dashboardKpiOverview',
         dashboard_announcements: '.ui02-dashboard-announcements',
-        dashboard_employees_radar: '.employees-radar-widget, .ui02-employees-radar-section',
+        dashboard_employees_radar: '.employees-radar-widget, .ui02-radar-primary',
         dashboard_quick_actions: '.ui02-quick-actions',
         task_pipeline: '#tasks-view-board',
         notifications: '[data-view="notifications"]'
@@ -3522,6 +3524,19 @@ window.closeHierarchyEmployeeInfo = function () {
 };
 
 async function renderDashboard() {
+    const epoch = viewSessionEpoch;
+    const userId = currentUser?.id;
+    if (!userId) return '';
+    const localize = (en, ar) => currentLang === 'ar' ? ar : en;
+    const canOpenEmployeeDirectory = hasExplicitPageGrant('employees');
+    const canOpenTasks = hasExplicitPageGrant('tasks');
+    const canOpenRequests = hasExplicitPageGrant('requests');
+    const canOpenDocuments = hasExplicitPageGrant('documents');
+    const showAnnouncements = canCurrentUserUseFeature('dashboard_announcements');
+    const showRadar = canViewEmployeesRadar() && canCurrentUserUseFeature('dashboard_employees_radar');
+    const showFocus = canOpenTasks && !isMq20Profile();
+    const unavailable = localize('Unavailable', 'غير متاح');
+    const readOptions = { unavailable: null };
     // Always use one approved Saudi-Arabic feed. UI language may translate its
     // headlines, but must never change the underlying topics, sources or URLs.
     const newsQuery = '"السعودية" (أعمال OR "نظام العمل")';
@@ -3530,50 +3545,56 @@ async function renderDashboard() {
     const newsCeid = 'SA:ar';
     const rssUrl = `https://news.google.com/rss/search?q=${encodeURIComponent(newsQuery)}&hl=${newsHl}&gl=${newsGl}&ceid=${newsCeid}`;
     const newsApiUrl = `https://api.rss2json.com/v1/api.json?rss_url=${encodeURIComponent(rssUrl)}`;
-    const canOpenEmployeeDirectory = await canCurrentUserAccessView('employees');
 
     // Run independent fetches in parallel. News is optional and gets a short
     // timeout so a slow external feed cannot hold up the dashboard.
     const newsController = new AbortController();
     const newsTimeout = setTimeout(() => newsController.abort(), 1800);
     const [todayAttendance, announcements, newsRes, profile, dashboardLeaves, dashboardGenericRequests, dashboardAttendance, dashboardTasks] = await Promise.all([
-        db.fetchTodayAttendance(currentUser?.id),
-        db.fetchAnnouncements(),
+        db.fetchTodayAttendance(userId, { unavailable: false }),
+        showAnnouncements ? db.fetchAnnouncements() : [],
         fetch(newsApiUrl, { signal: newsController.signal }).catch(() => null).finally(() => clearTimeout(newsTimeout)),
-        db.getUserProfile(currentUser?.id),
-        db.fetchLeaveRequests(currentUser?.id),
-        db.fetchGenericRequests(),
-        canViewEmployeesRadar() ? db.fetchEmployeesRadarAttendance() : Promise.resolve([]),
-        currentUserRole === 'ADMIN' ? db.fetchTasks() : Promise.resolve([])
+        db.getUserProfile(userId),
+        db.fetchLeaveRequests(userId, readOptions),
+        db.fetchGenericRequests(currentUserRole === 'ADMIN' ? null : userId, readOptions),
+        showRadar ? db.fetchEmployeesRadarAttendance() : [],
+        showFocus ? db.fetchTasks(userId, readOptions) : []
     ]);
-
-    const isClockedIn = todayAttendance != null && !todayAttendance.clock_out_time;
+    if (epoch !== viewSessionEpoch) return '';
+    const attendanceUnavailable = todayAttendance === false;
+    const isClockedIn = !!todayAttendance?.clock_in_time && !todayAttendance.clock_out_time;
+    const clockedOut = !!todayAttendance?.clock_out_time;
+    const canClock = !attendanceUnavailable && canCurrentUserUseFeature('attendance_clock');
     window.currentTodayAttendance = todayAttendance || null;
     const announcementsUnavailable = announcements === null;
     const announcementsList = Array.isArray(announcements) ? announcements : [];
-    const dashboardPendingRequestCount = [...(dashboardLeaves || []), ...(dashboardGenericRequests || [])]
-        .filter(request => String(request.status || '').toUpperCase().startsWith('PENDING')).length;
-    const dashboardAnnouncementCount = announcementsList.length;
-    const dashboardAttendanceLabel = isClockedIn
+    const requestsAvailable = Array.isArray(dashboardLeaves) && Array.isArray(dashboardGenericRequests);
+    const dashboardPendingRequestCount = requestsAvailable ? [...dashboardLeaves, ...dashboardGenericRequests]
+        .filter(request => request.employee_id === userId && String(request.status || '').toUpperCase().startsWith('PENDING')).length : '—';
+    const dashboardAnnouncementCount = announcementsUnavailable ? '—' : announcementsList.length;
+    const dashboardAttendanceLabel = attendanceUnavailable ? unavailable : clockedOut ? localize('Clocked out', 'تم الانصراف') : isClockedIn
         ? (currentLang === 'ar' ? 'على رأس العمل' : 'On shift')
         : (currentLang === 'ar' ? 'لم يبدأ الدوام' : 'Not clocked in');
     const dashboardName = getProfileDisplayName(profile);
-    const currentHour = new Date().getHours();
+    const now = new Date();
+    const today = getRiyadhDateISO(now);
+    const currentHour = Number(new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Riyadh', hour: '2-digit' }).format(now));
     const greetingKey = currentHour < 12 ? 'welcome_morning' : currentHour < 18 ? 'welcome_afternoon' : 'welcome_evening';
     const welcomeMessage = t(greetingKey).replace('{name}', escapeHTML(dashboardName));
-    const currentYear = new Date().getFullYear();
+    const currentYear = Number(today.slice(0, 4));
     const configuredAnnualAllowance = Number(profile?.annual_leave_allowance);
     const annualAllowance = Number.isFinite(configuredAnnualAllowance) && configuredAnnualAllowance > 0 ? configuredAnnualAllowance : null;
     const annualLeaveDays = request => {
         if (!request.start_date || !request.end_date) return 0;
-        const start = new Date(`${request.start_date}T00:00:00`);
-        const end = new Date(`${request.end_date}T00:00:00`);
+        const start = Date.parse(request.start_date);
+        const end = Date.parse(request.end_date);
+        if (!Number.isFinite(start) || !Number.isFinite(end)) return 0;
         return Math.max(0, Math.floor((end - start) / 86400000) + 1);
     };
     const isAnnualLeaveType = value => ['annual leave', 'annual/vacation', 'annual vacation'].includes(String(value || '').trim().toLowerCase());
     const currentAnnualLeaves = (dashboardLeaves || []).filter(request => {
         const requestDate = request.start_date || request.created_at;
-        return isAnnualLeaveType(request.leave_type) && requestDate && new Date(requestDate).getFullYear() === currentYear;
+        return isAnnualLeaveType(request.leave_type) && requestDate && String(requestDate).startsWith(today.slice(0, 5));
     }).map(request => ({
         status: String(request.status || 'PENDING').toUpperCase(),
         days: annualLeaveDays(request)
@@ -3582,7 +3603,7 @@ async function renderDashboard() {
         request.employee_id === currentUser?.id &&
         request.request_type === 'Leave Request' &&
         isAnnualLeaveType(request.leave_type) &&
-        request.created_at && new Date(request.created_at).getFullYear() === currentYear
+        Number.isFinite(Date.parse(request.created_at)) && getRiyadhDateISO(new Date(request.created_at)).startsWith(today.slice(0, 5))
     ).map(request => ({
         status: String(request.status || 'PENDING').toUpperCase(),
         days: Math.max(0, Number(request.number_of_days) || 0)
@@ -3590,15 +3611,14 @@ async function renderDashboard() {
     const annualRequests = [...currentAnnualLeaves, ...currentGenericAnnualLeaves];
     const annualRequested = annualRequests.filter(request => request.status.startsWith('PENDING')).reduce((sum, request) => sum + request.days, 0);
     const annualUtilized = annualRequests.filter(request => request.status.startsWith('APPROVED')).reduce((sum, request) => sum + request.days, 0);
-    const now = new Date();
-    const yearStart = new Date(currentYear, 0, 1);
-    const nextYearStart = new Date(currentYear + 1, 0, 1);
+    const yearStart = Date.UTC(currentYear, 0, 1);
+    const nextYearStart = Date.UTC(currentYear + 1, 0, 1);
     const daysInYear = Math.round((nextYearStart - yearStart) / 86400000);
-    const elapsedDays = Math.min(daysInYear, Math.max(1, Math.floor((now - yearStart) / 86400000) + 1));
-    const accruedAnnualLeave = annualAllowance === null ? null : annualAllowance * (elapsedDays / daysInYear);
+    const elapsedDays = (Date.parse(today) - yearStart) / 86400000 + 1;
+    const accruedAnnualLeave = annualAllowance === null || !requestsAvailable ? null : annualAllowance * (elapsedDays / daysInYear);
     const annualAvailable = accruedAnnualLeave === null ? null : Math.max(0, accruedAnnualLeave - annualUtilized - annualRequested);
-    const annualAvailableByYearEnd = annualAllowance === null ? null : Math.max(0, annualAllowance - annualUtilized - annualRequested);
-    const annualBalanceAsOf = now.toLocaleDateString(undefined, { day: '2-digit', month: 'short', year: 'numeric' });
+    const annualAvailableByYearEnd = accruedAnnualLeave === null ? null : Math.max(0, annualAllowance - annualUtilized - annualRequested);
+    const annualBalanceAsOf = now.toLocaleDateString(localize('en-GB', 'ar-SA-u-ca-gregory'), { timeZone: 'Asia/Riyadh', day: '2-digit', month: 'short', year: 'numeric' });
     const canUsePersonalLeaveWidgets = ['EMPLOYEE', 'MANAGER', 'SUPERVISOR'].includes(String(currentUserRole || '').toUpperCase());
 
     let announcementsHTML = announcementsList.map(a => `
@@ -3643,28 +3663,34 @@ async function renderDashboard() {
     // Expiration Alerts
     let expirationAlerts = '';
 
-    // Fetch docs and contracts in parallel
     try {
+        if (canOpenDocuments) expirationAlerts = await loadExpirationAlerts();
+    } catch {
+        expirationAlerts = `<p class="ui02-empty-state" role="status">${localize('Document dates could not be loaded.', 'تعذر تحميل تواريخ المستندات.')}</p>`;
+    }
+    async function loadExpirationAlerts() {
+        let alerts = '';
         let dashboardDocumentsQuery = window.supabaseClient
             .from('employee_documents')
             .select('id, employee_id, doc_name, expiration_date');
         if (currentUserRole !== 'ADMIN') {
-            dashboardDocumentsQuery = dashboardDocumentsQuery.eq('employee_id', currentUser.id);
+            dashboardDocumentsQuery = dashboardDocumentsQuery.eq('employee_id', userId);
         }
 
         const fetchPromises = [dashboardDocumentsQuery];
 
         if (currentUserRole === 'ADMIN') {
-            fetchPromises.push(window.supabaseClient.from('contracts').select('*'));
+            fetchPromises.push(window.supabaseClient.from('contracts').select('end_date'));
         }
 
         const results = await Promise.all(fetchPromises);
-        const docs = results[0].data || [];
+        if (results.some(result => result.error || !Array.isArray(result.data))) throw new Error('Document summary unavailable');
+        const docs = results[0].data;
 
         const documentExpiryStates = docs.map(documentRecord => ({
             documentRecord,
             expiryInfo: getDocumentExpiryInfo(documentRecord.expiration_date)
-        }));
+        })).sort((a, b) => a.expiryInfo.daysLeft - b.expiryInfo.daysLeft);
         const expiredDocs = documentExpiryStates.filter(({ expiryInfo }) => expiryInfo.daysLeft !== null && expiryInfo.daysLeft <= 0);
         const expiringDocs = documentExpiryStates.filter(({ expiryInfo }) => expiryInfo.daysLeft > 0 && expiryInfo.daysLeft <= 30);
         if (expiredDocs.length > 0 || expiringDocs.length > 0) {
@@ -3679,7 +3705,7 @@ async function renderDashboard() {
                 `;
             }).join('');
 
-            expirationAlerts += `
+            alerts += `
                 <section class="document-expiry-dashboard" aria-labelledby="documentExpiryDashboardTitle">
                     <h3 id="documentExpiryDashboardTitle" class="sr-only">${t('doc_expiry_overview')}</h3>
                     <div class="document-expiry-summary-grid">
@@ -3694,39 +3720,47 @@ async function renderDashboard() {
                             <i data-lucide="arrow-up-right" aria-hidden="true"></i>
                         </a>
                     </div>
+                    <details class="dashboard-document-list">
+                    <summary>${localize('View document names', 'عرض أسماء المستندات')}</summary>
                     <div class="table-responsive document-expiry-name-table-wrap">
                         <table class="data-table document-expiry-name-table">
                             <thead><tr><th>${t('docs_expired')}</th><th>${t('docs_expiring')}</th></tr></thead>
                             <tbody>${expiryRows}</tbody>
                         </table>
                     </div>
+                    </details>
                 </section>
             `;
         }
 
         if (currentUserRole === 'ADMIN' && results[1]) {
             const contracts = results[1].data || [];
-            const expiringContracts = contracts.filter(c => c.end_date && (new Date(c.end_date) - new Date()) / (1000 * 60 * 60 * 24) < 30);
+            const expiringContracts = contracts.filter(c => {
+                const days = getDocumentExpiryInfo(c.end_date).daysLeft;
+                return days !== null && days >= 0 && days <= 30;
+            });
             if (expiringContracts.length > 0) {
-                expirationAlerts += `
+                alerts += `
                     <div class="dashboard-alert dashboard-alert-warning">
                         <strong>${t('contract_expiring')}:</strong> ${expiringContracts.length}
                     </div>
                 `;
             }
         }
-    } catch (e) { }
-
+        return alerts;
+    }
+    if (epoch !== viewSessionEpoch) return '';
     let employeesRadarWidgetHTML = '';
     let dashboardKpiWidgetHTML = '';
     let lastLoginWidgetHTML = '';
-    if (canViewEmployeesRadar()) {
+    if (showRadar) {
         const allProfiles = currentUserRole === 'ADMIN' ? ((await db.fetchAllProfiles()) || []) : [];
+        if (epoch !== viewSessionEpoch) return '';
         const lastLoginsHTML = renderRecentLoginsHTML(allProfiles);
         const clockedInEmployees = (dashboardAttendance || []).filter(record => record.clock_in_time && !record.clock_out_time);
         const clockedOutEmployees = (dashboardAttendance || []).filter(record => record.clock_in_time && record.clock_out_time);
-        const openTasks = (dashboardTasks || []).filter(isOpenDashboardTask).length;
-        const pendingRequests = (dashboardGenericRequests || []).filter(request => String(request.status || '').toUpperCase().startsWith('PENDING')).length;
+        const openTasks = dashboardTasks?.filter(isOpenDashboardTask).length ?? '—';
+        const pendingRequests = dashboardGenericRequests?.filter(request => String(request.status || '').toUpperCase().startsWith('PENDING')).length ?? '—';
         const radarGroups = renderEmployeesRadarGroups(dashboardAttendance || []);
 
         employeesRadarWidgetHTML = `
@@ -3740,65 +3774,55 @@ async function renderDashboard() {
                 <div class="card-title">${t('last_login')}</div>
                 <div id="recentLoginsList" aria-live="polite">${lastLoginsHTML}</div>
             </section>` : '';
-        window.initializeEmployeesRadar?.(dashboardAttendance || []);
     }
 
     const recentUpdatesHTML = `
         <section class="card ui02-activity-panel">
-            <div class="ui02-panel-heading"><div class="card-title">${currentLang === 'ar' ? 'آخر التحديثات' : 'Recent updates'}</div><span class="ui02-panel-note">${currentLang === 'ar' ? 'اليوم' : 'Today'}</span></div>
+            <div class="ui02-panel-heading"><div class="card-title">${localize('My activity', 'نشاطي')}</div></div>
             <div class="ui02-activity-list">
-                <div><i data-lucide="megaphone"></i><span>${dashboardAnnouncementCount ? (currentLang === 'ar' ? 'تم نشر إعلان جديد للفريق' : 'A new team announcement is available') : (currentLang === 'ar' ? 'لا توجد إعلانات جديدة' : 'No new announcements')}</span></div>
-                <div><i data-lucide="calendar-check-2"></i><span>${isClockedIn ? (currentLang === 'ar' ? 'تم تسجيل حضورك اليوم' : 'Your attendance is active today') : (currentLang === 'ar' ? 'لم يتم تسجيل حضور اليوم' : 'Attendance has not started today')}</span></div>
-                <div><i data-lucide="clipboard-list"></i><span>${dashboardPendingRequestCount ? `${dashboardPendingRequestCount} ${currentLang === 'ar' ? 'طلبات تحتاج للمراجعة' : 'request(s) need review'}` : (currentLang === 'ar' ? 'لا توجد طلبات معلقة' : 'No pending requests')}</span></div>
+                ${showAnnouncements ? `<div><i data-lucide="megaphone"></i><span>${announcementsUnavailable ? localize('Announcements unavailable', 'الإعلانات غير متاحة') : announcementsList.length ? escapeHTML(announcementsList[0].title) : t('dash_no_announcements')}</span></div>` : ''}
+                <div><i data-lucide="calendar-check-2"></i><span data-attendance-status>${dashboardAttendanceLabel}</span></div>
+                ${canOpenRequests ? `<div><i data-lucide="clipboard-list"></i><span>${localize('My pending requests', 'طلباتي المعلقة')} · ${dashboardPendingRequestCount}</span></div>` : ''}
             </div>
         </section>`;
-
-    const dashboardOpenTaskRecords = (dashboardTasks || []).filter(isOpenDashboardTask);
-    const dashboardDueSoonTaskRecords = dashboardOpenTaskRecords.filter(task => {
-        if (!task.due_date) return false;
-        const daysUntilDue = (new Date(`${task.due_date}T23:59:59`) - now) / 86400000;
-        return daysUntilDue >= 0 && daysUntilDue <= 7;
-    });
-    const dashboardAttentionTaskRecords = dashboardOpenTaskRecords
-        .filter(task => {
-            const daysUntilDue = task.due_date ? (new Date(`${task.due_date}T23:59:59`) - now) / 86400000 : null;
-            return ['urgent', 'critical'].includes(String(task.priority || '').toLowerCase())
-                || task.status === 'late'
-                || (daysUntilDue !== null && daysUntilDue <= 7);
-        })
-        .sort((a, b) => {
-            const aUrgency = ['urgent', 'critical'].includes(String(a.priority || '').toLowerCase()) ? 0 : 1;
-            const bUrgency = ['urgent', 'critical'].includes(String(b.priority || '').toLowerCase()) ? 0 : 1;
-            return aUrgency - bUrgency || String(a.due_date || '9999-12-31').localeCompare(String(b.due_date || '9999-12-31'));
-        })
-        .slice(0, 4);
-    const dashboardTaskQueueHTML = dashboardAttentionTaskRecords.length
-        ? dashboardAttentionTaskRecords.map(task => {
-            const taskTitle = getLocalizedTaskTitle(task) || task.title || (currentLang === 'ar' ? 'مهمة بدون عنوان' : 'Untitled task');
-            const assigneeName = task.assignee ? (window.formatEmployeeName(task.assignee) || task.assignee.full_name) : '';
-            const dueLabel = task.due_date ? new Intl.DateTimeFormat(currentLang === 'ar' ? 'ar-SA' : 'en', { month: 'short', day: 'numeric' }).format(new Date(`${task.due_date}T12:00:00`)) : (currentLang === 'ar' ? 'بدون موعد' : 'No due date');
-            const urgencyLabel = task.status === 'late' ? (currentLang === 'ar' ? 'متأخرة' : 'Overdue') : (task.priority || (currentLang === 'ar' ? 'عادية' : 'Normal'));
-            return `<button type="button" class="ui02-focus-task" onclick="openTaskDetailsModal('${task.id}')"><span class="ui02-focus-task-index">${escapeHTML(String(task.priority || '•').slice(0, 1).toUpperCase())}</span><span class="ui02-focus-task-body"><strong>${escapeHTML(taskTitle)}</strong><small>${assigneeName ? `${currentLang === 'ar' ? 'مُعيّنة إلى' : 'Assigned to'} ${escapeHTML(assigneeName)} · ` : ''}${escapeHTML(dueLabel)}</small></span><span class="ui02-focus-task-state">${escapeHTML(urgencyLabel)}</span></button>`;
-        }).join('')
-        : `<div class="ui02-focus-empty"><i data-lucide="check-circle-2"></i><span>${currentLang === 'ar' ? 'لا توجد مهام تحتاج إلى متابعة.' : 'No tasks need immediate attention.'}</span></div>`;
 
     const dashboardWorkFocusHTML = `
-        <section class="card ui02-operating-overview ui02-dashboard-work-focus" aria-label="${currentLang === 'ar' ? 'قائمة المهام المهمة' : 'Work focus'}">
-            <div class="ui02-operating-heading"><div><span class="ui02-section-kicker">${currentLang === 'ar' ? 'متابعة العمل' : 'WORK FOCUS'}</span><h2>${currentLang === 'ar' ? 'المهام التي تحتاج قراراً' : 'Work that needs a decision'}</h2><p>${currentLang === 'ar' ? 'أبرز المهام المفتوحة مرتبة حسب الأولوية والموعد.' : 'The most relevant open work, ranked by urgency and due date.'}</p></div><button type="button" class="btn btn-secondary ui02-inline-link" onclick="renderView('tasks')">${currentLang === 'ar' ? 'فتح إدارة المهام' : 'Open task manager'} <i data-lucide="arrow-up-right"></i></button></div>
-            <div class="ui02-operating-metrics"><div><strong>${dashboardOpenTaskRecords.length}</strong><span>${currentLang === 'ar' ? 'مهام مفتوحة' : 'Open tasks'}</span></div><div><strong>${dashboardAttentionTaskRecords.length}</strong><span>${currentLang === 'ar' ? 'تحتاج متابعة' : 'Need attention'}</span></div><div><strong>${dashboardDueSoonTaskRecords.length}</strong><span>${currentLang === 'ar' ? 'مستحقة هذا الأسبوع' : 'Due this week'}</span></div></div>
-            <div class="ui02-focus-queue" aria-label="${currentLang === 'ar' ? 'قائمة المهام المهمة' : 'Focus queue'}"><div class="ui02-focus-queue-heading"><strong>${currentLang === 'ar' ? 'قائمة التركيز' : 'Focus queue'}</strong><span>${dashboardAttentionTaskRecords.length} ${currentLang === 'ar' ? 'عناصر' : 'items'}</span></div>${dashboardTaskQueueHTML}</div>
+        <section class="card ui02-operating-overview ui02-dashboard-work-focus" aria-label="${localize('Work focus', 'تركيز العمل')}">
+            <div class="ui02-operating-heading">
+                <div><span class="ui02-section-kicker">${localize('WORK FOCUS', 'متابعة العمل')}</span>
+                    <h2>${currentUserRole === 'ADMIN' ? localize('Team tasks', 'مهام الفريق') : localize('Assigned to me', 'المهام المسندة إليّ')}</h2>
+                </div>
+                <button type="button" class="btn btn-secondary ui02-inline-link" onclick="renderView('tasks')">${localize('Task manager', 'إدارة المهام')} <i data-lucide="arrow-up-right"></i></button>
+            </div>
+            ${showFocus ? renderDashboardFocus(dashboardTasks, today, localize) : ''}
         </section>`;
 
+    const shortLeaveEnabled = canUsePersonalLeaveWidgets && canOpenRequests && canCurrentUserUseFeature('request_edit');
+    const quickActions = [
+        canOpenTasks && ['tasks', 'list-checks', localize('Task manager', 'إدارة المهام')],
+        canOpenRequests && ['requests', 'inbox', localize('My requests', 'طلباتي')],
+        canOpenEmployeeDirectory && ['employees', 'users-round', localize('Employee directory', 'دليل الموظفين')],
+        currentUserRole === 'ADMIN' && ['announce', 'megaphone', localize('Post announcement', 'إضافة إعلان')]
+    ].filter(Boolean);
+    const showQuickActions = canCurrentUserUseFeature('dashboard_quick_actions') && quickActions.length > 0;
+    const teamHierarchy = await renderTeamHierarchyWidget();
+    if (epoch !== viewSessionEpoch) return '';
+    if (showRadar && currentView === 'dashboard') window.initializeEmployeesRadar?.(dashboardAttendance || []);
+
     return `
-        <div class="page-header">
+        <div class="page-header ui02-dashboard-header">
             <div>
                 <h1 class="page-title">${welcomeMessage}</h1>
-                <p class="page-subtitle">${t('welcome_sub')}</p>
+                <p class="page-subtitle"><i data-lucide="calendar-days" aria-hidden="true"></i>${annualBalanceAsOf}</p>
             </div>
+            <button type="button" class="btn btn-secondary dashboard-refresh" onclick="renderView('dashboard', true)">
+                <i data-lucide="refresh-cw" aria-hidden="true"></i>${localize('Refresh', 'تحديث')}
+            </button>
         </div>
 
         <div class="ui02-dashboard-shell" data-ui-layout="dashboard">
             <main class="ui02-dashboard-primary" aria-label="${currentLang === 'ar' ? 'نظرة عامة على الموارد البشرية' : 'HR overview'}">
+            ${currentUserRole === 'ADMIN' || canOpenDocuments || showQuickActions ? `
             <section class="ui02-dashboard-section ui02-admin-control-section" aria-label="${currentLang === 'ar' ? 'مركز التحكم وأدوات لوحة المعلومات' : 'Admin Control and dashboard tools'}">
             ${currentUserRole === 'ADMIN' ? `
             <section class="card ui02-admin-banner fade-in-up dashboard-admin-card">
@@ -3819,38 +3843,64 @@ async function renderDashboard() {
             </section>
             ` : ''}
             <section class="ui02-dashboard-top-grid ui02-admin-tools-grid" aria-label="${currentLang === 'ar' ? 'صحة المستندات والإجراءات السريعة' : 'Documents health and work shortcuts'}">
-                <section class="card ui02-expiry-card"><div class="ui02-panel-heading"><div><span class="ui02-section-kicker">${currentLang === 'ar' ? 'صحة المستندات' : 'DOCUMENT HEALTH'}</span><div class="card-title">${currentLang === 'ar' ? 'المستندات المنتهية أو القريبة من الانتهاء' : 'Expired documents / expiring soon'}</div></div></div>${expirationAlerts || `<p class="ui02-empty-state">${currentLang === 'ar' ? 'لا توجد مستندات تحتاج إلى متابعة.' : 'No document expirations require attention.'}</p>`}</section>
-                <section class="card ui02-quick-actions"><div class="ui02-panel-heading"><div><span class="ui02-section-kicker">${currentLang === 'ar' ? 'اختصارات العمل' : 'WORK SHORTCUTS'}</span><div class="card-title">${currentLang === 'ar' ? 'إجراءات سريعة' : 'Quick actions'}</div></div><span class="ui02-panel-note">${currentLang === 'ar' ? 'اختصارات' : 'Shortcuts'}</span></div><div class="ui02-action-grid"><button type="button" class="ui02-action-tile" onclick="renderView('tasks')"><i data-lucide="list-checks"></i><span>${currentLang === 'ar' ? 'إدارة المهام' : 'Task manager'}</span></button><button type="button" class="ui02-action-tile" onclick="renderView('requests')"><i data-lucide="inbox"></i><span>${currentLang === 'ar' ? 'عرض الطلبات' : 'Review requests'}</span></button>${canOpenEmployeeDirectory ? `<button type="button" class="ui02-action-tile" onclick="renderView('employees')"><i data-lucide="users-round"></i><span>${currentLang === 'ar' ? 'دليل الموظفين' : 'Employee directory'}</span></button>` : ''}${currentUserRole === 'ADMIN' ? `<button type="button" class="ui02-action-tile" onclick="showAnnouncementModal()"><i data-lucide="megaphone"></i><span>${currentLang === 'ar' ? 'إضافة إعلان' : 'Post announcement'}</span></button>` : ''}</div></section>
+                ${canOpenDocuments ? `<section class="card ui02-expiry-card">
+                    <div class="ui02-panel-heading">
+                        <div class="card-title">${localize('Document health', 'حالة المستندات')}</div>
+                        <button type="button" class="dashboard-jump" onclick="renderView('documents')">${localize('Documents', 'المستندات')} <i data-lucide="arrow-up-right"></i></button>
+                    </div>
+                    ${expirationAlerts || `<p class="ui02-empty-state dashboard-documents-clear"><i data-lucide="circle-check" aria-hidden="true"></i>${localize('No expired documents or renewals due in 30 days.', 'لا توجد مستندات منتهية أو تستحق التجديد خلال ٣٠ يومًا.')}</p>`}
+                </section>` : ''}
+                ${showQuickActions ? `<section class="card ui02-quick-actions">
+                    <div class="ui02-panel-heading"><div class="card-title">${localize('Quick actions', 'إجراءات سريعة')}</div></div>
+                    <div class="ui02-action-grid">${quickActions.map(([view, icon, label]) =>
+                        `<button type="button" class="ui02-action-tile" onclick="${view === 'announce' ? 'showAnnouncementModal()' : `renderView('${view}')`}"><i data-lucide="${icon}" aria-hidden="true"></i><span>${label}</span></button>`
+                    ).join('')}</div>
+                </section>` : ''}
             </section>
-            </section>
+            </section>` : ''}
 
-            <section class="ui02-dashboard-section ui02-dashboard-snapshot-section" aria-label="${currentLang === 'ar' ? 'الحضور والإعلانات والطلبات' : 'Attendance, announcements, and requests'}">
-                <div class="ui02-section-heading"><div><span class="ui02-section-kicker">${currentLang === 'ar' ? 'ملخص اليوم' : 'TODAY AT A GLANCE'}</span><h2>${currentLang === 'ar' ? 'الحضور والإعلانات والطلبات' : 'Attendance, announcements, and requests'}</h2></div></div>
+            <section class="ui02-dashboard-section ui02-dashboard-snapshot-section" aria-label="${localize('Today at a glance', 'ملخص اليوم')}">
                 <div class="ui02-command-grid">
-                    <article class="card ui02-command-card ui02-command-card--blue ui02-command-card--attendance"><span>${currentLang === 'ar' ? 'الحضور اليوم' : 'Attendance today'}</span><strong>${escapeHTML(dashboardAttendanceLabel)}</strong><small>${isClockedIn ? (currentLang === 'ar' ? 'تسجيل الانصراف عند المغادرة' : 'Clock out when you leave') : (currentLang === 'ar' ? 'ابدأ دوامك لتحديث الحالة' : 'Clock in to update status')}</small>${isClockedIn
+                    <article class="card ui02-command-card ui02-command-card--blue ui02-command-card--attendance">
+                        <span><i data-lucide="clock" aria-hidden="true"></i>${localize('Attendance today', 'الحضور اليوم')}</span>
+                        <strong data-attendance-status aria-live="polite">${escapeHTML(dashboardAttendanceLabel)}</strong>
+                        <small>${attendanceUnavailable ? localize('Refresh to check attendance', 'حدّث الصفحة للتحقق من الحضور') : escapeHTML(dashboardPunchSummary(todayAttendance))}</small>
+                        ${!canClock ? '' : isClockedIn
                         ? `<button id="attendanceClockButton" class="employees-radar-clockout dashboard-attendance-clockout" onclick="handleClockOutPrompt('${todayAttendance.id}')" aria-label="${escapeHTML(t('attendance_clock_out'))}">${currentLang === 'ar' ? `<span class="dashboard-clock-button-label">${escapeHTML(t('attendance_clock_out'))}</span><i data-lucide="log-out" aria-hidden="true"></i>` : `<i data-lucide="log-out" aria-hidden="true"></i><span class="dashboard-clock-button-label">${escapeHTML(t('attendance_clock_out'))}</span>`}</button>`
                         : `<button id="attendanceClockButton" class="btn-primary dashboard-attendance-clockin" onclick="handleClockIn()">${t('attendance_clock_in')}</button>`
-                    }</article>
-                    <article class="card ui02-command-card ui02-command-card--teal"><span>${currentLang === 'ar' ? 'الإعلانات' : 'Announcements'}</span><strong>${dashboardAnnouncementCount}</strong><small>${currentLang === 'ar' ? 'تحديثات للفريق' : 'Updates for your team'}</small></article>
-                    <article class="card ui02-command-card ui02-command-card--amber"><span>${currentLang === 'ar' ? 'طلبات قيد المراجعة' : 'Requests to review'}</span><strong>${dashboardPendingRequestCount}</strong><small>${currentLang === 'ar' ? 'تحتاج إلى متابعتك' : 'Waiting for your attention'}</small></article>
+                    }
+                    </article>
+                    ${showAnnouncements ? `<article class="card ui02-command-card ui02-command-card--teal">
+                        <span><i data-lucide="megaphone" aria-hidden="true"></i>${localize('Announcements', 'الإعلانات')}</span>
+                        <strong>${dashboardAnnouncementCount}</strong>
+                        <small>${announcementsUnavailable ? unavailable : localize('Team announcements', 'إعلانات الفريق')}</small>
+                        <button type="button" class="dashboard-jump" onclick="document.getElementById('dashboardAnnouncements').focus()">${localize('Read announcements', 'قراءة الإعلانات')} <i data-lucide="arrow-down"></i></button>
+                    </article>` : ''}
+                    ${canOpenRequests ? `<article class="card ui02-command-card ui02-command-card--amber">
+                        <span><i data-lucide="inbox" aria-hidden="true"></i>${localize('My pending requests', 'طلباتي المعلقة')}</span>
+                        <strong>${dashboardPendingRequestCount}</strong>
+                        <small>${requestsAvailable ? localize('Awaiting approval', 'بانتظار الموافقة') : unavailable}</small>
+                        <button type="button" class="dashboard-jump" onclick="renderView('requests')">${localize('View requests', 'عرض الطلبات')} <i data-lucide="arrow-up-right"></i></button>
+                    </article>` : ''}
                 </div>
             </section>
 
+            ${showFocus || showRadar ? `
             <section class="ui02-dashboard-section ui02-dashboard-operating-section ui02-employees-radar-section" aria-label="${employeesRadarWidgetHTML ? (currentLang === 'ar' ? 'رادار الموظفين وتركيز العمل' : 'Employees Radar and work focus') : (currentLang === 'ar' ? 'تركيز العمل' : 'Work focus')}">
                 ${employeesRadarWidgetHTML ? `<div class="ui02-radar-primary">${employeesRadarWidgetHTML}</div>` : ''}
-                <div class="ui02-radar-followup-row">
-                    <div class="ui02-dashboard-work-focus-slot">${dashboardWorkFocusHTML}</div>
+                ${showFocus || lastLoginWidgetHTML ? `<div class="ui02-radar-followup-row">
+                    ${showFocus ? `<div class="ui02-dashboard-work-focus-slot">${dashboardWorkFocusHTML}</div>` : ''}
                     ${lastLoginWidgetHTML ? `<div class="ui02-dashboard-last-login-slot">${lastLoginWidgetHTML}</div>` : ''}
-                </div>
-            </section>
+                </div>` : ''}
+            </section>` : ''}
 
-            <section class="card ui02-announcement-panel ui02-dashboard-announcements">
+            ${showAnnouncements ? `<section class="card ui02-announcement-panel ui02-dashboard-announcements" id="dashboardAnnouncements" tabindex="-1">
                 <div class="ui02-panel-heading"><div class="card-title" style="margin:0;">${t('announcements')}</div>${currentUserRole === 'ADMIN' ? `<button class="btn-primary btn-sm" onclick="showAnnouncementModal()">${t('post_announcement')}</button>` : ''}</div>
                 <div class="announcement-list ui02-scroll-region">${announcementsHTML}</div>
-            </section>
+            </section>` : ''}
 
             <section class="ui02-dashboard-section ui02-dashboard-kpi-section" aria-label="${currentLang === 'ar' ? 'مؤشرات الأداء وآخر التحديثات' : 'KPI overview and recent updates'}">
-                <div class="ui02-section-heading"><div><span class="ui02-section-kicker">${currentLang === 'ar' ? 'نبض القوى العاملة' : 'WORKFORCE PULSE'}</span><h2>${currentLang === 'ar' ? 'المؤشرات وآخر التحديثات' : 'KPI overview and recent updates'}</h2></div></div>
+                ${dashboardKpiWidgetHTML ? `<div class="ui02-section-heading"><div><span class="ui02-section-kicker">${currentLang === 'ar' ? 'نبض القوى العاملة' : 'WORKFORCE PULSE'}</span><h2>${currentLang === 'ar' ? 'المؤشرات وآخر التحديثات' : 'KPI overview and recent updates'}</h2></div></div>` : ''}
                 <div class="ui02-kpi-announcement-grid ui02-dashboard-kpi-updates${dashboardKpiWidgetHTML ? '' : ' ui02-dashboard-pair--single'}"><div class="ui02-dashboard-kpi-slot">${dashboardKpiWidgetHTML}</div>${recentUpdatesHTML}</div>
             </section>
 
@@ -3862,11 +3912,11 @@ async function renderDashboard() {
                 </div>
             </section>
 
-            <section class="ui02-dashboard-section ui02-dashboard-team-section" aria-label="${currentLang === 'ar' ? 'التسلسل الهرمي للفريق' : 'Team hierarchy'}"><div class="ui02-team-widgets">${await renderTeamHierarchyWidget()}</div></section>
+            <section class="ui02-dashboard-section ui02-dashboard-team-section" aria-label="${currentLang === 'ar' ? 'التسلسل الهرمي للفريق' : 'Team hierarchy'}"><div class="ui02-team-widgets">${teamHierarchy}</div></section>
 
             ${canUsePersonalLeaveWidgets ? `<section class="ui02-dashboard-section ui02-personal-widgets" aria-label="${currentLang === 'ar' ? 'مزايا الإجازات الشخصية' : 'Personal leave widgets'}">
-                <section class="card ui02-leave-card annual-leave-widget"><div class="annual-leave-widget-title"><i data-lucide="plane-takeoff"></i><span>${t('dashboard_annual_leave')}</span></div><div class="annual-leave-widget-balance"><i data-lucide="luggage"></i><strong>${annualAvailable.toFixed(2)}</strong></div><div class="annual-leave-widget-date">${t('dashboard_days_available_as_of')} ${annualBalanceAsOf}</div><div class="annual-leave-widget-breakdown"><span>${annualRequested.toFixed(2)} ${t('dashboard_days_requested')}</span><span>${annualUtilized.toFixed(2)} ${t('dashboard_days_utilized')}</span><span>${annualAvailableByYearEnd.toFixed(2)} ${t('dashboard_days_available_year_end')}</span></div></section>
-                <section class="card ui02-short-leave-card short-leave-card"><div class="short-leave-title"><i data-lucide="person-standing"></i><span>${t('dashboard_short_leave')}</span></div><div class="short-leave-reasons"><label><input type="radio" name="dashboardShortLeaveReason" value="I am running late to the office."> ${t('dashboard_short_late')}</label><label><input type="radio" name="dashboardShortLeaveReason" value="I will be out for a meeting."> ${t('dashboard_short_meeting')}</label><label><input type="radio" name="dashboardShortLeaveReason" value="I need to attend an urgent family matter."> ${t('dashboard_short_family')}</label><label><input type="radio" name="dashboardShortLeaveReason" value="I have an important outing to run."> ${t('dashboard_short_outing')}</label></div><div class="short-leave-durations"><button type="button" class="short-leave-duration-button" onclick="submitDashboardShortLeave(15)">${t('dashboard_15_minutes')}</button><button type="button" class="short-leave-duration-button" onclick="submitDashboardShortLeave(60)">${t('dashboard_1_hour')}</button><button type="button" class="short-leave-duration-button" onclick="submitDashboardShortLeave(120)">${t('dashboard_2_hours')}</button><button type="button" class="short-leave-duration-button" onclick="submitDashboardShortLeave(180)">${t('dashboard_3_hours')}</button><button type="button" class="short-leave-duration-button" onclick="submitDashboardShortLeave(1440)">${t('dashboard_1_day')}</button></div></section>
+                <section class="card ui02-leave-card annual-leave-widget"><div class="annual-leave-widget-title"><i data-lucide="plane-takeoff"></i><span>${t('dashboard_annual_leave')}</span></div><div class="annual-leave-widget-balance"><i data-lucide="luggage"></i><strong>${annualAvailable === null ? '—' : annualAvailable.toFixed(2)}</strong></div><div class="annual-leave-widget-date">${t('dashboard_days_available_as_of')} ${annualBalanceAsOf}${annualAvailable === null ? ` · ${localize('Balance unavailable', 'الرصيد غير متاح')}` : ''}</div><div class="annual-leave-widget-breakdown"><span>${requestsAvailable ? annualRequested.toFixed(2) : '—'} ${t('dashboard_days_requested')}</span><span>${requestsAvailable ? annualUtilized.toFixed(2) : '—'} ${t('dashboard_days_utilized')}</span><span>${annualAvailableByYearEnd === null ? '—' : annualAvailableByYearEnd.toFixed(2)} ${t('dashboard_days_available_year_end')}</span></div></section>
+                ${shortLeaveEnabled ? `<section class="card ui02-short-leave-card short-leave-card"><div class="short-leave-title"><i data-lucide="person-standing"></i><span>${t('dashboard_short_leave')}</span></div><div class="short-leave-reasons"><label><input type="radio" name="dashboardShortLeaveReason" value="I am running late to the office."> ${t('dashboard_short_late')}</label><label><input type="radio" name="dashboardShortLeaveReason" value="I will be out for a meeting."> ${t('dashboard_short_meeting')}</label><label><input type="radio" name="dashboardShortLeaveReason" value="I need to attend an urgent family matter."> ${t('dashboard_short_family')}</label><label><input type="radio" name="dashboardShortLeaveReason" value="I have an important outing to run."> ${t('dashboard_short_outing')}</label></div><div class="short-leave-durations"><button type="button" class="short-leave-duration-button" onclick="submitDashboardShortLeave(15)">${t('dashboard_15_minutes')}</button><button type="button" class="short-leave-duration-button" onclick="submitDashboardShortLeave(60)">${t('dashboard_1_hour')}</button><button type="button" class="short-leave-duration-button" onclick="submitDashboardShortLeave(120)">${t('dashboard_2_hours')}</button><button type="button" class="short-leave-duration-button" onclick="submitDashboardShortLeave(180)">${t('dashboard_3_hours')}</button><button type="button" class="short-leave-duration-button" onclick="submitDashboardShortLeave(1440)">${t('dashboard_1_day')}</button></div></section>` : ''}
             </section>` : ''}
 
             <section class="card ui02-rail-note"><i data-lucide="shield-check"></i><div><strong>${currentLang === 'ar' ? 'مساحة آمنة' : 'Secure workspace'}</strong><p>${currentLang === 'ar' ? 'تظهر الإجراءات حسب صلاحيات حسابك.' : 'Actions are shown according to your account permissions.'}</p></div></section>
@@ -3968,8 +4018,19 @@ function renderEmployeesRadarGroups(records) {
         + group('ClockedOut', currentLang === 'ar' ? 'انصرفوا اليوم' : 'Clocked Out', clockedOut.length, renderEmployeesRadarRows(clockedOut, 'out'), 'out');
 }
 
+window.stopEmployeesRadar = function () {
+    if (employeesRadarTimer) clearInterval(employeesRadarTimer);
+    if (employeesRadarChannel) window.supabaseClient?.removeChannel?.(employeesRadarChannel);
+    employeesRadarTimer = null;
+    employeesRadarChannel = null;
+    window.refreshEmployeesRadar = null;
+    window.employeesRadarAttendanceCache = {};
+};
+
 window.initializeEmployeesRadar = function (attendance) {
+    window.stopEmployeesRadar();
     const refresh = async (records = attendance) => {
+        if (currentView !== 'dashboard' || window.refreshEmployeesRadar !== refresh) return;
         const active = (records || []).filter(record => record.clock_in_time && !record.clock_out_time);
         const clockedOut = (records || []).filter(record => record.clock_in_time && record.clock_out_time);
         const count = document.getElementById('employeesRadarCount');
@@ -3988,10 +4049,8 @@ window.initializeEmployeesRadar = function (attendance) {
     };
     window.refreshEmployeesRadar = refresh;
     setTimeout(() => refresh(), 0);
-    if (employeesRadarTimer) clearInterval(employeesRadarTimer);
     employeesRadarTimer = setInterval(async () => refresh(await db.fetchEmployeesRadarAttendance()), 10000);
-    if (employeesRadarChannel && window.supabaseClient) window.supabaseClient.removeChannel(employeesRadarChannel);
-    if (window.supabaseClient) {
+    if (window.supabaseClient?.channel) {
         employeesRadarChannel = window.supabaseClient.channel('employees-radar-live')
             .on('postgres_changes', { event: '*', schema: 'public', table: 'attendance' }, async () => refresh(await db.fetchEmployeesRadarAttendance()))
             .subscribe();
@@ -4085,9 +4144,64 @@ window.handleEmployeesRadarClockOut = async function (event) {
     await window.refreshEmployeesRadar?.(freshRecords);
 };
 
+function renderDashboardFocus(tasks, today, localize) {
+    if (!Array.isArray(tasks)) return `<p role="status">${localize('Tasks could not be loaded. Refresh to try again.', 'تعذر تحميل المهام. حدّث الصفحة للمحاولة مرة أخرى.')}</p>`;
+    const dateFormat = new Intl.DateTimeFormat(localize('en-GB', 'ar-SA-u-ca-gregory'), {
+        timeZone: 'UTC', month: 'short', day: 'numeric'
+    });
+    const open = tasks.filter(task => isOpenDashboardTask(task) && canOpenTaskDetails(task) &&
+        (currentUserRole === 'ADMIN' || task.assignee_id === currentUser.id || task.assignee_ids?.includes(currentUser.id)))
+        .map(task => {
+            const date = String(task.due_date || '').slice(0, 10);
+            const stamp = Date.parse(date);
+            const valid = Number.isFinite(stamp) && new Date(stamp).toISOString().slice(0, 10) === date;
+            const days = valid ? (stamp - Date.parse(today)) / 86400000 : null;
+            const late = taskStatusClass(task.status) === 'late' || (days !== null && days < 0);
+            const urgent = ['urgent', 'critical'].includes(String(task.priority || '').toLowerCase());
+            const soon = days !== null && days >= 0 && days < 7;
+            return { task, days, stamp, late, urgent, soon };
+        })
+        .sort((a, b) => Number(b.late) - Number(a.late) || Number(b.urgent) - Number(a.urgent)
+            || (a.days ?? Infinity) - (b.days ?? Infinity));
+    const groups = [
+        { id: 'all', label: localize('Open tasks', 'المهام المفتوحة'), items: open },
+        { id: 'attention', label: localize('Need attention', 'تحتاج متابعة'), items: open.filter(item => item.late || item.urgent || item.soon) },
+        { id: 'soon', label: localize('Next 7 days', 'خلال ٧ أيام'), items: open.filter(item => item.soon) }
+    ];
+    const selected = groups[1].items.length ? 'attention' : 'all';
+    const row = ({ task, days, stamp, late, urgent }) => {
+        const title = getLocalizedTaskTitle(task) || localize('Untitled task', 'مهمة بدون عنوان');
+        const due = days === null ? localize('No due date', 'بدون موعد') : days === 0 ? localize('Today', 'اليوم') : dateFormat.format(stamp);
+        const priority = String(task.priority || 'medium');
+        const state = late ? localize('Overdue', 'متأخرة') : urgent ? localize('Urgent', 'عاجلة') : taskDetailValue(priority[0].toUpperCase() + priority.slice(1), 'priority');
+        const name = task.assignee && window.formatEmployeeName(task.assignee);
+        return `<button type="button" class="ui02-focus-task" data-task-id="${escapeHTML(String(task.id))}" onclick="openTaskDetailsModal(this.dataset.taskId)">
+            <span class="ui02-focus-task-index"><i data-lucide="${late ? 'clock-alert' : urgent ? 'flag' : 'calendar'}" aria-hidden="true"></i></span>
+            <span class="ui02-focus-task-body"><strong dir="auto">${escapeHTML(title)}</strong><small>${name ? escapeHTML(name) + ' · ' : ''}${escapeHTML(due)}</small></span>
+            <span class="ui02-focus-task-state${late ? ' is-late' : ''}">${escapeHTML(state)}</span></button>`;
+    };
+    return `<div class="ui02-operating-metrics" role="group" aria-label="${localize('Filter tasks', 'تصفية المهام')}">
+        ${groups.map(({ id, label, items }) => `<button type="button" aria-pressed="${id === selected}" aria-controls="focus-${id}" onclick="selectDashboardFocus(this)"><strong>${items.length}</strong><span>${label}</span></button>`).join('')}
+    </div>
+    <div class="ui02-focus-queue" aria-live="polite">
+        ${groups.map(({ id, label, items }) => `<div id="focus-${id}" ${id === selected ? '' : 'hidden'}>
+            <div class="ui02-focus-queue-heading"><strong>${label}</strong><span>${items.length > 4 ? localize(`Showing 4 of ${items.length}`, `عرض ٤ من ${items.length}`) : ''}</span></div>
+            ${items.length ? items.slice(0, 4).map(row).join('') : `<div class="ui02-focus-empty"><i data-lucide="circle-check"></i>${localize('No matching tasks', 'لا توجد مهام مطابقة')}</div>`}
+        </div>`).join('')}
+    </div>`;
+}
+
+window.selectDashboardFocus = button => {
+    const root = button.closest('.ui02-dashboard-work-focus');
+    for (const control of root.querySelectorAll('button[aria-controls]')) {
+        control.setAttribute('aria-pressed', String(control === button));
+        document.getElementById(control.getAttribute('aria-controls')).hidden = control !== button;
+    }
+};
+
 function isOpenDashboardTask(task) {
     const status = String(task?.status || '').trim().toLowerCase().replace(/[_-]+/g, ' ');
-    return !['completed', 'approved'].includes(status);
+    return !!task && !task.archived_at && !['completed', 'approved', 'canceled', 'cancelled'].includes(status);
 }
 
 function updateDashboardKpiOverview(values) {
@@ -4373,6 +4487,24 @@ const setDashboardClockButtonLabel = (button, label) => {
     else button.textContent = label;
 };
 
+function dashboardPunchSummary(attendance) {
+    const punch = attendance?.clock_out_time || attendance?.clock_in_time;
+    if (!punch || !Number.isFinite(Date.parse(punch))) return currentLang === 'ar' ? 'لا يوجد تسجيل اليوم' : 'No punches today';
+    const time = new Date(punch).toLocaleTimeString(currentLang === 'ar' ? 'ar-SA' : 'en-GB', {
+        hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Riyadh'
+    });
+    const label = attendance.clock_out_time ? t('attendance_clock_out') : t('attendance_clock_in');
+    return `${label} · ${time}`;
+}
+
+function updateDashboardAttendance(record) {
+    const card = document.querySelector('.ui02-command-card--attendance');
+    if (!card || !record || currentView !== 'dashboard') return;
+    const label = record.clock_out_time ? taskDetailText('Clocked out', 'تم الانصراف') : taskDetailText('On shift', 'على رأس العمل');
+    document.querySelectorAll('[data-attendance-status]').forEach(element => { element.textContent = label; });
+    card.querySelector('small').textContent = dashboardPunchSummary(record);
+}
+
 const setDashboardClockOutAction = (button, attendanceId) => {
     if (!button) return;
     button.classList.remove('btn-primary', 'btn', 'btn-danger');
@@ -4413,6 +4545,7 @@ window.handleClockIn = async () => {
         showToast(t('toast_clocked_in_successfully'), 'success');
         currentAttendanceId = result.data.id;
         window.currentTodayAttendance = result.data;
+        updateDashboardAttendance(result.data);
         if (button) {
             button.disabled = false;
             setDashboardClockOutAction(button, result.data.id);
@@ -4513,6 +4646,7 @@ window.executeClockOut = async (type) => {
 
     const result = await db.clockOut(attendanceId, locationLabel, type, overtime, locationDetails);
     if (result.success) {
+        updateDashboardAttendance(window.currentTodayAttendance);
         showToast(t('toast_clocked_out_successfully'), 'success');
         return;
     }
@@ -5321,6 +5455,7 @@ window.handleLeaveTypeChange = function (type) {
 };
 
 window.submitDashboardShortLeave = async function (durationMinutes) {
+    if (!currentUser?.id || !hasExplicitPageGrant('requests') || !window.requireFeature('request_edit')) return;
     const selectedReason = document.querySelector('input[name="dashboardShortLeaveReason"]:checked');
     if (!selectedReason) {
         showToast(window.t('msg_toast_2') || 'Select a reason for the short leave.', 'danger');
@@ -5328,7 +5463,7 @@ window.submitDashboardShortLeave = async function (durationMinutes) {
     }
     const buttons = document.querySelectorAll('.short-leave-duration-button');
     buttons.forEach(button => button.disabled = true);
-    const today = new Date().toISOString().slice(0, 10);
+    const today = getRiyadhDateISO();
     const res = await db.submitLeaveRequest(currentUser.id, {
         leave_type: 'Short Leave', start_date: today, end_date: today,
         reason: selectedReason.value, short_leave_reason: selectedReason.value,
@@ -13512,6 +13647,7 @@ window.renderView = async function (viewId, isBack = false) {
     if (viewId === 'tasks_v2') viewId = 'tasks';
     // Community has been retired; send old links/bookmarks to the dashboard.
     if (viewId === 'community') viewId = 'dashboard';
+    window.stopEmployeesRadar();
     if (viewId !== 'dashboard') stopDashboardNewsCarousel();
     if (viewId !== 'crm') window.MogamCrmDashboard?.unmount?.();
     document.body.classList.remove('crm-dashboard-active');

@@ -3,37 +3,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const puppeteer = require('puppeteer');
 
-// Serve the real shell entirely in memory. No external scripts, sessions or HR records.
-const root = path.resolve(__dirname, '..');
-const origin = 'http://navigation.test';
-const contentTypes = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.jpg': 'image/jpeg' };
-const database = `const db = {
-    getSession: async () => ({ data: { session: null } }),
-    onAuthStateChange: callback => { window.sessionChanged = callback; },
-    fetchSystemTranslations: async () => [],
-    fetchUserPermissions: async () => ['dashboard', 'requests', 'documents', 'time', 'projects'],
-    fetchAllRolePermissions: async () => [{role:'EMPLOYEE', allowed_pages:['tasks']}],
-    fetchDocuments: async () => [],
-    fetchEmployeeDocuments: async () => []
-};`;
-
-async function loadShell(page) {
-    await page.setRequestInterception(true);
-    page.on('request', request => {
-        const url = new URL(request.url());
-        if (url.origin !== origin) return request.abort();
-        const file = url.pathname === '/' ? '/index.html' : url.pathname;
-        const contentType = contentTypes[path.extname(file)];
-        if (!contentType) return request.abort();
-        if (file === '/js/db.js') return request.respond({ contentType, body: database });
-        if (file === '/runtime-config.js') return request.respond({ contentType, body: '' });
-        if (!/^\/(index\.html$|js\/|css\/|images\/)/.test(file)) return request.abort();
-        const body = fs.readFileSync(path.join(root, file));
-        return request.respond({ contentType: contentType + '; charset=utf-8', body });
-    });
-    await page.goto(origin);
-    await page.waitForSelector('body.login-screen #email');
-}
+const { root, loadShell } = require('./web-shell-fixture.cjs');
 
 async function shortcut(page) {
     await page.keyboard.down('Control');

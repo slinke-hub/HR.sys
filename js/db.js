@@ -772,8 +772,8 @@ const db = {
         }
     },
 
-    async fetchGenericRequests(employeeIds = null) {
-        if (!supabaseClient) return [];
+    async fetchGenericRequests(employeeIds = null, { unavailable = [] } = {}) {
+        if (!supabaseClient) return unavailable;
         try {
             let query = supabaseClient.from('requests').select('*').order('created_at', { ascending: false });
             const scopedIds = Array.isArray(employeeIds) ? employeeIds.filter(Boolean) : (employeeIds ? [employeeIds] : []);
@@ -784,7 +784,7 @@ const db = {
             return (data || []).map(applyI18nGetters);
         } catch (error) {
             console.error('fetchGenericRequests Error:', error);
-            return [];
+            return unavailable;
         }
     },
 
@@ -1193,8 +1193,8 @@ const db = {
         }
     },
 
-    async fetchLeaveRequests(userId = null) {
-        if (!supabaseClient) return [];
+    async fetchLeaveRequests(userId = null, { unavailable = [] } = {}) {
+        if (!supabaseClient) return unavailable;
         try {
             let query = supabaseClient.from('leave_requests').select('*').order('created_at', { ascending: false });
             const scopedIds = Array.isArray(userId) ? userId.filter(Boolean) : (userId ? [userId] : []);
@@ -1205,7 +1205,7 @@ const db = {
             return (Array.isArray(data) ? data.map(applyI18nGetters) : applyI18nGetters(data));
         } catch (error) {
             console.error("Error fetching leave requests:", error.message);
-            return [];
+            return unavailable;
         }
     },
 
@@ -2124,8 +2124,8 @@ const db = {
             return { success: false, error };
         }
     },
-    async fetchTasks(_userId = null) {
-        if (!supabaseClient) return [];
+    async fetchTasks(_userId = null, { unavailable = [] } = {}) {
+        if (!supabaseClient) return unavailable;
         try {
             const secureResult = await supabaseClient.rpc('list_accessible_tasks_secure');
             if (!secureResult.error) {
@@ -2140,7 +2140,7 @@ const db = {
             return (Array.isArray(data) ? data.map(applyI18nGetters) : applyI18nGetters(data));
         } catch (error) {
             console.error("fetchTasks Error:", error);
-            return [];
+            return unavailable;
         }
     },
     async createTask(title, description, assigneeId, dueDate, createdBy, priority = 'medium', category = 'General', titleI18n = {}, descI18n = {}, startDate = null, endDate = null, estimatedTime = null, visibility = 'public', projectId = null, tags = [], visibleTo = [], contentType = null, sourceLink = null, uploadLink = null, status = 'todo', supervisorId = null, department = null, subType = null, watchers = [], parentTaskId = null, marketingDepartment = null, contentLinks = [], submissionLinks = [], deliveryStatus = null, taskListId = null, repeatType = 'NONE', repeatInterval = 1, notifyViaEmail = false) {
@@ -3569,8 +3569,8 @@ const db = {
             return { success: false, error };
         }
     },
-    async fetchTodayAttendance(employeeId) {
-        if (!supabaseClient) return null;
+    async fetchTodayAttendance(employeeId, { unavailable = null } = {}) {
+        if (!supabaseClient) return unavailable;
         try {
             const today = getRiyadhDateISO();
             const { data, error } = await supabaseClient
@@ -3584,7 +3584,7 @@ const db = {
             return data || null;
         } catch (error) {
             console.error("fetchTodayAttendance Error:", error);
-            return null;
+            return unavailable;
         }
     },
     async fetchAttendanceByEmployee(employeeId) {
@@ -5424,12 +5424,11 @@ const db = {
     async fetchDashboardKpiCounts() {
         if (!supabaseClient) return null;
         try {
-            const now = new Date();
-            const today = [now.getFullYear(), String(now.getMonth() + 1).padStart(2, '0'), String(now.getDate()).padStart(2, '0')].join('-');
+            const today = getRiyadhDateISO();
             const [profilesResult, attendanceResult, tasksResult, requestsResult] = await Promise.all([
                 supabaseClient.from('profiles').select('id', { count: 'exact', head: true }).eq('is_active', true),
                 supabaseClient.from('attendance').select('id', { count: 'exact', head: true }).eq('date', today).is('clock_out_time', null),
-                supabaseClient.from('tasks').select('status'),
+                supabaseClient.from('tasks').select('status').is('archived_at', null),
                 supabaseClient.from('requests').select('status')
             ]);
             const failedResult = [profilesResult, attendanceResult, tasksResult, requestsResult].find(result => result.error);
@@ -5439,7 +5438,7 @@ const db = {
                 clockedInNow: attendanceResult.count || 0,
                 openTasks: (tasksResult.data || []).filter(task => {
                     const status = String(task.status || '').trim().toLowerCase().replace(/[_-]+/g, ' ');
-                    return !['completed', 'approved'].includes(status);
+                    return !['completed', 'approved', 'canceled', 'cancelled'].includes(status);
                 }).length,
                 pendingRequests: (requestsResult.data || []).filter(request => String(request.status || '').toUpperCase().startsWith('PENDING')).length
             };
