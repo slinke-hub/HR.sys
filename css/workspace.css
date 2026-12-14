@@ -1,3 +1,6 @@
+/* Keep signed-in controls out of the tab order during startup and login. */
+body.login-screen .app-container :is(.topbar,.sidebar) {display:none!important}
+
 /* Shared HR page rhythm. Dialog and print headings retain their own scale. */
 #viewContainer :is(.people-heading,.shift-heading,.lv-heading,.in-head) .page-title,
 #viewContainer .in-head h1,

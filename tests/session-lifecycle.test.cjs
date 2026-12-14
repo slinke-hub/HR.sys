@@ -31,7 +31,8 @@ const { loadShell } = require('./web-shell-fixture.cjs');
             await page.waitForSelector('body.login-screen #email');
             assert.deepEqual(await page.evaluate(() => [
                 currentUser, currentUserRole, currentUserProfile, currentView,
-                document.querySelector('.topbar').style.display, document.querySelector('.sidebar').style.display,
+                getComputedStyle(document.querySelector('.topbar')).display,
+                getComputedStyle(document.querySelector('.sidebar')).display,
                 document.getElementById('topbarAvatar').hasAttribute('src'),
                 document.getElementById('topbarName').textContent.includes('Fixture A'),
                 window.appUserPermissions.length, window.companyEmployeeNameDirectory.length,
@@ -39,6 +40,11 @@ const { loadShell } = require('./web-shell-fixture.cjs');
             ]), [null, null, null, 'login', 'none', 'none', false, false, 0, 0, false]);
         }
 
+        for (const width of [1440, 390]) {
+            await page.setViewport({ width, height: 900 });
+            assert.deepEqual(await page.$$eval('.topbar, .sidebar', controls =>
+                controls.map(control => getComputedStyle(control).display)), ['none', 'none']);
+        }
         for (const restore of [false, true]) {
             await page.evaluate(restore => {
                 delete window.finishProfile;
