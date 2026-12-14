@@ -19,11 +19,7 @@ function renderEnterpriseBetaPlaceholder(moduleName, icon, description) {
     `;
 }
 
-window.renderAtsBeta = () => renderEnterpriseBetaPlaceholder(
-    'Recruitment & ATS', 
-    'users', 
-    'Manage job postings, applicant pipelines, and interview scheduling all in one place. Streamline your hiring process from open role to final offer.'
-);
+// The ATS route now uses recruitment.js.
 
 // Learning and appraisal routes are handled by performance.js.
 

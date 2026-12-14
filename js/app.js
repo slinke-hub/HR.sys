@@ -14,6 +14,7 @@ function clearSessionViewState() {
     window.resetPayrollSession?.();
     window.resetDocumentsSession?.();
     window.resetPerformanceSession?.();
+    window.resetRecruitmentSession?.();
     window.closeEmployeeDetailsCard?.();
     window.currentAdminUsers = [];
     window.stopEmployeesRadar?.();
@@ -6857,6 +6858,9 @@ window.toggleRoleFeature = async function (role, featureId, isDisabled) {
 // Render User Management (Admin Only)
 window.handleCreateUser = async function (e) {
     e.preventDefault();
+    const viewerId=currentUser?.id, epoch=viewSessionEpoch;
+    const submit=e.target.querySelector('[type="submit"]');
+    if (!viewerId || submit?.disabled) return;
     if (!canCurrentUserManageUsers()) {
         showToast(t('analy_unauth') || 'You do not have access to User Management.', 'warning');
         return;
@@ -6873,7 +6877,10 @@ window.handleCreateUser = async function (e) {
     const departmentId = '';
     const nationality = '';
 
-    const { data, error } = await db.createUser(email, password, role, jobTitle, fullName, iqama, phone, departmentId, nationality, fullNameAr, employeeId);
+    if (submit) submit.disabled=true;
+    const { data, error } = await db.createUser(email, password, role, jobTitle, fullName, iqama, phone, departmentId, nationality, fullNameAr, employeeId)
+        .catch(()=>({error:{}})).finally(()=>{ if (submit) submit.disabled=false; });
+    if (epoch!==viewSessionEpoch || currentUser?.id!==viewerId || !canCurrentUserManageUsers()) return;
     if (!error) {
         const assignedEmployeeId = data?.emp_index ? formatEmployeeId(data.emp_index) : '';
         showToast(assignedEmployeeId ? `${t('toast_user_created_successfully')} (${assignedEmployeeId})` : t('toast_user_created_successfully'), 'success');
@@ -7102,13 +7109,12 @@ window.showAddUserModal = async () => {
     document.getElementById('addUserForm').reset();
     document.getElementById('addUserModal').classList.add('show');
 
-    handleNewUserNationalityChange('Saudi');
-
     if (window.lucide) window.lucide.createIcons();
 };
 
 window.closeAddUserModal = () => {
     document.getElementById('addUserModal').classList.remove('show');
+    document.getElementById('addUserForm')?.reset();
 };
 
 
@@ -13418,6 +13424,10 @@ window.renderView = async function (viewId, isBack = false) {
     document.body.classList.remove('crm-dashboard-active');
     if (currentView === 'employees' || viewId === 'employees') window.currentAdminUsers = [];
     if (currentView === 'time' && viewId !== 'time') attendanceLog.clear();
+    if (currentView === 'ats_beta' || viewId === 'ats_beta') {
+        window.resetRecruitmentSession?.();
+        delete window.viewHTMLCache.ats_beta;
+    }
     if (performanceViews.has(currentView) || performanceViews.has(viewId)) {
         window.resetPerformanceSession?.();
         for (const page of performanceViews) delete window.viewHTMLCache[page];
@@ -13563,7 +13573,10 @@ window.renderView = async function (viewId, isBack = false) {
             case 'integrations': content = await renderIntegrations(); break;
             case 'whatsapp_inbox': content = await window.renderWhatsAppInbox(); break;
             case 'hr_suite_beta': content = await window.renderHrSuiteBeta(); break;
-            case 'ats_beta': content = window.renderAtsBeta(); break;
+            case 'ats_beta':
+                content = await recruitmentDesk.render();
+                if (!content) return;
+                break;
             case 'surveys_beta': content = window.renderSurveysBeta(); break;
             case 'shifts_beta': content = window.renderShiftsBeta(); break;
             case 'expenses_beta': content = window.renderExpensesBeta(); break;
@@ -13596,7 +13609,7 @@ window.renderView = async function (viewId, isBack = false) {
             window.closeMobileNavigation({ restoreFocus: false });
         }
         console.log("renderView: updating viewContainer.innerHTML for", viewId);
-        if (!['employees','profile','time','payroll','documents'].includes(viewId) && !uncachedRequestViews.has(viewId) && !performanceViews.has(viewId)) window.viewHTMLCache[viewId] = content;
+        if (!['employees','profile','time','payroll','documents','ats_beta'].includes(viewId) && !uncachedRequestViews.has(viewId) && !performanceViews.has(viewId)) window.viewHTMLCache[viewId] = content;
         // Always update the view with the fresh content!
         viewContainer.innerHTML = content;
         applyFeatureAccessControls(viewContainer);
@@ -13629,7 +13642,7 @@ window.renderView = async function (viewId, isBack = false) {
         console.log("renderView: done updating DOM.");
     } else {
         console.log("renderView: skipped DOM update because currentView changed.");
-        if (!['employees','profile','time','payroll','documents'].includes(viewId) && !uncachedRequestViews.has(viewId) && !performanceViews.has(viewId)) window.viewHTMLCache[viewId] = content;
+        if (!['employees','profile','time','payroll','documents','ats_beta'].includes(viewId) && !uncachedRequestViews.has(viewId) && !performanceViews.has(viewId)) window.viewHTMLCache[viewId] = content;
     }
 
     // Show Back only when the app has an in-app parent or the current URL is
@@ -20473,7 +20486,7 @@ document.addEventListener('keydown', function (event) {
 const pageFilterSelector = 'table.data-table tbody tr, .card, .task-card, .list-group-item, .project-card, .client-card';
 function getPageFilterItems() {
     const root = document.getElementById('viewContainer');
-    if (root?.querySelector('.people-directory, #attendanceWorkspace, #leaveWorkspace, #payrollWorkspace, #docCenter, #performanceCenter, .lv-report, #myRequests')) return [];
+    if (root?.querySelector('.people-directory, #attendanceWorkspace, #leaveWorkspace, #payrollWorkspace, #docCenter, #performanceCenter, #recruitmentDesk, .lv-report, #myRequests')) return [];
     return [...(root?.querySelectorAll(pageFilterSelector) || [])].filter(item => {
         if (item.tagName === 'TR' && item.cells.length === 1 && item.cells[0].colSpan > 1) return false;
         return !item.querySelector(pageFilterSelector) && item.getClientRects().length > 0;

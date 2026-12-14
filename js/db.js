@@ -1525,6 +1525,56 @@ const db = {
         }
     },
     // ==========================================
+    // Recruitment lists deliberately omit contact details and interview notes.
+    async fetchRecruitment(scope,viewerId) {
+        if (!supabaseClient || !viewerId || !['company','own'].includes(scope)) return null;
+        const read = async (table,fields,restrict)=>{
+            const rows=[];
+            for (;;) {
+                const query=restrict(supabaseClient.from(table).select(fields,{count:'exact'}));
+                const {data,error,count}=await query.order('created_at',{ascending:false}).order('id')
+                    .range(rows.length,rows.length+249);
+                if (error || !Array.isArray(data) || !Number.isInteger(count)) throw new Error('Recruitment unavailable');
+                rows.push(...data);
+                if (count===rows.length) return rows;
+                if (!data.length || rows.length>count) throw new Error('Incomplete recruitment data');
+            }
+        };
+        try {
+            const {data:access,error}=await supabaseClient.rpc('recruitment_scope');
+            if (error || access!==scope) return null;
+            const jobs=await read('jobs','id,title,description,status,department_id,recruiter_id,closing_date,created_at,revision',
+                q=>scope==='company'?q:q.eq('recruiter_id',viewerId));
+            const candidates=[];
+            for (let i=0;i<jobs.length;i+=75) {
+                const ids=jobs.slice(i,i+75).map(j=>j.id);
+                const rows=await read('candidates',
+                    'id,job_id,first_name,last_name,status,created_at,revision,interview_at,rating,approval,requested_by,evaluated_by,start_date,hired_at,onboarding',
+                    q=>q.in('job_id',ids));
+                candidates.push(...rows);
+            }
+            return {jobs,candidates};
+        } catch { return null; }
+    },
+    async fetchRecruitmentDetails(id,jobId,revision) {
+        if (!supabaseClient || !id || !jobId || revision==null) return null;
+        try {
+            const {data,error}=await supabaseClient.from('candidates')
+                .select('email,phone,interview_location,assessment,review_note,rejection_reason')
+                .eq('id',id).eq('job_id',jobId).eq('revision',revision).single();
+            return error?null:data;
+        } catch { return null; }
+    },
+    async saveRecruitmentAction(action,payload) {
+        if (!supabaseClient) return {success:false};
+        try {
+            const {data,error}=await supabaseClient.rpc('recruitment_action',{p_action:action,p_data:payload});
+            if (!error && typeof data==='string' && data) return {success:true,id:data};
+            const reason=error?.code==='23505'?'duplicate':error?.message==='Interview conflict'?'conflict':
+                error?.message==='Refresh this record'?'stale':'unknown';
+            return {success:false,reason};
+        } catch { return {success:false}; }
+    },
     // PERFORMANCE GOALS
     // ==========================================
     // Page-specific projections keep draft feedback, task contents and private
