@@ -5,13 +5,34 @@
     border:1px solid var(--border-subtle);
 }
 #hrAssistantButton svg {width:19px; height:19px}
+@property --ha-ring-angle {
+    syntax:"<angle>";
+    inherits:false;
+    initial-value:0deg;
+}
+@keyframes ha-ring-sweep {to {--ha-ring-angle:360deg}}
 #hrAssistant::backdrop {background:rgba(9,23,43,.36)}
 #hrAssistant {
-    position:fixed; inset:0; margin:auto; margin-inline-end:24px; padding:0;
-    width:min(430px,100vw - 32px); height:min(670px,100dvh - 48px);
-    max-width:100%; max-height:100%; border:1px solid var(--border-subtle); border-radius:22px;
-    color:var(--text-primary); font-family:inherit; background:var(--bg-surface);
-    box-shadow:0 22px 70px #091a3730; overflow:hidden;
+    --ha-edge:20px;
+    --ha-top:max(env(safe-area-inset-top), min(12dvh, var(--ha-launcher-bottom, 56px) + 22px));
+    --ha-bottom:max(16px, env(safe-area-inset-bottom));
+    position:fixed; inset:var(--ha-top) auto auto max(var(--ha-edge),env(safe-area-inset-left));
+    box-sizing:border-box; margin:0; padding:0;
+    width:min(430px,100% - 24px - env(safe-area-inset-left) - env(safe-area-inset-right));
+    height:min(670px,100dvh - var(--ha-top) - var(--ha-bottom));
+    max-width:100%; max-height:100%; border:2px solid transparent; border-radius:22px;
+    color:var(--text-primary); font-family:inherit;
+    background:linear-gradient(var(--bg-surface),var(--bg-surface)) padding-box,
+        conic-gradient(from var(--ha-ring-angle,0deg),#13b8ae,#38c8f5 21%,#8871f6 43%,#427df2 62%,#0d9488 84%,#13b8ae) border-box;
+    box-shadow:0 0 18px #22c3ce38,0 10px 36px #6955da20,0 22px 70px #091a3730;
+    overflow:hidden;
+}
+#hrAssistant[data-side="right"] {left:auto;right:max(var(--ha-edge),env(safe-area-inset-right))}
+@media (prefers-reduced-motion:no-preference) {
+    #hrAssistant[open] {animation:ha-ring-sweep 4.5s ease-in-out}
+}
+@media (forced-colors:active) {
+    #hrAssistant[open] {border-color:CanvasText;background:Canvas;box-shadow:none;animation:none}
 }
 #hrAssistant[open] {display:grid;grid-template-rows:auto minmax(0,1fr) auto}
 #hrAssistant :is(h2,h3,p) {margin:0;line-height:1.55}
@@ -83,7 +104,7 @@
 #hrAssistant button:hover {border-color:var(--brand-primary);background:var(--brand-primary-soft)}
 #hrAssistant :is(.ha-summary,.ha-compose button):hover {background:var(--action-primary-hover)}
 @media (max-width:600px) {
-    #hrAssistant {margin:auto;width:calc(100vw - 16px);height:calc(100dvh - 24px - env(safe-area-inset-top) - env(safe-area-inset-bottom));border-radius:18px}
+    #hrAssistant {--ha-edge:8px;--ha-bottom:max(12px,env(safe-area-inset-bottom));height:calc(100dvh - var(--ha-top) - var(--ha-bottom));border-radius:18px}
     #hrAssistant .ha-head, #hrAssistant form {padding:12px}
     #hrAssistant .ha-log {padding:14px}
     #hrAssistant .ha-mark {width:36px;height:36px;margin:0}
