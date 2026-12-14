@@ -15920,6 +15920,15 @@ window.openLostDealSummaryModal = async function (dealOrId) {
     if (canonicalDealLifecycleStage(deal.stage) !== 'LOST') return window.openDealWorkflowModal(String(deal.id));
     activeLostDealId = String(deal.id);
     document.getElementById('crmLostDealName').textContent = deal.title || (t('crm_lost_deal') || 'Lost deal');
+    if (crmWebPipeline?.creatorInfo) {
+        const creator = crmWebPipeline.creatorInfo(deal, currentLang, window.pendingCrmDashboardPayload?.users);
+        const name = document.getElementById('crmLostDealName');
+        const attribution = document.getElementById('crmLostDealCreator') || document.createElement('p');
+        attribution.id = 'crmLostDealCreator';
+        attribution.className = 'page-subtitle';
+        attribution.textContent = creator.label + ' · ' + creator.name;
+        name.after(attribution);
+    }
     document.getElementById('crmLostDealReason').textContent = deal.lost_reason || (t('crm_no_loss_reason') || 'No reason was provided.');
     document.getElementById('crmLostDealDeleteButton').hidden = !canCurrentUserDeleteCrmDeals();
     document.getElementById('crmLostDealSummaryModal').classList.add('show');
@@ -16005,8 +16014,10 @@ window.openDealWorkflowModal = async function (dealId) {
         : (deal.assigned_to ? [String(deal.assigned_to)] : []);
     const assignees = assigneeIds.map(id => users.find(user => String(user.id) === id)).filter(Boolean);
     const dealStage = dealLifecycleLabel(deal.stage);
+    const creator = crmWebPipeline?.creatorInfo?.(deal, currentLang, users);
     const summaryFields = [
         [t('crm_client') || 'Client', clientName],
+        ...(creator ? [[creator.label, creator.name]] : []),
         [t('status') || 'Stage', dealStage],
         ...(canViewFinancials ? [[t('crm_amount_sar') || 'Amount (SAR)', Number(deal.amount || 0) > 0 ? `SAR ${Number(deal.amount).toLocaleString()}` : '—']] : []),
         [t('crm_closing_date') || 'Closing Date', deal.closing_date || '—'],

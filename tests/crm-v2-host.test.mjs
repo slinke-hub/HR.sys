@@ -13,7 +13,7 @@ function section(source,start,end) {
   assert.ok(i >= 0 && j > i, 'Missing integration boundary ' + start);
   return source.slice(i,j);
 }
-const forms = section(html,'<div class="modal" id="crmPresentationChoiceModal"','<div class="modal" id="dealWorkflowModal"');
+const forms = section(html,'<div class="modal" id="crmPresentationChoiceModal"','<div class="modal" id="editOrderModal"');
 const handlers = section(app,'function canonicalDealLifecycleStage(', 'function dealLifecycleLabel(')
   + section(app,'const CRM_PRESENTATION_FILE_ACCEPT =','window.showEditOrderModal =');
 const browser = await puppeteer.launch({headless:true});
@@ -147,4 +147,36 @@ try {
   assert.ok(await page.evaluate(()=>events.some(([kind,message])=>kind==='warning'&&message.startsWith('Project saved'))));
   assert.deepEqual(errors,[]);
   console.log('PASS order creation, financial redaction, no staging webhook, committed order survives follow-up failure');
+  await page.evaluate(()=>{
+    const deal = {id:'sample',title:'Example',stage:'LEAD',amount:998877,
+      created_by:'retired',created_by_employee:{full_name:'Sam & Lee',display_name_ar:'سامي'},
+      crm_clients:{name:'Test client',created_by_employee:{full_name:'Different creator'}}};
+    window.payload={...payload,deals:[deal,{...deal,id:'lost',stage:'LOST',lost_reason:'Example loss'}]};
+    window.db.fetchDeals=async()=>payload.deals;
+    window.db.fetchUsers=async()=>[];
+    window.db.fetchDealWorkflow=async()=>({});
+    Object.assign(window,{
+      activeDealWorkflowContext:null,activeLostDealId:null,canCurrentUserUseCRM:async()=>true,
+      dealLifecycleLabel:key=>key,renderCrmClientCreatorBadge:()=> 'Different creator',
+      canCurrentUserDeleteCrmDeals:()=>false,renderDealLifecycle:()=>{},renderDealWorkflowContents:()=>{},
+      resetDealAttachmentUploadForm:()=>{},updateDealWorkflowStageSaveState:()=>{}
+    });
+    MogamCrmDashboard.mount(document.querySelector('#crm-react-root'),payload);
+  });
+  await page.addScriptTag({content:section(app,'window.openLostDealSummaryModal =','window.deleteCrmDeal =')
+    +section(app,'window.openDealWorkflowModal =','window.closeDealImagePreview =')});
+  await page.waitForSelector('#deal-card-sample');
+  await page.click('#deal-card-sample .v2-info');
+  await page.waitForSelector('#dealWorkflowModal.show');
+  const summary=await page.$eval('#dealWorkflowSummary',el=>el.textContent);
+  assert.match(summary,/Deal created bySam & Lee/);
+  assert.match(summary,/Different creator/);
+  assert.doesNotMatch(summary,/998,?877/);
+  await page.evaluate(()=>window.closeDealWorkflowModal());
+  await page.click('#deal-card-lost .v2-creator');
+  await page.waitForSelector('#crmLostDealSummaryModal.show');
+  assert.equal(await page.$eval('#crmLostDealCreator',el=>el.textContent),'Deal created by · Sam & Lee');
+  assert.equal(await page.$eval('#crmLostDealReason',el=>el.textContent),'Example loss');
+  assert.deepEqual(errors,[]);
+  console.log('PASS live deal and lost summary handlers with an inactive creator and separate client creator');
 } finally {await browser.close();}

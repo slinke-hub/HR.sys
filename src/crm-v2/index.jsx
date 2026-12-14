@@ -8,6 +8,7 @@ import { salesCopy } from './sales-copy.mjs';
 import { Insights, rateLabel } from './Insights.jsx';
 import { FollowUps } from './FollowUps.jsx';
 import { ExportDialog } from './ExportDialog.jsx';
+import { creatorInfo, openFromCard } from './deal-card.mjs';
 import './workspace.css';
 import './sales.css';
 
@@ -42,7 +43,7 @@ function Metric({ Icon, name, value, hint }) {
     <span>{name}</span><strong dir="auto">{value}</strong></div>;
 }
 
-function Card({ deal, lang, text, t, canMove, canOpenDetails, canDeleteDeals, canViewFinancials,
+function Card({ deal, creator, lang, text, t, canMove, canOpenDetails, canDeleteDeals, canViewFinancials,
   canEdit, today, pending, move, formatter, list, drag }) {
   const id = String(deal.id);
   const stage = visibleStage(deal.stage);
@@ -58,8 +59,14 @@ function Card({ deal, lang, text, t, canMove, canOpenDetails, canDeleteDeals, ca
   const design = String(deal.design_task_status || '').toUpperCase();
   const designLabel = design === 'COMPLETED' ? text.designCompleted
     : design === 'LATE' || (deal.design_task_due_date && deal.design_task_due_date < today) ? text.designLate : text.designInProgress;
-  const open = () => stage === 'LOST' ? window.openLostDealSummaryModal?.(deal) : window.openDealWorkflowModal?.(id);
+  const canOpen = canOpenDetails && !pending;
+  const open = () => {
+    if (!canOpen || drag.current) return;
+    if (stage === 'LOST') window.openLostDealSummaryModal?.(deal);
+    else window.openDealWorkflowModal?.(id);
+  };
   return <article id={'deal-card-' + id} className="v2-card" data-stage={stage || ''} aria-busy={pending}
+    data-openable={canOpen} onClick={canOpen ? event=>openFromCard(event,open) : undefined}
     draggable={draggable} onDragStart={event => {
       if (!draggable) return event.preventDefault();
       drag.current = id;
@@ -68,12 +75,13 @@ function Card({ deal, lang, text, t, canMove, canOpenDetails, canDeleteDeals, ca
     }} onDragEnd={() => { drag.current = null; }}>
     <div className="v2-identity">
       <div className="v2-card-title">
-        <button type="button" className="v2-open" disabled={!canOpenDetails} onClick={open}
+        <button type="button" className="v2-open" disabled={!canOpen} onClick={open}
           aria-label={text.viewDeal + ' · ' + client} title={client}><bdi>{client}</bdi></button>
         {draggable && <GripVertical size={15} aria-hidden="true" />}
       </div>
       {description && <p dir="auto" title={description}>{description}</p>}
-      <ClientCreatorBadge client={deal.crm_clients} lang={lang} />
+      <div className="v2-creator">{creator.label} <bdi>{creator.name}</bdi></div>
+      {deal.crm_clients && <div className="v2-client-origin">{t.client} · <ClientCreatorBadge client={deal.crm_clients} lang={lang} /></div>}
     </div>
     {list && <span className="v2-label">{stageLabel(deal.stage, lang)}</span>}
     <div className="v2-info">
@@ -140,6 +148,7 @@ function Workspace({ payload, lang, text, deals, canOpenDetails, canViewFinancia
   const canMove = canInteract && payload.canChangeStage === true;
   const people = useMemo(()=>new Map(deals.flatMap(owners).map(p => [String(p.id), localizedEmployeeName(p, lang)])),[deals,lang]);
   const ownerName = id => id ? people.get(String(id)) || s.unknown : text.unassigned;
+  const creators = useMemo(()=>new Map(deals.map(deal=>[deal.id,creatorInfo(deal,lang,payload.users)])),[deals,lang,payload.users]);
   const needle = searchKey(query);
   const matches = deals.filter(deal => {
     if (view !== 'followups' && !createdIn(deal,period,today)) return false;
@@ -149,7 +158,8 @@ function Workspace({ payload, lang, text, deals, canOpenDetails, canViewFinancia
     const ids = ownerIds(deal);
     if (owner === 'unassigned' ? ids.length : owner && !ids.includes(owner)) return false;
     return !needle || searchKey([deal.title, deal.clientName, deal.details, deal.technical_description,
-      deal.event_type, ...owners(deal).flatMap(p => [localizedEmployeeName(p, 'ar'), localizedEmployeeName(p, 'en')])].join(' ')).includes(needle);
+      deal.event_type, creators.get(deal.id).name, deal.created_by_employee?.full_name, deal.created_by_employee?.display_name_ar,
+      ...owners(deal).flatMap(p => [localizedEmployeeName(p, 'ar'), localizedEmployeeName(p, 'en')])].join(' ')).includes(needle);
   });
   const counts = { documents: 0, closing: 0, review: 0 };
   for (const deal of matches) {
@@ -190,7 +200,7 @@ function Workspace({ payload, lang, text, deals, canOpenDetails, canViewFinancia
       setBusy(new Set(pending.current));
     }
   };
-  const renderCard = deal => <Card key={deal.id} {...{ deal, lang, text, t, canMove, canEdit, canOpenDetails,
+  const renderCard = deal => <Card key={deal.id} creator={creators.get(deal.id)} {...{ deal, lang, text, t, canMove, canEdit, canOpenDetails,
     canViewFinancials, canDeleteDeals, move, formatter, list, today, drag }} pending={busy.has(String(deal.id))}/>;
   return <section className="crm-v2" data-workspace={view} aria-label="CRM V2">
     <div className="v2-heading">
@@ -250,7 +260,7 @@ function Workspace({ payload, lang, text, deals, canOpenDetails, canViewFinancia
       <button type="button" onClick={()=>switchView('insights')}>{s.back}</button>
     </div>}
     {view==='insights' && <Insights {...{summary,lang,text,t,ownerName,inspect}} financials={canViewFinancials}/>}
-    {view==='followups' && <FollowUps {...{payload,lang,t,today,formatter,ownerName,canEdit,canOpenDetails}} deals={filtered}/>}
+    {view==='followups' && <FollowUps {...{payload,lang,t,today,formatter,ownerName,creators,canEdit,canOpenDetails}} deals={filtered}/>}
     {pipelineView && <>
     {message && <p className="v2-notice" role="alert">{message}</p>}
     {!filtered.length && deals.length > 0 && <p className="v2-notice">{t.noMatches}</p>}
@@ -276,7 +286,7 @@ function Workspace({ payload, lang, text, deals, canOpenDetails, canViewFinancia
   </section>;
 }
 
-export const pipeline = { stages, visibleStage, stageLabel, destinations };
+export const pipeline = { stages, visibleStage, stageLabel, destinations, creatorInfo };
 const workspace = { View: Workspace };
 export function mount(root, payload) { mountDashboard(root, payload, workspace); }
 export { unmount };
