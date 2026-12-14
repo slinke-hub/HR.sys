@@ -16,7 +16,7 @@ assert.match(app, /canMarketingManagerEditTask\(task\)/);
 assert.match(app, /if \(!canEditTaskRecord\(task\) \|\| isMq20Profile\(\)\)/);
 
 assert.match(app, /const isMq20Profile = .*employee_id.*MQ-20/);
-assert.match(app, /if \(isMq20Profile\(viewerProfile\)\) return canViewTaskViaEmployeeGrant\(task\)/);
+assert.match(app, /if \(isMq20Profile\(viewerProfile\)\) return canExecuteMq20ContactDiscussionTask\(task\) \|\| canViewTaskViaEmployeeGrant\(task\)/);
 assert.match(app, /let canCreateTask = !!currentUser && !isMq20Profile\(\)/);
 assert.match(app, /This account has view-only task access/);
 assert.match(app, /task-access-locked/);

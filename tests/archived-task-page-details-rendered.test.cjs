@@ -39,6 +39,7 @@ const html = `<!doctype html><html><body>
     const page = await browser.newPage();
     await page.setContent(html);
     await page.evaluate(source => {
+      window.viewSessionEpoch = 1;
       window.currentView = 'archived_tasks';
       window.currentUser = { id: 'synthetic-employee' };
       window.currentUserProfile = {};
