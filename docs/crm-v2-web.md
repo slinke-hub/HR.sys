@@ -45,6 +45,12 @@ The Next action filter separates deals awaiting documents, deals ready for a clo
 
 The web forms prevent repeat submissions and wait for the server before moving the card. A failed loss keeps the reason for retry. Once an order succeeds, a later attachment or notification error shows a warning and leaves the deal Won. The staging web build skips the deal-won webhook.
 
+## Excel downloads
+
+In the pipeline, select **Download Excel**. Choose Today, Last 7 days, Last 30 days, This month, Last month or All dates. Edit From and To for a custom interval. Use the same date in both fields for a single day. Dates follow deal creation in Riyadh, including both endpoints. This month is the default and ends today. The rolling periods include today.
+
+The count reflects the rows that will appear in the workbook. When pipeline filters are active they apply by default. Clear **Apply current pipeline filters** to include other authorized deals within the interval. Empty, incomplete, reversed and future ranges cannot be downloaded. The existing financial visibility rules and five stage names also apply in the workbook.
+
 ## Sales insights and follow-ups
 
 Sales insights uses the same authorized deals as the board. Search and owner filters carry across views. The period filter selects deals by creation date in Riyadh, using the current month, the last 30 or 90 days including today, or all dates. The charts show the current state of that group. Selecting a stage or an owner opens the matching list. The primary owner receives credit once for each shared deal, with the first assignee used when the primary owner is absent. The owner filter includes secondary assignments. Unknown stages are counted separately. Financial amounts appear only when the host grants financial visibility. The Won total is deal value and does not establish cash collected.
@@ -62,6 +68,8 @@ Before integrating, compare the latest main and Android changes to the CRM secti
 ## Reproduce locally
 
 Use Node 24 with the project's locked dependencies and an installed Puppeteer browser.
+
+- `node tests/crm-v2-export.test.mjs` loads production styles and the bundled Excel library with synthetic data, checks both themes and languages, and reads serialized workbooks back to verify date boundaries, filters and redaction.
 
 - `node scripts/preview-crm-v2.mjs` creates `outputs/crm-v2/CRM-V2.html`. The page uses synthetic records, blocks network connections and simulates edits and closing actions in memory. Reload to reset. No real uploads, orders or CRM writes occur.
 - `node tests/crm-v2-web.test.mjs` checks the five-stage projection, modal rendering, route guards, order and loss forms, read-only access, bilingual filtering, moves and failed saves, export redaction, and mobile fallback. Browser screenshots are written alongside the demo.

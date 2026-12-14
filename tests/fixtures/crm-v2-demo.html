@@ -79,7 +79,7 @@ function render() {
   $('theme').textContent=document.documentElement.dataset.theme==='dark'?tr('Light','فاتح'):tr('Dark','داكن');
   examples.forEach((row,i)=>{ clients[i].name=row[ar?2:1]; if (!deals[i].edited) deals[i].title=row[ar?4:3]; });
   tasks[0].title=tr('Confirm the conference brief','تأكيد متطلبات المؤتمر');
-  ui.mount($('crm-react-root'),{deals:[...deals],tasks,users,clients,profile:users[0],lang:ar?'ar':'en',canInteractCrm:true,canEditDeal:true,canChangeStage:true,canViewFinancials:true});
+  ui.mount($('crm-react-root'),{deals:[...deals],tasks,users,clients,profile:users[0],lang:ar?'ar':'en',canInteractCrm:true,canEditDeal:true,canChangeStage:true,canViewFinancials:true,canExportCrmDeals:true});
 }
 $('locale').onclick=()=>{ar=!ar;render()};
 $('theme').onclick=()=>{document.documentElement.dataset.theme=document.documentElement.dataset.theme==='dark'?'light':'dark';render()};

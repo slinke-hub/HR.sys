@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowRightLeft, BarChart3, CalendarDays, CheckCircle2, CircleDollarSign, Columns3, Download, ListChecks,
+import { ArrowRightLeft, BarChart3, CalendarDays, CheckCircle2, ChevronDown, CircleDollarSign, Columns3, Download, ListChecks,
   FileUp, GripVertical, List, Pencil, Plus, Search, Target, Trash2, UserPlus, Users, X } from 'lucide-react';
 import { mount as mountDashboard, unmount, localizedEmployeeName, ClientCreatorBadge, crmDateInRiyadh, money } from '../crm-dashboard.jsx';
 import { destinations, followUp, groupDeals, searchKey, stageLabel, stages, visibleStage } from './pipeline.mjs';
@@ -7,6 +7,7 @@ import { closingDay, createdIn, isOverdue, primaryOwner, summarize } from './sal
 import { salesCopy } from './sales-copy.mjs';
 import { Insights, rateLabel } from './Insights.jsx';
 import { FollowUps } from './FollowUps.jsx';
+import { ExportDialog } from './ExportDialog.jsx';
 import './workspace.css';
 import './sales.css';
 
@@ -115,7 +116,7 @@ function useRiyadhDay() {
 }
 
 function Workspace({ payload, lang, text, deals, canOpenDetails, canViewFinancials, canDeleteDeals,
-  openExportRange, onDealStageChange, query, setQuery }) {
+  writeExcel, onDealStageChange, query, setQuery }) {
   const t = copy[lang];
   const s = salesCopy[lang];
   const [view,setView] = useState('pipeline');
@@ -126,6 +127,7 @@ function Workspace({ payload, lang, text, deals, canOpenDetails, canViewFinancia
   const [action, setAction] = useState('');
   const [overdue, setOverdue] = useState(false);
   const [list, setList] = useState(false);
+  const [exportOpen, setExportOpen] = useState(false);
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(new Set());
   const pending = useRef(new Set());
@@ -194,11 +196,16 @@ function Workspace({ payload, lang, text, deals, canOpenDetails, canViewFinancia
     <div className="v2-heading">
       <h1>{t.title} <span dir="ltr">CRM V2</span></h1>
       <div className="v2-tools">
-        {pipelineView && payload.canExportCrmDeals === true && <button type="button" onClick={openExportRange}><Download size={16}/>{text.exportDeals}</button>}
+        {pipelineView && payload.canExportCrmDeals === true && <button type="button" className="v2-download"
+          aria-haspopup="dialog" onClick={()=>setExportOpen(true)}><Download size={16}/>{text.exportDeals}<ChevronDown size={15}/></button>}
         {canInteract && <button type="button" onClick={() => window.showCRMClientModal?.()}><UserPlus size={16}/>{text.addClient}</button>}
-        {canEdit && <button type="button" data-crm-new-deal className="v2-primary" onClick={() => window.showCRMDealModal?.()}><Plus size={17}/>{text.newDeal}</button>}
+        {canEdit && <button type="button" data-crm-new-deal className="v2-primary" onClick={() => window.showCRMDealModal?.()}><Plus size={17} strokeWidth={2.5}/>{text.newDeal}</button>}
       </div>
     </div>
+    {exportOpen && pipelineView && payload.canExportCrmDeals === true && <ExportDialog
+      key={payload.profile?.id} {...{payload, deals, filtered, lang, text, today, writeExcel}}
+      hasFilters={Boolean(query || owner || action || overdue || drill || period)}
+      close={()=>setExportOpen(false)}/>}
     <nav className="v2-nav" aria-label={s.views}>
       {Object.entries({pipeline:Columns3, insights:BarChart3, followups:ListChecks}).map(([key,Icon])=>
         <button key={key} type="button" data-view-v2={key} aria-pressed={view===key}
@@ -270,6 +277,6 @@ function Workspace({ payload, lang, text, deals, canOpenDetails, canViewFinancia
 }
 
 export const pipeline = { stages, visibleStage, stageLabel, destinations };
-const workspace = { View: Workspace, stageLabel };
+const workspace = { View: Workspace };
 export function mount(root, payload) { mountDashboard(root, payload, workspace); }
 export { unmount };
