@@ -1,0 +1,127 @@
+.crm-v2 {
+  --v2-lost: #879ab4;
+  --v2-link: var(--accent-text);
+}
+[data-theme=dark] .crm-v2 { --v2-link: var(--v2-dot); }
+/* The shared dashboard widgets show unfiltered totals. Keep them on the pipeline. */
+.mogam-crm-react .crm-v2:is([data-workspace=insights],[data-workspace=followups]) + section.tw-grid { display:none !important; }
+.crm-v2[data-workspace=insights] .v2-metric:last-child svg { color:var(--v2-alert); }
+.v2-nav, .v2-drill, .v2-panel h2, .v2-panel button, .v2-remind h2, .v2-remind footer,
+.v2-legend, .v2-buckets, .v2-deadline span, .v2-queue-actions, .v2-queue-work small {
+  display:flex; align-items:center; gap:8px;
+}
+.v2-nav { border-bottom:1px solid var(--v2-line); margin-bottom:18px; gap:24px; }
+.crm-v2 .v2-nav button, .crm-v2 .v2-panel button, .crm-v2 .v2-drill button {
+  padding:0; background:transparent; border:none; color:var(--v2-muted); font-weight:650; font-size:13px;
+}
+.crm-v2 .v2-nav button {
+  display:flex; align-items:center; gap:8px; border-bottom:3px solid transparent; padding:8px 2px 12px;
+}
+.crm-v2 .v2-nav button[aria-pressed=true] { color:var(--v2-link); border-color:currentColor; }
+.v2-drill { justify-content:space-between; background:var(--v2-rail); padding:10px 16px; border-radius:10px; margin-bottom:12px; }
+.crm-v2 .v2-drill button { text-decoration:underline; }
+.v2-insights { display:grid; gap:16px; grid-template-columns:minmax(0,1.7fr) minmax(270px,1fr); }
+.v2-scope, .v2-team { grid-column:1/-1; }
+.v2-scope, .v2-panel p, .v2-remind p { margin:0; font-size:13px; color:var(--v2-muted); line-height:1.55; }
+.v2-panel, .v2-remind {
+  padding:20px 22px; background:var(--v2-surface); border:1px solid var(--v2-line); border-radius:16px;
+  color:var(--v2-ink); min-width:0; font-variant-numeric:tabular-nums;
+}
+.v2-panel h2, .v2-remind h2 { font-size:17px; margin:0 0 6px; font-weight:750; color:inherit; }
+.v2-panel h2 svg, .v2-remind h2 svg { color:var(--v2-link); }
+.v2-panel h2 span { margin-inline-start:auto; }
+.v2-distribution h2 { margin-bottom:12px; }
+.crm-v2 .v2-distribution button {
+  display:grid; width:100%; grid-template-columns:100px minmax(0,1fr) 34px 105px 18px;
+  min-height:42px; text-align:end; border-radius:6px;
+}
+.crm-v2 .v2-distribution button:not(:has(bdi)) { grid-template-columns:100px minmax(0,1fr) 34px 18px; }
+.v2-distribution button span:first-child { text-align:start; }
+.v2-distribution button b, .v2-team tbody { color:var(--v2-ink); }
+.v2-distribution button svg { justify-self:end; }
+.v2-distribution button:disabled svg { visibility:hidden; }
+.v2-distribution button:not(:disabled):hover, .v2-team tr:hover { background:var(--v2-rail); }
+.v2-track { width:100%; height:12px; background:var(--v2-line); border-radius:5px; overflow:hidden; }
+.v2-track i { display:block; background:var(--v2-dot); height:100%; border-radius:inherit; }
+[data-inspect-stage=WON] i, .v2-legend i { background:var(--v2-positive); }
+[data-inspect-stage=LOST] i, .v2-legend button:last-child i { background:var(--v2-lost); }
+.v2-outcomes { display:flex; flex-direction:column; justify-content:space-between; gap:12px; }
+.v2-ring {
+  margin:auto; padding:16px; width:152px; height:152px; border-radius:50%;
+  background:conic-gradient(var(--v2-positive) var(--won-share), var(--ring-rest) 0);
+}
+.v2-ring div {
+  background:var(--v2-surface); border-radius:50%; height:100%; display:flex; flex-direction:column;
+  align-items:center; justify-content:center; font-size:12px; color:var(--v2-muted);
+}
+.v2-ring strong { font-size:28px; font-weight:750; color:var(--v2-ink); }
+.v2-legend { justify-content:center; gap:24px; }
+.v2-legend i { width:10px; height:10px; border-radius:50%; }
+.v2-legend button:not(:disabled):hover, .v2-queue-deal button:not(:disabled):hover, .v2-team button:hover { text-decoration:underline; }
+.v2-table-wrap { overflow-x:auto; margin-top:12px; }
+.v2-team table { width:100%; border-collapse:collapse; font-size:13px; }
+.v2-team :is(th,td) { text-align:end; padding:12px; border-bottom:1px solid var(--v2-line); white-space:nowrap; }
+.v2-team th:first-child { text-align:start; }
+.v2-team thead { background:var(--v2-rail); color:var(--v2-muted); }
+.v2-team tbody tr:last-child > * { border:0; }
+.crm-v2 .v2-team button, .crm-v2 .v2-queue-work button { color:var(--v2-link); text-align:start; }
+.v2-buckets { flex-wrap:wrap; gap:6px; margin-block:16px; }
+.crm-v2 .v2-buckets button, .crm-v2 .v2-queue-actions button, .v2-remind :is(button,input,select) {
+  border:1px solid var(--v2-line); padding:8px 12px; border-radius:9px; min-height:37px;
+  color:var(--v2-ink); background:var(--v2-surface); font-size:13px;
+}
+.crm-v2 .v2-buckets button[aria-pressed=true] { background:var(--v2-rail); border-color:var(--v2-dot); }
+.v2-buckets b { color:var(--v2-muted); }
+.v2-queue article {
+  border-top:1px solid var(--v2-line); display:grid; gap:16px; align-items:center;
+  grid-template-columns:145px minmax(0,1fr) minmax(0,1.3fr) minmax(170px,auto);
+  padding-block:16px; font-size:13px; overflow-wrap:anywhere;
+}
+.v2-queue article > div:not(.v2-queue-actions) { display:grid; gap:4px; justify-items:start; }
+.v2-queue small, .v2-deadline span { font-size:12px; color:var(--v2-muted); }
+.v2-deadline span { font-weight:700; }
+.v2-queue [data-urgency=late] .v2-deadline span, .crm-v2 .v2-warning, .v2-buckets [data-due=late] b { color:var(--v2-alert); }
+.v2-queue [data-urgency=today] .v2-deadline span, .crm-v2 .v2-success { color:var(--v2-positive); }
+.crm-v2 .v2-queue-deal button { color:inherit; font-size:15px; text-align:start; overflow-wrap:anywhere; }
+.v2-queue-work button, .v2-queue-work small { max-width:100%; overflow-wrap:anywhere; }
+.v2-queue-actions { justify-content:flex-end; }
+.crm-v2 .v2-queue-actions button { color:var(--v2-link); }
+.v2-queue .v2-queue-empty { text-align:center; padding:32px 0; }
+.v2-queue p[role=status] { margin-block:12px; }
+.v2-remind { margin:auto; width:min(390px,94vw); max-height:90dvh; box-shadow:0 16px 48px #0003; }
+.v2-remind::backdrop { background:#07142799; }
+.v2-remind form, .v2-remind label { display:grid; gap:12px; grid-template-columns:minmax(0,1fr); }
+.v2-remind label { gap:4px; font-size:13px; font-weight:650; }
+.v2-remind strong { overflow-wrap:anywhere; }
+.v2-remind footer { justify-content:flex-end; }
+.crm-v2 .v2-remind footer button {
+  border:1px solid var(--v2-line); border-radius:9px; padding:9px 15px;
+  min-height:42px; color:var(--v2-ink); font-size:14px; justify-content:center;
+}
+.crm-v2 .v2-remind footer .v2-save { background:var(--action-primary-bg); color:var(--action-primary-text); border-color:transparent; }
+.crm-v2 .v2-remind :is(button,input,select):disabled { opacity:.65; }
+.crm-v2 .v2-distribution button bdi { overflow-wrap:anywhere; }
+.crm-v2:lang(ar) .v2-nav button, .crm-v2:lang(ar) .v2-queue button { font-size:14px; }
+[data-theme=dark] .v2-remind input { color-scheme:dark; }
+@container (max-width:900px) {
+  .v2-queue article { grid-template-columns:minmax(120px,.7fr) minmax(0,1fr); gap:10px 16px; }
+  .v2-queue article .v2-queue-work { grid-column:2; grid-row:2; }
+  .v2-queue-actions { grid-column:1; grid-row:2; justify-content:flex-start; flex-wrap:wrap; }
+  .v2-insights { grid-template-columns:minmax(0,1fr); }
+}
+@container (max-width:560px) {
+  .v2-nav { gap:6px; justify-content:space-between; }
+  .crm-v2 .v2-nav button { font-size:12px; gap:4px; }
+  .v2-nav button svg { display:none; }
+  .v2-panel { padding:14px; }
+  .crm-v2 .v2-distribution button { grid-template-columns:1fr auto auto 16px; gap:4px 10px; padding-block:7px; }
+  .v2-distribution button:has(bdi) .v2-track { grid-column:1/-1; grid-row:2; height:7px; }
+  .v2-buckets { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .crm-v2 .v2-buckets button { justify-content:space-between; font-size:12px; padding:8px; }
+  .v2-queue article { grid-template-columns:minmax(0,1fr); }
+  .v2-queue article .v2-queue-work, .v2-queue-actions { grid-area:auto; }
+  .v2-queue article div.v2-deadline:not(.v2-queue-actions) { display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
+  .v2-team :is(th,td) { padding:10px 8px; }
+  .v2-team th:first-child { position:sticky; inset-inline-start:0; background:var(--v2-surface); }
+  .v2-team th bdi { max-width:110px; white-space:normal; overflow-wrap:anywhere; }
+}

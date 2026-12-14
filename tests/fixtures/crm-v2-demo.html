@@ -36,16 +36,26 @@ const examples = [
   ['WON','East Gate','بوابة الشرق','Brand activation','تفعيل العلامة',86500,-5],
   ['LOST','Cedar Works','أعمال الأرز','Pop-up pavilion','جناح مؤقت',42000,-7],
   ['NEGOTIATION','Rimal Events','فعاليات رمال','Festival logistics','تنظيم المهرجان',73500,3],
-  ['LEAD','Dune Design','تصميم الكثبان','Exhibition booth','جناح المعرض',32500,4],
+  ['LEAD','Dune Design','تصميم الكثبان','Exhibition booth','جناح المعرض',32500,null],
   ['QUALIFICATION','Northlight','نور الشمال','Corporate dinner','عشاء الشركة',38000,-2],
   ['WON','Dalia Studio','استوديو داليا','Product showcase','معرض المنتجات',61500,-3]
 ];
-const day = delta => new Date(Date.now()+delta*86400000).toISOString().slice(0,10);
+const day = delta => new Date(Date.now()+3*3600000+delta*86400000).toISOString().slice(0,10);
 let ar = false;
 const tr = (en,arabic) => ar ? arabic : en;
 const clients = examples.map((row,i)=>({id:'c'+i,name:row[1],created_at:day(-10-i),created_by_employee:users[i%3]}));
 const deals = examples.map((row,i)=>({id:String(i),stage:row[0],client_id:clients[i].id,crm_clients:clients[i],
-  assigned_to:users[(i+1)%3].id,amount:row[5],closing_date:day(row[6]),created_at:day(-10-i)}));
+  assigned_to:users[(i+1)%3].id,amount:row[5],closing_date:row[6]==null ? null : day(row[6]),created_at:day(-10-i*6)}));
+const currentUser=users[0];
+const pages=new Set(['tasks','schedule','crm']);
+const hasExplicitPageGrant=page=>pages.has(page);
+const reminders=[];
+const db={
+  fetchReminders:async id=>reminders.filter(r=>r.user_id===id).map(r=>({...r})),
+  createReminder:async record=>{reminders.push({...record});return {success:true};},
+  updateReminderStatus:async (id,status)=>{reminders.find(r=>r.id===id).status=status;return {success:true};}
+};
+const tasks=[{id:'check',assignee_id:currentUser.id,crm_deal_id:'2',status:'todo',due_date:day(0)}];
 function render() {
   document.documentElement.dir=ar?'rtl':'ltr';
   document.documentElement.lang=ar?'ar':'en';
@@ -53,7 +63,8 @@ function render() {
   $('offline').textContent=tr('Offline demo · Sample data','نسخة محلية · بيانات تجريبية');
   $('theme').textContent=document.documentElement.dataset.theme==='dark'?tr('Light','فاتح'):tr('Dark','داكن');
   examples.forEach((row,i)=>{ clients[i].name=row[ar?2:1]; if (!deals[i].edited) deals[i].title=row[ar?4:3]; });
-  ui.mount($('crm-react-root'),{deals:[...deals],users,clients,profile:users[0],lang:ar?'ar':'en',canInteractCrm:true,canEditDeal:true,canChangeStage:true,canViewFinancials:true});
+  tasks[0].title=tr('Confirm the conference brief','تأكيد متطلبات المؤتمر');
+  ui.mount($('crm-react-root'),{deals:[...deals],tasks,users,clients,profile:users[0],lang:ar?'ar':'en',canInteractCrm:true,canEditDeal:true,canChangeStage:true,canViewFinancials:true});
 }
 $('locale').onclick=()=>{ar=!ar;render()};
 $('theme').onclick=()=>{document.documentElement.dataset.theme=document.documentElement.dataset.theme==='dark'?'light':'dark';render()};
@@ -72,6 +83,10 @@ function dialog(title,body,save,initial) {
   editor.showModal();
 }
 const find = id => deals.find(d=>d.id===id);
+window.openTaskDetailsModal=id=>{
+  const task=tasks.find(row=>row.id===id);
+  dialog(task.title,tr('Complete this sample task?','إكمال المهمة التجريبية؟'),()=>{task.status='completed';});
+};
 window.openDealWorkflowModal=id=>{
   const d=find(id);
   dialog(d.crm_clients.name,[d.title,ui.pipeline.stageLabel(d.stage,ar?'ar':'en'),d.closing_date].filter(Boolean).join(' · '));

@@ -1,9 +1,14 @@
-import React, { useMemo, useRef, useState } from 'react';
-import { ArrowRightLeft, CalendarDays, CheckCircle2, CircleDollarSign, Columns3, Download,
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { ArrowRightLeft, BarChart3, CalendarDays, CheckCircle2, CircleDollarSign, Columns3, Download, ListChecks,
   FileUp, GripVertical, List, Pencil, Plus, Search, Target, Trash2, UserPlus, Users, X } from 'lucide-react';
 import { mount as mountDashboard, unmount, localizedEmployeeName, ClientCreatorBadge, crmDateInRiyadh, money } from '../crm-dashboard.jsx';
 import { destinations, followUp, groupDeals, searchKey, stageLabel, stages, visibleStage } from './pipeline.mjs';
+import { closingDay, createdIn, isOverdue, primaryOwner, summarize } from './sales.mjs';
+import { salesCopy } from './sales-copy.mjs';
+import { Insights, rateLabel } from './Insights.jsx';
+import { FollowUps } from './FollowUps.jsx';
 import './workspace.css';
+import './sales.css';
 
 const copy = {
   en: {
@@ -30,9 +35,6 @@ const copy = {
 
 const owners = deal => deal.assignees?.length ? deal.assignees : deal.assignee ? [deal.assignee] : [];
 const ownerIds = deal => (deal.assignee_ids?.length ? deal.assignee_ids : [deal.assigned_to]).filter(Boolean).map(String);
-const isOpen = deal => ['LEAD', 'QUALIFICATION', 'DISCUSSION'].includes(visibleStage(deal.stage));
-const closingDay = deal => deal.closing_date ? String(deal.closing_date).slice(0, 10) : '';
-const isOverdue = (deal, today) => isOpen(deal) && !!closingDay(deal) && closingDay(deal) < today;
 
 function Metric({ Icon, name, value, hint }) {
   return <div className="v2-metric" title={hint}><Icon size={18} aria-hidden="true" />
@@ -101,9 +103,25 @@ function Card({ deal, lang, text, t, canMove, canOpenDetails, canDeleteDeals, ca
   </article>;
 }
 
+function useRiyadhDay() {
+  const [today,setToday] = useState(()=>crmDateInRiyadh(new Date()));
+  useEffect(()=>{
+    const refresh = () => setToday(crmDateInRiyadh(new Date()));
+    const timer = setInterval(refresh, 60000);
+    document.addEventListener('visibilitychange',refresh);
+    return ()=>{ clearInterval(timer); document.removeEventListener('visibilitychange',refresh); };
+  },[]);
+  return today;
+}
+
 function Workspace({ payload, lang, text, deals, canOpenDetails, canViewFinancials, canDeleteDeals,
   openExportRange, onDealStageChange, query, setQuery }) {
   const t = copy[lang];
+  const s = salesCopy[lang];
+  const [view,setView] = useState('pipeline');
+  const [period,setPeriod] = useState('');
+  const [drill,setDrill] = useState(null);
+  const pipelineView = view === 'pipeline';
   const [owner, setOwner] = useState('');
   const [action, setAction] = useState('');
   const [overdue, setOverdue] = useState(false);
@@ -112,19 +130,20 @@ function Workspace({ payload, lang, text, deals, canOpenDetails, canViewFinancia
   const [busy, setBusy] = useState(new Set());
   const pending = useRef(new Set());
   const drag = useRef(null);
-  const today = crmDateInRiyadh(new Date());
+  const today = useRiyadhDay();
   const formatter = useMemo(() => new Intl.DateTimeFormat(lang === 'ar' ? 'ar-SA-u-ca-gregory' : 'en-GB',
     { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Asia/Riyadh' }), [lang]);
   const canInteract = payload.canInteractCrm === true;
   const canEdit = canInteract && payload.canEditDeal === true;
   const canMove = canInteract && payload.canChangeStage === true;
-  const open = deals.filter(isOpen);
-  const won = deals.filter(d => visibleStage(d.stage) === 'WON').length;
-  const closed = won + deals.filter(d => visibleStage(d.stage) === 'LOST').length;
-  const people = new Map(deals.flatMap(owners).map(p => [String(p.id), localizedEmployeeName(p, lang)]));
+  const people = useMemo(()=>new Map(deals.flatMap(owners).map(p => [String(p.id), localizedEmployeeName(p, lang)])),[deals,lang]);
+  const ownerName = id => id ? people.get(String(id)) || s.unknown : text.unassigned;
   const needle = searchKey(query);
   const matches = deals.filter(deal => {
-    if (overdue && !isOverdue(deal, today)) return false;
+    if (view !== 'followups' && !createdIn(deal,period,today)) return false;
+    if (pipelineView && overdue && !isOverdue(deal, today)) return false;
+    if (drill?.stage && visibleStage(deal.stage)!==drill.stage) return false;
+    if (drill?.owner !== undefined && (!visibleStage(deal.stage) || primaryOwner(deal)!==drill.owner)) return false;
     const ids = ownerIds(deal);
     if (owner === 'unassigned' ? ids.length : owner && !ids.includes(owner)) return false;
     return !needle || searchKey([deal.title, deal.clientName, deal.details, deal.technical_description,
@@ -135,9 +154,19 @@ function Workspace({ payload, lang, text, deals, canOpenDetails, canViewFinancia
     const key = followUp(deal.stage);
     if (key) counts[key]++;
   }
-  const filtered = action ? matches.filter(d => followUp(d.stage) === action) : matches;
+  const filtered = pipelineView && action ? matches.filter(d => followUp(d.stage) === action) : matches;
+  const summary = summarize(filtered,today,canViewFinancials);
+  const {total} = summary;
+  const clients = query || owner || action || overdue || drill || period
+    ? new Set(filtered.map(d=>d.client_id || d.crm_clients?.id).filter(Boolean)).size
+    : payload.clients?.length ?? new Set(deals.map(d=>d.client_id).filter(Boolean)).size;
   const { groups, review } = groupDeals(filtered);
-  const reset = () => { setQuery(''); setOwner(''); setAction(''); setOverdue(false); setMessage(''); };
+  const switchView = next => {
+    setView(next); setMessage(''); setDrill(null); setAction(''); setOverdue(false);
+    if (next==='followups') setPeriod('');
+  };
+  const inspect = selection => { switchView('pipeline'); setDrill(selection); setList(true); };
+  const reset = () => { setQuery(''); setOwner(''); setAction(''); setOverdue(false); setMessage(''); setDrill(null); setPeriod(''); };
   const move = async (deal, target) => {
     const id = String(deal.id);
     if (!canMove || !target || pending.current.has(id) || target === visibleStage(deal.stage)) return;
@@ -161,21 +190,28 @@ function Workspace({ payload, lang, text, deals, canOpenDetails, canViewFinancia
   };
   const renderCard = deal => <Card key={deal.id} {...{ deal, lang, text, t, canMove, canEdit, canOpenDetails,
     canViewFinancials, canDeleteDeals, move, formatter, list, today, drag }} pending={busy.has(String(deal.id))}/>;
-  return <section className="crm-v2" aria-label="CRM V2">
+  return <section className="crm-v2" data-workspace={view} aria-label="CRM V2">
     <div className="v2-heading">
       <h1>{t.title} <span dir="ltr">CRM V2</span></h1>
       <div className="v2-tools">
-        {payload.canExportCrmDeals === true && <button type="button" onClick={openExportRange}><Download size={16}/>{text.exportDeals}</button>}
+        {pipelineView && payload.canExportCrmDeals === true && <button type="button" onClick={openExportRange}><Download size={16}/>{text.exportDeals}</button>}
         {canInteract && <button type="button" onClick={() => window.showCRMClientModal?.()}><UserPlus size={16}/>{text.addClient}</button>}
         {canEdit && <button type="button" data-crm-new-deal className="v2-primary" onClick={() => window.showCRMDealModal?.()}><Plus size={17}/>{text.newDeal}</button>}
       </div>
     </div>
-    <div className="v2-metrics">
-      {canViewFinancials && <Metric Icon={CircleDollarSign} name={text.totalPipeline} value={'SAR ' + money(open.reduce((sum, d) => sum + Number(d.amount || 0), 0))}/>}
-      <Metric Icon={Users} name={text.activeClients} value={payload.clients?.length ?? new Set(deals.map(d => d.client_id).filter(Boolean)).size}/>
-      <Metric Icon={Target} name={text.openDeals} value={open.length}/>
-      <Metric Icon={CheckCircle2} name={t.rate} hint={t.rateHint} value={closed ? Math.round(won / closed * 100) + '%' : '—'}/>
-    </div>
+    <nav className="v2-nav" aria-label={s.views}>
+      {Object.entries({pipeline:Columns3, insights:BarChart3, followups:ListChecks}).map(([key,Icon])=>
+        <button key={key} type="button" data-view-v2={key} aria-pressed={view===key}
+          onClick={()=>{if (view!==key) switchView(key);}}><Icon size={17}/>{s[key]}</button>)}
+    </nav>
+    {view!=='followups' && <div className="v2-metrics">
+      {canViewFinancials && <Metric Icon={CircleDollarSign} name={text.totalPipeline} value={'SAR ' + money(total.openValue)}/>}
+      {pipelineView ? <Metric Icon={Users} name={text.activeClients} value={clients}/>
+        : canViewFinancials && <Metric Icon={CheckCircle2} name={s.value} value={'SAR ' + money(total.wonValue)}/>}
+      <Metric Icon={Target} name={text.openDeals} value={total.open}/>
+      {pipelineView ? <Metric Icon={CheckCircle2} name={t.rate} hint={t.rateHint} value={rateLabel(total)}/>
+        : <Metric Icon={CalendarDays} name={t.overdue} value={total.overdue}/>}
+    </div>}
     <div className="v2-controls">
       <label className="v2-search"><Search size={17}/><input type="search" placeholder={t.search} aria-label={t.search}
         value={query} onChange={e => setQuery(e.target.value)}/></label>
@@ -185,18 +221,30 @@ function Workspace({ payload, lang, text, deals, canOpenDetails, canViewFinancia
         <option value="unassigned">{text.unassigned}</option>
         {[...people].filter(([id, name]) => name && id !== String(payload.profile?.id)).map(([id, name]) => <option key={id} value={id}>{name}</option>)}
       </select>
-      <select data-action-filter aria-label={t.next} value={action} onChange={e => setAction(e.target.value)}>
+      {(view==='insights' || period) && <select data-period aria-label={s.period} value={period} onChange={e=>setPeriod(e.target.value)}>
+        <option value="">{s.allTime}</option><option value="month">{s.month}</option>
+        <option value="30">{s.days30}</option><option value="90">{s.days90}</option>
+      </select>}
+      {pipelineView && <><select data-action-filter aria-label={t.next} value={action} onChange={e => setAction(e.target.value)}>
         <option value="">{t.any}</option>
         {Object.entries(counts).map(([key, count]) => <option key={key} value={key}>{t[key]} ({count})</option>)}
       </select>
       <button type="button" aria-pressed={overdue} onClick={() => setOverdue(!overdue)}><CalendarDays size={15}/>{t.overdue}</button>
-      {(query || owner || action || overdue) && <button type="button" onClick={reset} aria-label={t.reset} title={t.reset}><X size={16}/></button>}
-      <span role="status">{filtered.length} / {deals.length} {t.count}</span>
-      <div className="v2-switch">
+      </>}
+      {(query || owner || action || overdue || drill || period) && <button type="button" onClick={reset} aria-label={t.reset} title={t.reset}><X size={16}/></button>}
+      {view!=='followups' && <span role="status">{filtered.length} / {deals.length} {t.count}</span>}
+      {pipelineView && <div className="v2-switch">
         <button type="button" aria-pressed={!list} onClick={() => setList(false)}><Columns3 size={15}/>{t.board}</button>
         <button type="button" aria-pressed={list} onClick={() => setList(true)}><List size={15}/>{t.list}</button>
-      </div>
+      </div>}
     </div>
+    {drill && <div className="v2-drill">
+      <strong>{drill.stage ? stageLabel(drill.stage,lang) : ownerName(drill.owner)}</strong>
+      <button type="button" onClick={()=>switchView('insights')}>{s.back}</button>
+    </div>}
+    {view==='insights' && <Insights {...{summary,lang,text,t,ownerName,inspect}} financials={canViewFinancials}/>}
+    {view==='followups' && <FollowUps {...{payload,lang,t,today,formatter,ownerName,canEdit,canOpenDetails}} deals={filtered}/>}
+    {pipelineView && <>
     {message && <p className="v2-notice" role="alert">{message}</p>}
     {!filtered.length && deals.length > 0 && <p className="v2-notice">{t.noMatches}</p>}
     {list ? <div className="v2-list">{filtered.length ? filtered.map(renderCard) : t.empty}</div> : <>
@@ -216,6 +264,7 @@ function Workspace({ payload, lang, text, deals, canOpenDetails, canViewFinancia
         </section>)}
       </div>
       {review.length > 0 && <div className="v2-review"><h2>{t.review}</h2>{review.map(renderCard)}</div>}
+    </>}
     </>}
   </section>;
 }
