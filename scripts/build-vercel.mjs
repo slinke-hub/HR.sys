@@ -1,6 +1,7 @@
 import { cp, mkdir, readdir, readFile, rm } from 'node:fs/promises';
 import { dirname, relative, resolve, sep } from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { buildCrmWeb } from './build-crm-web.mjs';
 
 const projectRoot = resolve(import.meta.dirname, '..');
 const outputRoot = resolve(projectRoot, 'www-vercel');
@@ -128,5 +129,6 @@ const builder = environment === 'production'
 const sourceRoot = environment === 'production' ? productionRoot : previewRoot;
 runBuilder(builder);
 await copySelectedBuild(sourceRoot);
+await buildCrmWeb(outputRoot);
 await verifyOutput(environment);
 console.log(`Vercel ${environment} bundle created in ${outputRoot}.`);

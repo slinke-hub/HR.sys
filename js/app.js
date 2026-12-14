@@ -15552,6 +15552,7 @@ async function fetchCrmDashboardPayload() {
         profile: currentUserProfile || currentUser || {},
         role: currentUserRole || currentUserProfile?.role || '',
         canInteractCrm,
+        canChangeStage: canInteractCrm && canCurrentUserUseFeature('crm_stage_change'),
         canExportCrmDeals: canInteractCrm,
         canViewFinancials
     };
@@ -15748,7 +15749,9 @@ function handleCrmPipelineWheel(event) {
 
 document.addEventListener('wheel', handleCrmPipelineWheel, { passive: false });
 
-const dealLifecycleStages = [
+// Only the web build supplies this adapter. Capacitor retains its original workflow.
+const crmWebPipeline = globalThis.MogamCrmDashboard?.pipeline;
+const dealLifecycleStages = crmWebPipeline?.stages.map(stage => ({ stage })) || [
     { stage: 'LEAD', label: 'crm_lead' },
     { stage: 'QUALIFICATION', label: 'crm_contact' },
     { stage: 'DISCUSSION', label: 'crm_discussion' },
@@ -15767,6 +15770,7 @@ function canonicalDealLifecycleStage(stage) {
 }
 
 function dealLifecycleLabel(stage) {
+    if (crmWebPipeline) return crmWebPipeline.stageLabel(stage, currentLang);
     if (canonicalDealLifecycleStage(stage) === 'QUALIFICATION') return taskDetailText('Qualification', 'التأهيل');
     if (['PITCH', 'PROPOSAL'].includes(String(stage || '').toUpperCase())) return taskDetailText('Historical presentation', 'العرض السابق');
     const item = dealLifecycleStages.find(entry => entry.stage === canonicalDealLifecycleStage(stage));
@@ -15776,16 +15780,20 @@ function dealLifecycleLabel(stage) {
 function renderDealLifecycle(deal) {
     const container = document.getElementById('dealLifecycleStepper');
     if (!container) return;
-    const currentStage = canonicalDealLifecycleStage(deal?.stage);
+    const currentStage = crmWebPipeline ? crmWebPipeline.visibleStage(deal?.stage) : canonicalDealLifecycleStage(deal?.stage);
     const currentIndex = dealLifecycleStages.findIndex(entry => entry.stage === currentStage);
-    const selectedStage = canonicalDealLifecycleStage(activeDealWorkflowContext?.selectedStage || currentStage);
-    const selectableStages = new Set(['LEAD', 'QUALIFICATION', 'DISCUSSION', 'NEGOTIATION']);
+    const selectedStage = crmWebPipeline
+        ? crmWebPipeline.visibleStage(activeDealWorkflowContext?.selectedStage || currentStage)
+        : canonicalDealLifecycleStage(activeDealWorkflowContext?.selectedStage || currentStage);
+    const selectableStages = new Set(crmWebPipeline
+        ? crmWebPipeline.destinations(deal.stage).filter(stage => !['WON', 'LOST'].includes(stage))
+        : ['LEAD', 'QUALIFICATION', 'DISCUSSION', 'NEGOTIATION']);
     container.innerHTML = dealLifecycleStages.map((entry, index) => {
         const isLost = entry.stage === 'LOST';
         const active = entry.stage === currentStage;
         const selected = entry.stage === selectedStage && !active;
         const complete = !isLost && currentStage !== 'LOST' && index < currentIndex;
-        const selectable = selectableStages.has(entry.stage);
+        const selectable = selectableStages.has(entry.stage) || Boolean(crmWebPipeline && active && selectableStages.size);
         return `<button type="button" class="deal-lifecycle-step ${active ? 'active' : ''} ${selected ? 'selected' : ''} ${complete ? 'complete' : ''} ${isLost ? 'lost' : ''} ${selectable ? 'selectable' : ''}" ${selectable ? `onclick="selectDealWorkflowStage('${entry.stage}')"` : 'disabled'} aria-current="${active ? 'step' : 'false'}" aria-pressed="${selected ? 'true' : 'false'}">
             <span>${complete ? '<i data-lucide="circle-check" aria-hidden="true"></i>' : index + 1}</span>
             <strong>${escapeHTML(dealLifecycleLabel(entry.stage))}</strong>
@@ -15817,6 +15825,12 @@ function updateDealWorkflowStageSaveState() {
         ? taskDetailText('Select a different stage first.', 'اختر مرحلة مختلفة أولاً.')
         : '';
     if (hint) {
+        if (crmWebPipeline && !changed && !crmWebPipeline.destinations(currentStage).some(stage => !['WON', 'LOST'].includes(stage))) {
+            hint.textContent = currentStage === 'NEGOTIATION'
+                ? taskDetailText('Choose Won or Lost on the deal card.', 'اختر مكتسبة أو مفقودة من بطاقة الصفقة.')
+                : dealLifecycleLabel(currentStage);
+            return;
+        }
         hint.textContent = changed
             ? taskDetailText(`Selected stage: ${dealLifecycleLabel(selectedStage)}`, `المرحلة المحددة: ${dealLifecycleLabel(selectedStage)}`)
             : taskDetailText('Select a stage to save.', 'اختر مرحلة لحفظها.');
@@ -15825,6 +15839,7 @@ function updateDealWorkflowStageSaveState() {
 
 window.selectDealWorkflowStage = function (stage) {
     if (!activeDealWorkflowContext?.deal) return;
+    if (crmWebPipeline && !crmWebPipeline.stages.includes(stage)) return;
     const selectedStage = canonicalDealLifecycleStage(stage);
     if (!['LEAD', 'QUALIFICATION', 'DISCUSSION', 'NEGOTIATION'].includes(selectedStage)) return;
     activeDealWorkflowContext.selectedStage = selectedStage;
@@ -16315,7 +16330,8 @@ function renderDealWorkflowDesignTaskStatus(workflow, isMq08Viewer) {
     container.innerHTML = `<div class="task-crm-design-status-copy">
             <span class="task-crm-design-status-icon"><i data-lucide="gauge"></i></span>
             <div><label for="dealWorkflowDesignTaskStatusSelect">${taskDetailText("Deal's task status", 'حالة مهمة الصفقة')}</label><small>${task.crm_workflow_kind === 'QUOTE_PROPOSAL'
-                ? taskDetailText('Complete this task before moving the deal to Negotiation.', 'أكمل هذه المهمة قبل نقل الصفقة إلى التفاوض.')
+                ? (crmWebPipeline ? taskDetailText('Quote and proposal task', 'مهمة عرض السعر والمقترح')
+                    : taskDetailText('Complete this task before moving the deal to Negotiation.', 'أكمل هذه المهمة قبل نقل الصفقة إلى التفاوض.'))
                 : (awaitingApproval ? taskDetailText('Historical Design approval pending.', 'اعتماد تصميم سابق قيد الانتظار.') : taskDetailText('Historical Design task.', 'مهمة تصميم سابقة.'))}</small></div>
         </div>
         <div class="deal-workflow-design-status-actions">
@@ -16828,10 +16844,14 @@ window.openCrmPresentationRequest = function (requestType, dealId = null, option
     document.getElementById('crmPresentationRequestTitle').textContent = normalizedType === 'QUOTE_PROPOSAL'
         ? (t('crm_quote_and_proposal') || 'Quote and proposal')
         : (t('crm_quote_only') || 'Quote');
-    document.getElementById('crmPresentationRequestHelp').textContent = pendingCrmPresentationAdvanceToNegotiation
+    document.getElementById('crmPresentationRequestHelp').textContent = crmWebPipeline && pendingCrmPresentationAdvanceToNegotiation
+        ? taskDetailText('Submit the quote and proposal files before closing this deal.', 'قدّم ملفات عرض السعر والمقترح قبل إغلاق الصفقة.')
+        : pendingCrmPresentationAdvanceToNegotiation
         ? taskDetailText('Upload the required Quote & Proposal files to move this deal to Negotiation and assign the Design task to MQ-08.', 'ارفع ملفات عرض السعر والمقترح المطلوبة لنقل الصفقة إلى التفاوض وإسناد مهمة التصميم إلى MQ-08.')
         : taskDetailText('Create the Quote & Proposal task for Design.', 'إنشاء مهمة عرض السعر والمقترح للتصميم.');
-    document.querySelector('#sendPresentationApprovalBtn span').textContent = pendingCrmPresentationAdvanceToNegotiation
+    document.querySelector('#sendPresentationApprovalBtn span').textContent = crmWebPipeline && pendingCrmPresentationAdvanceToNegotiation
+        ? taskDetailText('Submit documents', 'تقديم المستندات')
+        : pendingCrmPresentationAdvanceToNegotiation
         ? taskDetailText('Upload and move to Negotiation', 'ارفع وانقل إلى التفاوض')
         : taskDetailText('Create task', 'إنشاء المهمة');
     const uploadStatus = document.getElementById('crmPresentationUploadStatus');
@@ -16997,7 +17017,9 @@ window.handleCrmPresentationRequestSubmit = async function (event) {
         const nextStage = advanceToNegotiation ? 'NEGOTIATION' : 'DISCUSSION';
         window.setCrmDealStageLocally?.(dealId, nextStage);
         window.closeCrmPresentationRequestModal();
-        showToast(advanceToNegotiation
+        showToast(crmWebPipeline && advanceToNegotiation
+            ? taskDetailText('Quote and proposal submitted. Choose Won or Lost on the deal card.', 'تم تقديم عرض السعر والمقترح. اختر مكتسبة أو مفقودة من بطاقة الصفقة.')
+            : advanceToNegotiation
             ? taskDetailText('Deal moved to Negotiation. Quote & Proposal documents were submitted.', 'نُقلت الصفقة إلى التفاوض وتم تقديم مستندات عرض السعر والمقترح.')
             : taskDetailText('Quote & Proposal task created.', 'تم إنشاء مهمة عرض السعر والمقترح.'), 'success');
         void window.refreshCrmDashboardInBackground?.();
@@ -17059,6 +17081,23 @@ window.dropDeal = async (ev, newStage) => {
     const card = document.getElementById(`deal-card-${dealId}`);
     const oldStage = ev.dataTransfer.getData('oldStage') || (card ? card.getAttribute('data-stage') : null);
     const reactManaged = Boolean(card && document.getElementById('crm-react-root')?.contains(card));
+    return routeCrmDealMove(dealId, oldStage, newStage, reactManaged);
+};
+
+if (globalThis.MogamCrmDashboard?.pipeline) {
+    window.requestCrmWebMove = (dealId, oldStage, newStage) => {
+        if (!window.requireFeature('crm_stage_change')) return { success: false, reason: 'feature_disabled' };
+        if (oldStage === 'DISCUSSION' && newStage === 'SUBMIT_DOCUMENTS') {
+            window.openCrmPresentationRequest('QUOTE_PROPOSAL', dealId, { advanceToNegotiation: true });
+            return { success: false, reason: 'quote_proposal_upload_required' };
+        }
+        if (!crmWebPipeline.destinations(oldStage).includes(newStage)) return { success: false, reason: 'invalid_stage_transition' };
+        const source = ['CONTACT', 'CONTACTED'].includes(oldStage) ? 'QUALIFICATION' : oldStage;
+        return routeCrmDealMove(dealId, source, newStage, true);
+    };
+}
+
+async function routeCrmDealMove(dealId, oldStage, newStage, reactManaged) {
     if (oldStage === newStage) return { success: true, reason: 'same_stage', dealId, oldStage, newStage };
 
     if (oldStage === 'DISCUSSION' && newStage === 'NEGOTIATION') {
@@ -17113,7 +17152,7 @@ window.dropDeal = async (ev, newStage) => {
         : db.updateDealStage(dealId, newStage));
     if (res.success) {
         if (newStage === 'DISCUSSION') window.openCrmPresentationRequest('QUOTE_PROPOSAL', dealId);
-        showToast(t('toast_deal_moved_to') + newStage, "success");
+        showToast(t('toast_deal_moved_to') + (globalThis.MogamCrmDashboard?.pipeline ? dealLifecycleLabel(newStage) : newStage), "success");
         void window.refreshCrmDashboardInBackground?.();
         if (oldStage === 'DISCUSSION' && newStage === 'NEGOTIATION') {
             await window.prepareCrmOrderModal(dealId, newStage);

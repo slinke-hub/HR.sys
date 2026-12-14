@@ -59,7 +59,9 @@ assert.match(app, /db\.startCrmQuoteProposalAndAdvance\(dealId\)/);
 assert.match(app, /db\.startCrmQuoteProposal\(dealId\)/);
 assert.match(data, /crm_proposal_document_required: "Upload the proposal document\."/);
 assert.match(data, /crm_proposal_document_required: "يرجى إرفاق مستند العرض الفني\."/);
-assert.match(html, /js\/data\.js\?v=2026121011/);
-assert.match(html, /js\/app\.js\?v=2026121011/);
+for (const script of ['data', 'app']) {
+  const version = html.match(new RegExp('js/' + script + '\\.js\\?v=(\\d+)'))?.[1];
+  assert.ok(Number(version) >= 2026121011, script + ' must include the document handoff release');
+}
 
 console.log('Active CRM handoff, required documents, and task-free Won-deal checks passed.');

@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en" dir="ltr" data-theme="dark">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'">
+<title>SYS.HR · CRM V2</title>
+<style>
+/* STYLES */
+body { margin:0; font:14px Arial,sans-serif; background:var(--bg-app); color:var(--text-primary); }
+main { max-width:1680px; margin:auto; padding:clamp(12px,2.5vw,45px); }
+.demo { display:flex;align-items:center;gap:10px; padding:14px 2.5vw; background:var(--bg-surface); border-bottom:1px solid var(--border-default); }
+.demo strong { letter-spacing:.05em; } .demo small {margin-inline-end:auto;color:var(--text-secondary)}
+.demo button, dialog button, dialog input { color:inherit; font:inherit; background:var(--bg-subtle); border:1px solid var(--border-default); border-radius:8px;padding:8px; }
+.demo button, dialog button { cursor:pointer; }
+dialog { width:min(380px,80vw);background:var(--bg-surface);color:var(--text-primary);border:1px solid var(--border-default);border-radius:16px;padding:24px; }
+dialog::backdrop { background:#07142799 } dialog input {display:block;width:100%;box-sizing:border-box;margin-bottom:18px}
+dialog h2 { margin-top:0 } dialog p { line-height:1.6 }
+#crm-react-root .crm-v2 {font-family:Arial,sans-serif}
+</style>
+<nav class="demo"><strong>SYS.HR</strong><small id="offline">Offline demo · Sample data</small><button id="theme">Light</button><button id="locale">عربي</button></nav>
+<main><div id="crm-react-root"></div></main>
+<dialog id="editor"><h2></h2><p></p><input maxlength="80"><button id="save"></button> <button id="close"></button></dialog>
+<script>/* DASHBOARD */</script>
+<script>
+const $ = id => document.getElementById(id);
+const ui = window.MogamCrmDashboard;
+const users = [
+  {id:'1',full_name:'Sara Ali',display_name_ar:'سارة علي'},
+  {id:'2',full_name:'Omar Saad',display_name_ar:'عمر سعد'},
+  {id:'3',full_name:'Lina Zaid',display_name_ar:'لينا زيد'}
+];
+const examples = [
+  ['LEAD','Palm House','بيت النخيل','Winter market','السوق الشتوي',24500,10],
+  ['QUALIFICATION','Horizon Studio','استوديو الأفق','Launch reception','حفل الإطلاق',68000,6],
+  ['DISCUSSION','Safa Group','مجموعة صفا','Annual conference','المؤتمر السنوي',110000,8],
+  ['WON','East Gate','بوابة الشرق','Brand activation','تفعيل العلامة',86500,-5],
+  ['LOST','Cedar Works','أعمال الأرز','Pop-up pavilion','جناح مؤقت',42000,-7],
+  ['NEGOTIATION','Rimal Events','فعاليات رمال','Festival logistics','تنظيم المهرجان',73500,3],
+  ['LEAD','Dune Design','تصميم الكثبان','Exhibition booth','جناح المعرض',32500,4],
+  ['QUALIFICATION','Northlight','نور الشمال','Corporate dinner','عشاء الشركة',38000,-2],
+  ['WON','Dalia Studio','استوديو داليا','Product showcase','معرض المنتجات',61500,-3]
+];
+const day = delta => new Date(Date.now()+delta*86400000).toISOString().slice(0,10);
+let ar = false;
+const tr = (en,arabic) => ar ? arabic : en;
+const clients = examples.map((row,i)=>({id:'c'+i,name:row[1],created_at:day(-10-i),created_by_employee:users[i%3]}));
+const deals = examples.map((row,i)=>({id:String(i),stage:row[0],client_id:clients[i].id,crm_clients:clients[i],
+  assigned_to:users[(i+1)%3].id,amount:row[5],closing_date:day(row[6]),created_at:day(-10-i)}));
+function render() {
+  document.documentElement.dir=ar?'rtl':'ltr';
+  document.documentElement.lang=ar?'ar':'en';
+  $('locale').textContent=tr('عربي','EN');
+  $('offline').textContent=tr('Offline demo · Sample data','نسخة محلية · بيانات تجريبية');
+  $('theme').textContent=document.documentElement.dataset.theme==='dark'?tr('Light','فاتح'):tr('Dark','داكن');
+  examples.forEach((row,i)=>{ clients[i].name=row[ar?2:1]; if (!deals[i].edited) deals[i].title=row[ar?4:3]; });
+  ui.mount($('crm-react-root'),{deals:[...deals],users,clients,profile:users[0],lang:ar?'ar':'en',canInteractCrm:true,canChangeStage:true,canViewFinancials:true});
+}
+$('locale').onclick=()=>{ar=!ar;render()};
+$('theme').onclick=()=>{document.documentElement.dataset.theme=document.documentElement.dataset.theme==='dark'?'light':'dark';render()};
+const editor=$('editor'), field=editor.querySelector('input');
+$('close').onclick=()=>editor.close();
+function dialog(title,body,save,initial) {
+  editor.querySelector('h2').textContent=title;
+  editor.querySelector('p').textContent=body;
+  field.hidden=initial===undefined;
+  field.value=initial||'';
+  field.setAttribute('aria-label',title);
+  $('close').textContent=tr('Close','إغلاق');
+  $('save').textContent=tr('Apply in demo','تطبيق في التجربة');
+  $('save').hidden=!save;
+  $('save').onclick=()=>{ if(!field.hidden&&!field.value.trim()) return; save(field.value.trim()); editor.close(); render(); };
+  editor.showModal();
+}
+const find = id => deals.find(d=>d.id===id);
+window.openDealWorkflowModal=id=>{
+  const d=find(id);
+  dialog(d.crm_clients.name,[d.title,ui.pipeline.stageLabel(d.stage,ar?'ar':'en'),d.closing_date].filter(Boolean).join(' · '));
+};
+window.openLostDealSummaryModal=d=>window.openDealWorkflowModal(d.id);
+window.showCRMClientModal=()=>dialog(tr('Add client','إضافة عميل'),tr('Enter a sample company name.','أدخل اسم شركة تجريبية.'),name=>{
+  clients.push({id:'c'+clients.length,name,created_by_employee:users[0],created_at:day(0)});
+},'');
+window.showCRMDealModal=id=>{
+  const d=find(id), client=d?.crm_clients||clients.at(-1);
+  dialog(d?tr('Edit deal','تعديل الصفقة'):tr('New deal','صفقة جديدة'),client.name, title=>{
+    if(d) Object.assign(d,{edited:true,title});
+    else deals.push({id:String(deals.length),title,stage:'LEAD',assigned_to:'1',client_id:client.id,crm_clients:client,created_at:day(0)});
+  },d?.title||'');
+};
+window.requestCrmWebMove=async(id,oldStage,target)=>{
+  const deal=find(id);
+  if (['WON','LOST','SUBMIT_DOCUMENTS'].includes(target)) {
+    dialog(deal.crm_clients.name,target==='SUBMIT_DOCUMENTS'?tr('Simulate document submission. No files are uploaded.','محاكاة تقديم المستندات دون رفع ملفات.'):
+      tr('Simulate closing this deal as ','محاكاة إغلاق الصفقة كـ ')+ui.pipeline.stageLabel(target,ar?'ar':'en'),
+      ()=>{deal.stage=target==='SUBMIT_DOCUMENTS'?'NEGOTIATION':target});
+    return {success:false};
+  }
+  deal.stage=target;
+  return {success:true};
+};
+render();
+</script></html>

@@ -1,0 +1,162 @@
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { runInNewContext } from 'node:vm';
+import puppeteer from 'puppeteer';
+import { groupDeals, stages, visibleStage, stageLabel, destinations } from '../src/crm-v2/pipeline.mjs';
+import '../scripts/preview-crm-v2.mjs';
+
+const root = resolve(import.meta.dirname,'..');
+const path = file => resolve(root,'outputs/crm-v2',file);
+const app = await readFile(resolve(root,'js/app.js'),'utf8');
+const expected = ['LEAD','QUALIFICATION','DISCUSSION','WON','LOST'];
+assert.deepEqual(stages,expected);
+const snapshot = ['LEAD','CONTACTED','PITCH','PROPOSAL','PRESENTATION','NEGOTIATION','DISCUSSION','WON','LOST','FUTURE'];
+const rows = snapshot.map(stage=>Object.freeze({stage}));
+const {groups, review} = groupDeals(rows);
+assert.deepEqual([...groups.values()].map(group=>group.length),[1,1,5,1,1]);
+assert.equal(review[0].stage,'FUTURE');
+assert.deepEqual(rows.map(d=>d.stage), snapshot);
+assert.equal(visibleStage(' contacted '),'QUALIFICATION');
+assert.deepEqual(destinations('WON'),[]);
+assert.deepEqual(destinations('LOST'),[]);
+assert.deepEqual(destinations('NEGOTIATION'),['WON','LOST']);
+assert.deepEqual(destinations('DISCUSSION'),['QUALIFICATION']);
+const pipeline = {stages,visibleStage,stageLabel,destinations};
+const block = (start,end) => {
+  const i=app.indexOf(start), j=app.indexOf(end,i+1);
+  assert(i>=0 && j>i);
+  return app.slice(i,j);
+};
+const calls=[];
+const fields = new Map();
+const ctx={
+  MogamCrmDashboard:{pipeline}, currentLang:'en', document:{getElementById(id){
+    if(!fields.has(id)) fields.set(id,{classList:{add(){}},querySelector:()=>null});
+    return fields.get(id);
+  }}, escapeHTML:value=>value, taskDetailText:(en,ar)=>ctx.currentLang==='ar'?ar:en,
+  showToast:()=>{}, t:key=>key, window:{
+    requireFeature:()=>true, openCrmPresentationRequest:(kind,id,args)=>calls.push([kind,id,args?.advanceToNegotiation]),
+    prepareCrmOrderModal:async(id,old)=>calls.push(['order',id,old]),
+    hrDomainServices:{deals:{changeStage:async(id,target)=>{calls.push(['stage',id,target]);return {success:true};}}}
+  }
+};
+runInNewContext(block('const crmWebPipeline =','window.saveDealWorkflowStage =')+
+  block('window.dropDeal = async','window.closeLostReasonModal ='),ctx);
+for (const raw of snapshot.slice(0,-1)) {
+  ctx.renderDealLifecycle({stage:raw});
+  const html=fields.get('dealLifecycleStepper').innerHTML;
+  assert.equal(html.match(/<button /g).length,5);
+  assert.equal(html.match(/aria-current="step"/g).length,1);
+  assert.doesNotMatch(html,/Presentation|Negotiation|Pitch/i);
+}
+const move=ctx.window.requestCrmWebMove;
+assert.equal((await move('1','LEAD','WON')).success,false);
+assert.equal((await move('1','NEGOTIATION','DISCUSSION')).success,false);
+assert.equal((await move('1','DISCUSSION','NEGOTIATION')).success,false);
+assert.equal((await move('1','DISCUSSION','WON')).success,false);
+assert.equal(calls.length,0);
+assert.equal((await move('1','QUALIFICATION','DISCUSSION')).success,true);
+assert.equal((await move('1','DISCUSSION','SUBMIT_DOCUMENTS')).reason,'quote_proposal_upload_required');
+assert.equal((await move('1','NEGOTIATION','WON')).reason,'won_details_required');
+assert.equal((await move('1','NEGOTIATION','LOST')).reason,'lost_details_required');
+assert.equal(fields.get('lostOldStage').value,'NEGOTIATION');
+assert.deepEqual(calls,[['stage','1','DISCUSSION'],['QUOTE_PROPOSAL','1',undefined],['QUOTE_PROPOSAL','1',true],['order','1','NEGOTIATION']]);
+ctx.window.requireFeature=()=>false;
+assert.equal((await move('1','LEAD','QUALIFICATION')).reason,'feature_disabled');
+assert.equal(calls.length,4);
+console.log('PASS projection, lifecycle, document and closing workflows, permissions');
+
+const browser=await puppeteer.launch({headless:true});
+try {
+  const page=await browser.newPage();
+  const errors=[];
+  page.on('pageerror',e=>errors.push(e.message));
+  await page.setRequestInterception(true);
+  page.on('request',request=>request.url().startsWith('file:') ? request.continue() : request.abort());
+  await page.setViewport({width:1440,height:900});
+  await page.goto(pathToFileURL(path('CRM-V2.html')).href);
+  await page.waitForSelector('#deal-card-0',{timeout:4000});
+  const count=selector=>page.$$eval(selector,els=>els.length);
+  const labels=()=>page.$$eval('.v2-lane h2',els=>els.map(el=>el.textContent));
+  const snapshotUI=async(name)=>{
+    assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
+    await page.screenshot({path:path(name+'.png')});
+  };
+  assert.deepEqual(await labels(),['Lead','Qualification','Discussion','Won','Lost']);
+  assert.equal(await count('#crm-col-DISCUSSION article'),2);
+  await snapshotUI('desktop');
+  await page.click('#theme');
+  await snapshotUI('light');
+  await page.click('#theme');
+  await page.click('#locale');
+  await page.setViewport({width:390,height:844});
+  assert.deepEqual(await labels(),['عميل محتمل','التأهيل','المناقشة','مكتسبة','مفقودة']);
+  await snapshotUI('mobile-ar');
+  await page.type('.v2-search input','الافق');
+  await page.waitForFunction(()=>document.querySelectorAll('.v2-card').length===1);
+  assert.equal(await count('#deal-card-1'),1);
+  await page.click('.v2-controls button[title]');
+  await page.click('#locale');
+  await page.click('.v2-switch button:last-child');
+  await page.waitForSelector('.v2-list');
+  assert.equal(await count('.v2-list article'),9);
+  await page.select('.v2-controls > select','1');
+  assert.equal(await count('.v2-list article'),3);
+  await page.click('.v2-controls button[title]');
+  await page.click('.v2-controls > button[aria-pressed]');
+  assert.equal(await count('.v2-list article'),1);
+  await page.click('.v2-controls button[title]');
+  await page.click('.v2-switch button:first-child');
+  await page.select('#deal-card-0 select','QUALIFICATION');
+  await page.waitForSelector('#crm-col-QUALIFICATION #deal-card-0');
+  await page.click('#deal-card-2 .v2-docs');
+  await page.click('#save');
+  await page.waitForSelector('#deal-card-2 option[value=WON]');
+  assert.equal(await count('#crm-col-DISCUSSION #deal-card-2'),1);
+  await page.select('#deal-card-2 select','WON');
+  await page.click('#close');
+  assert.equal(await count('#crm-col-DISCUSSION #deal-card-2'),1);
+  await page.select('#deal-card-2 select','LOST');
+  await page.click('#save');
+  await page.waitForSelector('#crm-col-LOST #deal-card-2');
+  await page.evaluate(()=>{
+    window.requestCrmWebMove=async()=>({success:false,reason:'save_failed'});
+  });
+  await page.select('#deal-card-0 select','LEAD');
+  await page.waitForSelector('.crm-v2 [role=alert]');
+  assert.equal(await count('#crm-col-QUALIFICATION #deal-card-0'),1);
+  await page.evaluate(()=>{
+    window.MogamCrmDashboard.mount(document.getElementById('crm-react-root'),{
+      lang:'en',canViewFinancials:false,canInteractCrm:false,profile:{id:'readonly'},
+      deals:[{id:'readonly',stage:'PITCH',title:'Historical',amount:1234567}]
+    });
+  });
+  await page.waitForSelector('#crm-col-DISCUSSION #deal-card-readonly');
+  assert.equal(await count('.v2-actions select, .v2-tools button, .v2-docs, .v2-actions button'),0);
+  assert.doesNotMatch(await page.$eval('#crm-react-root',el=>el.innerText),/SAR|1,234,567/);
+  await page.evaluate(()=>{
+    window.XLSX={utils:{json_to_sheet:rows=>{window.exported=rows;return {};},book_new:()=>({}),book_append_sheet:()=>{}},writeFile:()=>{}};
+    window.MogamCrmDashboard.mount(document.getElementById('crm-react-root'),{
+      lang:'en',canViewFinancials:false,canInteractCrm:true,canChangeStage:false,canExportCrmDeals:true,profile:{id:'restricted'},
+      deals:[{id:'export',stage:'NEGOTIATION',title:'Export',amount:1234567,created_at:new Date().toISOString()}]
+    });
+  });
+  await page.waitForSelector('#deal-card-export');
+  assert.equal(await count('.v2-move'),0);
+  await page.click('.v2-tools button:first-child');
+  await page.waitForSelector('[role=dialog]');
+  await page.click('[role=dialog] button:last-child');
+  assert.deepEqual(await page.evaluate(()=>[window.exported[0].Status,window.exported[0]['Amount (SAR)']]),['Discussion','']);
+  await page.evaluate(()=>window.MogamCrmDashboard.unmount());
+  assert.equal(await page.evaluate(()=>typeof window.setCrmDealStageLocally),'undefined');
+  await page.addScriptTag({content:await readFile(resolve(root,'js/crm-dashboard.bundle.js'),'utf8')});
+  await page.evaluate(()=>window.MogamCrmDashboard.mount(document.getElementById('crm-react-root'),{
+    lang:'en',deals:[{id:'mobile',stage:'NEGOTIATION',title:'Mobile'}]
+  }));
+  await page.waitForSelector('#crm-col-PRESENTATION #deal-card-mobile',{timeout:4000});
+  assert.equal(await count('.crm-v2'),0);
+  assert.deepEqual(errors,[]);
+  console.log('PASS RTL, LTR, small screen, search, list, ownership, overdue, moves, cancel, failure, read-only, export, unmount, mobile fallback');
+} finally {await browser.close();}
