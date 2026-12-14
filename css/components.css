@@ -11904,3 +11904,32 @@ textarea.form-control { min-height: 112px; resize: vertical; }
 @media(max-width:1050px) { .page-access-console-body { grid-template-columns:minmax(220px,32%) minmax(0,1fr); } .page-access-bulk-tools .page-access-bulk { grid-template-columns:1fr 1fr; } }
 @media(max-width:760px) { .page-access-reference .page-access-metrics { grid-template-columns:repeat(2,minmax(0,1fr)); } .page-access-console-body { grid-template-columns:1fr; } .page-access-directory { max-height:22rem; } .page-access-principal-list { grid-template-columns:repeat(2,minmax(0,1fr)); } .page-access-tabs { overflow:auto; padding-inline:.4rem; } .page-access-tabs button { min-width:8.5rem; } .page-access-editor-heading { flex-wrap:wrap; } .page-access-editor-spacer { display:none; } .page-access-editor-heading>.btn { margin-inline-start:auto; } .client-growth-summary { grid-template-columns:repeat(2,minmax(0,1fr)); } .client-growth-metric:last-child { grid-column:1/-1; } }
 @media(max-width:520px) { .page-access-reference-heading { align-items:flex-start; } .page-access-reference-heading .page-access-refresh { width:auto; } .page-access-reference .page-access-metrics article { padding:.65rem; } .page-access-principal-list { grid-template-columns:1fr; } .page-access-matrix-panel { padding:.7rem; } .page-access-matrix-panel>header { align-items:stretch; flex-direction:column; } .page-access-matrix-search { width:100%; } .page-access-bulk-tools .page-access-bulk { grid-template-columns:1fr; } .client-growth-toolbar,.client-growth-summary { grid-template-columns:1fr; } .client-growth-metric:last-child { grid-column:auto; } .client-growth-table { min-width:37rem; } .client-workspace-tabs { width:100%; } .client-workspace-tab { flex:1 0 auto; } }
+
+/* Employee deactivation review */
+#employeeHandoff {
+    width: min(30rem, calc(100% - 2rem));
+    max-height: 90dvh;
+    margin: auto;
+    padding: clamp(1rem, 4vw, 1.6rem);
+    border: 1px solid var(--border-default);
+    border-radius: 1.25rem;
+    background: var(--bg-surface);
+    color: var(--text-primary);
+    box-shadow: 0 24px 72px #0f172a40;
+    overflow-wrap: anywhere;
+}
+#employeeHandoff::backdrop { background: rgb(8 20 40 / 56%); }
+#employeeHandoff :is(form,[data-work],label) { display: grid; gap: 1rem; min-width: 0; }
+#employeeHandoff label { gap: .45rem; font-weight: 600; }
+#employeeHandoff h2 { margin: 0; font-size: 1.3rem; }
+#employeeHandoff p { margin: 0; line-height: 1.55; color: var(--text-secondary); }
+#employeeHandoff [data-employee] { font-weight: 650; }
+#employeeHandoff .handoff-counts { display: flex; gap: .6rem; flex-wrap: wrap; }
+#employeeHandoff .handoff-counts span { padding: .7rem; border-radius: .75rem; background: var(--bg-subtle); flex: 1; }
+#employeeHandoff select {
+    width: 100%; min-width: 0; padding: .7rem; color: inherit;
+    background: var(--bg-surface); border: 1px solid var(--border-default); border-radius: .65rem;
+}
+#employeeHandoff footer { display: flex; flex-wrap: wrap; gap: .65rem; justify-content: flex-end; }
+#employeeHandoff button[type=submit] { background: var(--action-danger-bg); color: var(--action-danger-text); }
+#employeeHandoff button:disabled { opacity: .55; cursor: not-allowed; }
