@@ -4678,6 +4678,22 @@ const db = {
             return [];
         }
     },
+    async watchedTaskUpdates(taskId = null, content = null) {
+        if (!supabaseClient) return null;
+        try {
+            const { data, error } = await supabaseClient.rpc('my_watched_task_updates', {
+                p_task_id: taskId, p_content: content
+            });
+            return !error && Array.isArray(data) ? data : null;
+        } catch { return null; }
+    },
+    async getDealCollaboration(dealId) {
+        if (!supabaseClient || !dealId) return null;
+        try {
+            const { data, error } = await supabaseClient.rpc('get_crm_deal_collaboration_secure', { p_deal_id: dealId });
+            return error ? null : data;
+        } catch { return null; }
+    },
     async fetchDealWorkflow(dealId) {
         if (!supabaseClient) return { approvals: [], designApprovals: [], attachments: [], designFiles: [], activity: [], collaboration: null, project: null };
         try {
@@ -4729,7 +4745,7 @@ const db = {
             };
         } catch (error) {
             console.error('fetchDealWorkflow Error:', error);
-            return { approvals: [], designApprovals: [], attachments: [], designTask: null, designFiles: [], activity: [], collaboration: null, project: null, error };
+            return { approvals: [], designApprovals: [], attachments: [], designTask: null, designFiles: [], activity: [], collaboration: await this.getDealCollaboration(dealId), project: null, error };
         }
     },
     async addCrmDealComment(dealId, content, parentCommentId = null) {

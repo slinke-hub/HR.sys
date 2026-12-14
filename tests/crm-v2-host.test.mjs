@@ -36,7 +36,7 @@ try {
       crmWebPipeline:window.MogamCrmDashboard.pipeline, hrRuntimeMode:'staging',
       canCurrentUserViewBusinessFinancials:()=>false, ensureBusinessFinancialAccess:async()=>false,
       updateTranslations:noop, applyBusinessFinancialVisibility:noop, dealEmployeeName:u=>u.full_name,
-      requireFeature:()=>true, escapeHTML:String, t:x=>x, taskDetailText:en=>en,
+      requireFeature:()=>true, canCurrentUserUseFeature:()=>true, escapeHTML:String, t:x=>x, taskDetailText:en=>en,
       showToast:(message,type)=>window.events.push([type,message]), events:[], writes:[], isMq08Profile:()=>false,
       db:{
         fetchDeals:async()=>deals, fetchProjectAssignmentEmployees:async()=>[{id:'a',full_name:'Test employee'}],

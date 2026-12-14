@@ -39,7 +39,7 @@
     <!-- CSS -->
     <link rel="stylesheet" href="css/variables.css?v=2026121401">
     <link rel="stylesheet" href="css/layout.css?v=2026121401">
-    <link rel="stylesheet" href="css/components.css?v=2026121405">
+    <link rel="stylesheet" href="css/components.css?v=2026121501">
     <link rel="stylesheet" href="css/task-manager-mobile-final.css?v=2026111904">
     <link rel="stylesheet" href="css/hr-suite-beta.css?v=2026100408">
     <link rel="stylesheet" href="css/android.css?v=2026090702">
@@ -540,6 +540,7 @@
                     <h3 data-i18n="crm_reason_for_loss">Reason for loss</h3>
                     <p id="crmLostDealReason"></p>
                 </div>
+                <button id="crmLostUpdates" type="button" class="btn btn-secondary" data-i18n="crm_deal_comments" hidden>What's New</button>
                 <button id="crmLostDealDeleteButton" class="btn btn-danger crm-lost-deal-delete" type="button" onclick="deleteCrmDeal()" hidden>
                     <i data-lucide="trash-2"></i><span data-i18n="crm_delete_deal">Delete deal</span>
                 </button>
@@ -616,10 +617,10 @@
                 </button>
             </section>
             <section class="deal-workflow-section" id="dealCommentsSection">
-                <h3 data-i18n="crm_deal_comments">Deal comments</h3>
+                <h3 data-i18n="crm_deal_comments">What's New</h3>
                 <div id="dealWatchersPanel" class="deal-watchers-panel" hidden></div>
                 <div id="dealCommentsList" class="deal-comments-list"></div>
-                <form id="dealCommentForm" class="deal-comment-form" onsubmit="submitCrmDealComment(event)">
+                <form id="dealCommentForm" hidden class="deal-comment-form" onsubmit="submitCrmDealComment(event)">
                     <label for="dealCommentInput" data-i18n="crm_add_comment">Add a comment</label>
                     <textarea id="dealCommentInput" class="form-control" maxlength="4000" rows="3" required></textarea>
                     <button id="dealCommentSubmit" type="submit" class="btn btn-primary" data-i18n="crm_post_comment">Post comment</button>
@@ -1409,7 +1410,7 @@
                 <!-- Subtasks injected here -->
             </div>
 
-            <h3 data-i18n="html_activity_comments">Activity & Comments</h3>
+            <h3 id="taskUpdatesHeading" data-i18n="html_activity_comments">What's New</h3>
             <div id="taskCommentsList" style="display: flex; flex-direction: column; gap: 1rem; margin-bottom: 1rem; min-height: 100px;">
                 <!-- Comments injected here -->
             </div>
@@ -1582,9 +1583,9 @@
     <script defer src="js/document-ocr.js?v=2026091503"></script>
     <script defer src="js/runtime-config-resolver.js?v=2026100201"></script>
     <script defer src="runtime-config.js"></script>
-    <script defer src="js/db.js?v=2026121411"></script>
+    <script defer src="js/db.js?v=2026121501"></script>
     <script defer src="js/shared-services.js?v=2026121201"></script>
-    <script defer src="js/data.js?v=2026121411"></script>
+    <script defer src="js/data.js?v=2026121501"></script>
     <script defer src="js/contract.js?v=2026121317"></script>
     <script defer src="js/payroll.js?v=2026121406"></script>
     <script defer src="js/documents.js?v=2026121407"></script>
@@ -1600,7 +1601,7 @@
     <script defer src="js/assistant-help.js?v=2026121424"></script>
     <script defer src="js/assistant.js?v=2026121424"></script>
     <script defer src="js/inbox.js?v=2026121411"></script>
-    <script defer src="js/app.js?v=2026121414"></script>
+    <script defer src="js/app.js?v=2026121501"></script>
 
     <!-- Payroll Log Sales Modal -->
     <div class="modal" id="payrollLogSalesModal">

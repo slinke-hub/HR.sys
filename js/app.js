@@ -9,6 +9,7 @@ let viewSessionEpoch = 0;
 let pageAccessRefreshPromise = null;
 const pristineTaskPanelMarkup = document.getElementById('taskSidePanel')?.innerHTML || '';
 function clearSessionViewState() {
+    document.getElementById('updatesDialog')?.close();
     viewSessionEpoch += 1;
     pageAccessRefreshPromise = null;
     window.businessFinancialAccess = { userId: null, allowed: false };
@@ -5146,6 +5147,8 @@ window.openTaskDetailsModal = async function (id) {
     const detailsTaskIdInput = document.getElementById('detailsTaskId');
     if (detailsTaskIdInput?.value && String(detailsTaskIdInput.value) !== String(task.id)) {
         window.clearTaskCommentAttachments?.();
+        const draft = document.getElementById('taskCommentInput');
+        if (draft) draft.value = '';
     }
     detailsTaskIdInput.value = task.id;
     document.getElementById('detailsTaskTitle').textContent = getLocalizedTaskTitle(task);
@@ -5203,7 +5206,7 @@ window.openTaskDetailsModal = async function (id) {
     }
 
     const comments = await db.fetchTaskComments(task.id);
-    if (taskSessionEpoch !== viewSessionEpoch) return;
+    if (taskSessionEpoch !== viewSessionEpoch || detailsTaskIdInput.value !== String(task.id)) return;
     if (comments.length === 0) {
         list.innerHTML = `<div style="color: var(--color-text-secondary); font-style: italic;">${taskDetailText('No comments yet.', 'لا توجد تعليقات بعد.')}</div>`;
     } else {
@@ -5442,10 +5445,11 @@ async function prepareTeamworkTaskDetail(task) {
                 <div id="taskDetailFileList">${attachmentHTML ? `<div class="task-detail-link-list">${attachmentHTML}</div>` : ''}${crmPresentationAssetsHTML || attachmentHTML ? crmPresentationAssetsHTML : `<div class="task-detail-file-drop"><i data-lucide="cloud-upload"></i><span>${taskDetailText('No files or links have been added', 'لم تتم إضافة ملفات أو روابط')}</span></div>`}</div>
             </section>`;
     }
-    const commentsHeading = Array.from(panel.querySelectorAll('h3')).find(item => item.textContent.includes('Activity') || item.textContent.includes('Comments'));
+    const commentsHeading = panel.querySelector('#taskUpdatesHeading');
     if (commentsHeading) {
+        commentsHeading.removeAttribute('data-i18n');
         commentsHeading.className = 'task-comment-tabs';
-        commentsHeading.innerHTML = `<button type="button" class="active" data-task-activity-tab="comments" onclick="setTaskActivityTab('comments')">${taskDetailText('Comments', 'التعليقات')}</button><button type="button" data-task-activity-tab="activity" onclick="setTaskActivityTab('activity')">${taskDetailText('Activity', 'النشاط')}</button><button type="button" data-task-activity-tab="info" onclick="setTaskActivityTab('info')">${taskDetailText('Info', 'المعلومات')}</button>`;
+        commentsHeading.innerHTML = `<button type="button" class="active" data-task-activity-tab="comments" onclick="setTaskActivityTab('comments')">${taskDetailText("What's New", "ما الجديد؟")}</button><button type="button" data-task-activity-tab="activity" onclick="setTaskActivityTab('activity')">${taskDetailText('Activity', 'النشاط')}</button><button type="button" data-task-activity-tab="info" onclick="setTaskActivityTab('info')">${taskDetailText('Info', 'المعلومات')}</button>`;
         let activityPanel = panel.querySelector('#taskActivityPanel');
         if (!activityPanel) {
             activityPanel = document.createElement('div');
@@ -5752,6 +5756,12 @@ window.setTaskDetailInfoTab = function (tab) {
     if (window.lucide) window.lucide.createIcons();
 };
 
+function canJoinTaskDiscussion(task) {
+    return !!currentUser && (!task.task_list_id ||
+        (window.taskListsCache || []).some(list => list.id === task.task_list_id && list.owner_id === currentUser.id) ||
+        task.assignee_id === currentUser.id || task.assignee_ids?.includes(currentUser.id) || task.watchers?.includes(currentUser.id));
+}
+
 window.setTaskActivityTab = async function (tab) {
     const task = window.activeTaskDetail;
     const panel = document.getElementById('taskSidePanel');
@@ -5761,8 +5771,7 @@ window.setTaskActivityTab = async function (tab) {
     if (!task || !activityPanel || !comments) return;
     panel.querySelectorAll('[data-task-activity-tab]').forEach(button => button.classList.toggle('active', button.dataset.taskActivityTab === tab));
     comments.style.display = tab === 'comments' ? 'flex' : 'none';
-    const privateList = (window.taskListsCache || []).find(list => list.id === task.task_list_id);
-    const canComment = canInteractWithTask(task) && (!task.task_list_id || privateList?.owner_id === currentUser?.id);
+    const canComment = canInteractWithTask(task) && canJoinTaskDiscussion(task);
     if (composer) composer.style.display = tab === 'comments' && canComment ? '' : 'none';
     activityPanel.style.display = tab === 'comments' ? 'none' : 'block';
     if (tab === 'activity') {
@@ -5824,12 +5833,13 @@ window.handleTaskCommentSubmit = async function (e) {
     const attachButton = document.getElementById('taskCommentAttachButton');
     const content = input.value.trim();
     const files = Array.from(fileInput?.files || []);
-    if ((!content && !files.length) || !id) return;
+    if (input.disabled || (!content && !files.length) || !id) return;
     if (!canInteractWithTask(window.activeTaskDetail) || String(window.activeTaskDetail?.id) !== String(id)) {
         showToast(window.t('msg_toast_9') || 'You do not have access to this task.', 'warning');
         return;
     }
 
+    if (!canJoinTaskDiscussion(window.activeTaskDetail)) return;
     const maximumFiles = 8;
     const maximumBytes = 15 * 1024 * 1024;
     const maximumTotalBytes = 50 * 1024 * 1024;
@@ -5868,6 +5878,7 @@ window.handleTaskCommentSubmit = async function (e) {
     if (attachButton) attachButton.disabled = false;
 
     if (success) {
+        if (document.getElementById('detailsTaskId').value !== id) return;
         input.value = '';
         window.clearTaskCommentAttachments();
 
@@ -5884,8 +5895,9 @@ window.handleTaskCommentSubmit = async function (e) {
             });
         }
 
-        // Reload comments
-        openTaskDetailsModal(id);
+        // Avoid reopening a closed or switched task after a delayed post.
+        if (document.getElementById('detailsTaskId').value === id &&
+            document.getElementById('taskSidePanel').classList.contains('active')) openTaskDetailsModal(id);
     } else {
         showToast(t('toast_failed_to_post_comment'), "danger");
     }
@@ -8939,7 +8951,7 @@ window.addEventListener('scroll', closeTaskContextMenu, true);
 
 async function renderTasksV2() {
     const taskSessionEpoch = viewSessionEpoch;
-    await renderTasks();
+    const [, watched] = await Promise.all([renderTasks(), isMq20Profile() ? [] : db.watchedTaskUpdates?.()]);
     if (taskSessionEpoch !== viewSessionEpoch) return '';
 
     window.taskV2HealthFilter = window.taskV2HealthFilter || 'all';
@@ -9634,6 +9646,13 @@ async function renderTasksV2() {
                 </aside>
             
             <section class="task-v2-list-pane">
+                ${watched?.length ? `<details class="watched-discussions">
+                    <summary>${taskDetailText('Watching', 'أتابعها')} · ${watched.length}</summary>
+                    ${watched.map(item => `<button type="button" data-task="${escapeHTML(item.id)}"
+                        onclick="openUpdatesDialog('task',this.dataset.task,this.querySelector('span').textContent)">
+                        <span>${escapeHTML(item.title || taskDetailText('Task', 'مهمة'))}</span>
+                        <strong>${taskDetailText("What's New", "ما الجديد؟")}</strong></button>`).join('')}
+                </details>` : ''}
                 <div class="task-v2-workspace-header">
                     <div><span class="task-v2-workspace-kicker">${taskDetailText('WORK EXECUTION', 'تنفيذ العمل')}</span><h1>${taskWorkspaceTitle}</h1><p>${taskWorkspaceDescription}</p></div>
                     <div class="task-v2-header-metrics"><div><strong>${taskFocusCount}</strong><span>${taskDetailText('Needs attention', 'تحتاج متابعة')}</span></div><div><strong>${dueSoonCount}</strong><span>${taskDetailText('Due this week', 'هذا الأسبوع')}</span></div><div><strong>${overdueCount}</strong><span>${taskDetailText('Overdue', 'متأخرة')}</span></div></div>
@@ -13528,6 +13547,7 @@ window.viewHTMLCache = window.viewHTMLCache || {};
 const uncachedRequestViews = new Set(['leave','leave_calculator','requests','approvals','archived']);
 const performanceViews = new Set(['performance','appraisals_beta','lms_beta']);
 window.renderView = async function (viewId, isBack = false) {
+    document.getElementById('updatesDialog')?.close();
     const renderSessionEpoch = viewSessionEpoch;
     if (!viewId) return;
     window.hrAssistant?.reset();
@@ -15058,6 +15078,29 @@ window.showDepartmentCatalogModal = departmentName => {
 // ==========================================
 // CRM Features
 // ==========================================
+window.filterClientDirectory = function (input) {
+    const panel = input.closest('#clientDirectoryPanel');
+    const normalize = value => value.normalize('NFKD').toLowerCase().replace(/[\p{M}ـ]/gu, '')
+        .replace(/ى/g, 'ي').replace(/[٠-٩۰-۹]/g, digit => String(digit.charCodeAt(0) & 15));
+    const query = normalize(input.value).trim();
+    const terms = query.split(/\s+/);
+    const digits = value => value.replace(/\D/g, '').replace(/^(?:00)?966(?=5\d{8}$)/, '0');
+    const phoneQuery = /^[+()\d.\s-]+$/.test(query) && digits(query);
+    const rows = panel.querySelectorAll('tr[id^="client-row-"]');
+    let count = 0;
+    for (const row of rows) {
+        const [name, company, email, phone, source] = row.cells;
+        const text = normalize([name.querySelector('strong').textContent, company.textContent, email.textContent,
+            phone.textContent, source.textContent].join(' '));
+        const number = normalize(phone.textContent).replace(/\D/g, '');
+        row.hidden = !(terms.every(term => text.includes(term)) ||
+            (phoneQuery && (number.includes(phoneQuery) || digits(number).includes(phoneQuery))));
+        if (!row.hidden) count++;
+    }
+    panel.querySelector('[data-client-empty]').hidden = !rows.length || count > 0;
+    panel.querySelector('output').textContent = count + ' / ' + rows.length;
+};
+
 async function renderClients() {
     const clients = await db.fetchClients();
     const isMq25 = currentUser && currentUser.emp_index == 25;
@@ -15103,6 +15146,16 @@ async function renderClients() {
 
         <section class="client-workspace-panel" id="clientDirectoryPanel" role="tabpanel" aria-labelledby="clientDirectoryTab">
         <div class="card">
+            <div class="client-directory-search" role="search">
+                <label>
+                    <i data-lucide="search" aria-hidden="true"></i>
+                    <input id="clientSearch" type="search" class="form-control" autocomplete="off"
+                        aria-label="${taskDetailText('Search clients', 'بحث في العملاء')}"
+                        placeholder="${taskDetailText('Search by name, company, email, phone or source', 'ابحث بالاسم أو الشركة أو البريد أو الهاتف أو المصدر')}"
+                        oninput="filterClientDirectory(this)">
+                </label>
+                <output for="clientSearch" dir="ltr" aria-live="polite">${clients.length} / ${clients.length}</output>
+            </div>
             <div class="table-responsive">
                 <table class="data-table">
                     <thead>
@@ -15118,6 +15171,7 @@ async function renderClients() {
                     </thead>
                     <tbody>
                         ${tableRows}
+                        <tr data-client-empty hidden><td colspan="7">${taskDetailText('No matching clients. Try a different search.', 'لا يوجد عملاء مطابقون. جرّب بحثًا آخر.')}</td></tr>
                     </tbody>
                 </table>
             </div>
@@ -15912,6 +15966,75 @@ function dealEmployeeName(profile) {
 
 let activeLostDealId = null;
 
+// A watcher may have discussion access without access to the full task or stage controls.
+window.openUpdatesDialog = async function (kind, id, title) {
+    const previous = document.getElementById('updatesDialog');
+    previous?.close();
+    previous?.remove();
+    const dialog = document.createElement('dialog');
+    dialog.id = 'updatesDialog';
+    dialog.setAttribute('aria-labelledby', 'updatesTitle');
+    dialog.innerHTML = `<header><h2 id="updatesTitle">${taskDetailText("What's New", "ما الجديد؟")}</h2>
+        <button type="button" class="btn btn-icon" aria-label="${taskDetailText('Close', 'إغلاق')}" autofocus>×</button></header>
+        <strong dir="auto">${escapeHTML(title)}</strong>
+        <section aria-live="polite">${taskDetailText('Loading…', 'جارٍ التحميل…')}</section>
+        <form class="deal-comment-form" hidden>
+            <label for="updatesText">${taskDetailText('Add a comment', 'أضف تعليقاً')}</label>
+            <textarea id="updatesText" class="form-control" rows="3" maxlength="4000" required></textarea>
+            <button type="submit" class="btn btn-primary">${taskDetailText('Post comment', 'نشر التعليق')}</button>
+        </form><p role="alert"></p>`;
+    dialog.querySelector('header button').onclick = () => dialog.close();
+    dialog.onclose = () => dialog.remove();
+    document.body.appendChild(dialog);
+    dialog.showModal();
+    const thread = dialog.querySelector('section');
+    const form = dialog.querySelector('form');
+    const alert = dialog.querySelector('[role="alert"]');
+    const task = kind === 'task';
+    const display = comments => {
+        if (!dialog.open) return;
+        form.hidden = !Array.isArray(comments);
+        if (form.hidden) {
+            thread.textContent = taskDetailText('Discussion unavailable. Check your access and try again.', 'المناقشة غير متاحة. تحقق من صلاحياتك وحاول مرة أخرى.');
+            return;
+        }
+        thread.innerHTML = renderCrmDealCommentTree(comments, null, 0, !task) ||
+            taskDetailText('No comments yet.', 'لا توجد تعليقات بعد.');
+        thread.scrollTop = thread.scrollHeight;
+    };
+    async function load() {
+        if (task) return db.watchedTaskUpdates(id);
+        const data = await db.getDealCollaboration(id);
+        return data?.can_comment === true ? data.comments : null;
+    }
+    dialog.postUpdate = async (source, parentId = null) => {
+        const input = source.querySelector('textarea');
+        const content = input.value.trim();
+        if (!content || !dialog.open || form.hidden || dialog.busy) return;
+        dialog.busy = true;
+        alert.textContent = '';
+        const submit = source.querySelector('button[type="submit"]');
+        submit.disabled = input.disabled = true;
+        try {
+            const result = task ? await db.watchedTaskUpdates(id, content) : await db.addCrmDealComment(id, content, parentId);
+            if (!dialog.open) return;
+            if (task ? !Array.isArray(result) : !result.success) {
+                alert.textContent = taskDetailText('Could not post. Check your access and try again.', 'تعذر النشر. تحقق من صلاحياتك وحاول مرة أخرى.');
+                return;
+            }
+            input.value = '';
+            display(task ? result : await load());
+        } finally {
+            dialog.busy = submit.disabled = input.disabled = false;
+        }
+    };
+    form.onsubmit = event => {
+        event.preventDefault();
+        dialog.postUpdate(form);
+    };
+    display(await load());
+};
+
 window.openLostDealSummaryModal = async function (dealOrId) {
     const deal = typeof dealOrId === 'object' && dealOrId
         ? dealOrId
@@ -15932,6 +16055,14 @@ window.openLostDealSummaryModal = async function (dealOrId) {
     document.getElementById('crmLostDealReason').textContent = deal.lost_reason || (t('crm_no_loss_reason') || 'No reason was provided.');
     document.getElementById('crmLostDealDeleteButton').hidden = !canCurrentUserDeleteCrmDeals();
     document.getElementById('crmLostDealSummaryModal').classList.add('show');
+    const updates = document.getElementById('crmLostUpdates');
+    if (updates && db.getDealCollaboration) {
+        updates.hidden = true;
+        updates.onclick = () => window.openUpdatesDialog('deal', deal.id, deal.title);
+        db.getDealCollaboration(deal.id).then(data => {
+            if (activeLostDealId === String(deal.id)) updates.hidden = data?.can_comment !== true;
+        });
+    }
     updateTranslations();
     if (window.lucide) window.lucide.createIcons();
 };
@@ -16000,10 +16131,15 @@ window.openAssignedCrmApprovalReview = async function (stepId) {
 };
 
 window.openDealWorkflowModal = async function (dealId) {
+    if (!canCurrentUserUseFeature('crm_stage_change')) {
+        const deal = window.pendingCrmDashboardPayload?.deals?.find(item => String(item.id) === String(dealId));
+        return window.openUpdatesDialog('deal', dealId, deal?.title || taskDetailText('Deal', 'صفقة'));
+    }
     if (!window.requireFeature('crm_stage_change')) return;
     const [deals, users, workflow, canViewFinancials, canUseCrm] = await Promise.all([db.fetchDeals(), db.fetchUsers(), db.fetchDealWorkflow(dealId), ensureBusinessFinancialAccess(), canCurrentUserUseCRM()]);
     const deal = deals.find(item => item.id === dealId);
     if (!deal) return showToast(t('crm_deal_not_found') || 'Deal not found.', 'danger');
+    if (document.getElementById('workflowDealId').value !== String(dealId)) document.getElementById('dealCommentInput').value = '';
     document.getElementById('workflowDealId').value = dealId;
     document.getElementById('dealWorkflowName').textContent = deal.title;
     const clientName = deal.crm_clients?.name || (t('crm_unassigned') || 'Unassigned');
@@ -16374,7 +16510,7 @@ function canContinueDealQuoteProposal(context, workflow, user, profile) {
         && canonicalDealLifecycleStage(deal?.stage) === 'DISCUSSION' && !deal?.design_task_id && !workflow?.designTask && !workflow?.error);
 }
 
-function renderCrmDealCommentTree(comments, parentId = null, depth = 0) {
+function renderCrmDealCommentTree(comments, parentId = null, depth = 0, replies = true) {
     const rows = (comments || []).filter(comment => (comment.parent_comment_id || null) === parentId);
     return rows.map(comment => {
         const author = dealEmployeeName(comment.profiles) || (currentLang === 'ar' ? 'عضو الفريق' : 'Team member');
@@ -16384,11 +16520,11 @@ function renderCrmDealCommentTree(comments, parentId = null, depth = 0) {
         return `<article class="deal-comment-item" style="--deal-comment-depth:${Math.min(depth, 4)}">
             <header><strong>${escapeHTML(author)}</strong><time>${escapeHTML(timestamp)}</time></header>
             <p>${escapeHTML(comment.content || '')}</p>
-            <form class="deal-comment-reply-form" onsubmit="submitCrmDealComment(event,'${escapeHTML(comment.id)}')">
+            ${replies ? `<form class="deal-comment-reply-form" onsubmit="submitCrmDealComment(event,'${escapeHTML(comment.id)}')">
                 <textarea class="form-control" rows="2" maxlength="4000" required aria-label="${currentLang === 'ar' ? 'اكتب رداً' : 'Write a reply'}"></textarea>
                 <button type="submit" class="btn btn-secondary btn-sm">${currentLang === 'ar' ? 'رد' : 'Reply'}</button>
             </form>
-            ${renderCrmDealCommentTree(comments, comment.id, depth + 1)}
+            ${renderCrmDealCommentTree(comments, comment.id, depth + 1)}` : ''}
         </article>`;
     }).join('');
 }
@@ -16398,7 +16534,7 @@ function renderDealCollaboration(workflow) {
     const sectionTitle = document.querySelector('#dealCommentsSection > h3');
     const commentLabel = document.querySelector('#dealCommentForm label');
     const commentSubmit = document.getElementById('dealCommentSubmit');
-    if (sectionTitle) sectionTitle.textContent = currentLang === 'ar' ? 'تعليقات الصفقة' : 'Deal comments';
+    if (sectionTitle) sectionTitle.textContent = taskDetailText("What's New", "ما الجديد؟");
     if (commentLabel) commentLabel.textContent = currentLang === 'ar' ? 'أضف تعليقاً' : 'Add a comment';
     if (commentSubmit) commentSubmit.textContent = currentLang === 'ar' ? 'نشر التعليق' : 'Post comment';
     const commentsHost = document.getElementById('dealCommentsList');
@@ -16440,18 +16576,28 @@ function renderDealCollaboration(workflow) {
 window.submitCrmDealComment = async function (event, parentCommentId = null) {
     event.preventDefault();
     const form = event.currentTarget;
+    const dialog = form.closest('#updatesDialog');
+    if (dialog) return dialog.postUpdate(form, parentCommentId);
     const input = form.querySelector('textarea');
     const content = String(input?.value || '').trim();
-    if (!content) return;
     const dealId = document.getElementById('workflowDealId')?.value;
+    const context = activeDealWorkflowContext;
+    if (!content || input.disabled || !dealId || String(context?.deal?.id) !== dealId ||
+        context.workflow?.collaboration?.can_comment !== true) return;
     const submit = form.querySelector('button[type="submit"]');
-    if (submit) submit.disabled = true;
-    const result = await db.addCrmDealComment(dealId, content, parentCommentId);
-    if (submit) submit.disabled = false;
-    if (!result.success) return showToast(result.error?.message || (currentLang === 'ar' ? 'تعذر حفظ التعليق.' : 'Could not save the comment.'), 'danger');
-    const workflow = await db.fetchDealWorkflow(dealId);
-    renderDealWorkflowContents(workflow);
-    if (window.lucide) window.lucide.createIcons();
+    submit.disabled = input.disabled = true;
+    try {
+        const result = await db.addCrmDealComment(dealId, content, parentCommentId);
+        if (context !== activeDealWorkflowContext) return;
+        if (!result.success) return showToast(taskDetailText('Could not save the comment.', 'تعذر حفظ التعليق.'), 'danger');
+        input.value = '';
+        const collaboration = await db.getDealCollaboration(dealId);
+        if (context !== activeDealWorkflowContext) return;
+        context.workflow.collaboration = collaboration;
+        renderDealCollaboration(context.workflow);
+    } finally {
+        submit.disabled = input.disabled = false;
+    }
 };
 
 window.addCrmDealWatcher = async function (event) {
