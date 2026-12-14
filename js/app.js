@@ -9,6 +9,8 @@ let viewSessionEpoch = 0;
 const pristineTaskPanelMarkup = document.getElementById('taskSidePanel')?.innerHTML || '';
 function clearSessionViewState() {
     viewSessionEpoch += 1;
+    window.closeEmployeeDetailsCard?.();
+    window.currentAdminUsers = [];
     window.stopEmployeesRadar?.();
     window.currentTodayAttendance = null;
     window.closeMobileNavigation?.({ restoreFocus: false });
@@ -243,10 +245,10 @@ const getLocalizedTaskTitle = task => {
 
 function getProfileDisplayName(profile) {
     const candidates = [
+        profile?.display_name,
         currentLang === 'ar' ? profile?.display_name_ar : null,
         currentLang !== 'ar' ? profile?.full_name_en : null,
         profile?.full_name,
-        profile?.display_name,
         currentUser?.email?.split('@')[0],
         t('role_employee')
     ];
@@ -338,7 +340,7 @@ let currentUserProfile = null;
 const normalizeAccessValue = value => String(value || '').trim().toUpperCase().replace(/[_-]+/g, ' ').replace(/\s+/g, ' ');
 const isExecutiveAdminProfile = (profile = currentUserProfile) => {
     const executiveTitles = new Set(['GM', 'GENERAL MANAGER', 'CEO', 'CHIEF EXECUTIVE', 'CHIEF EXECUTIVE OFFICER']);
-    return [profile?.job_title, profile?.job_title_ar, profile?.role].some(value => {
+    return [profile?.job_title_en, profile?.job_title, profile?.job_title_ar, profile?.role].some(value => {
         const normalized = normalizeAccessValue(value);
         return executiveTitles.has(normalized)
             || /^(GENERAL MANAGER|CHIEF EXECUTIVE OFFICER) \((GM|CEO)\)$/.test(normalized)
@@ -642,7 +644,7 @@ let crmAnalyticsRefreshTimer = null;
 
 window.canCurrentUserEditContracts = function (profile = currentUserProfile) {
     return isTaskAdmin() ||
-        String(profile?.job_title || '').trim().toUpperCase() === 'HR MANAGER';
+        String(profile?.job_title_en || profile?.job_title || '').trim().toUpperCase() === 'HR MANAGER';
 };
 
 async function syncLegacyLocalProfilePhoto(profile) {
@@ -688,7 +690,7 @@ window.showEditUserModal = async (userId) => {
         return;
     }
     document.getElementById('editUserId').value = user.id;
-    document.getElementById('editFullName').value = user.full_name || '';
+    document.getElementById('editFullName').value = user.full_name_en || user.full_name || '';
     document.getElementById('editFullNameAr').value = user.display_name_ar || '';
     document.getElementById('editIqama').value = user.iqama_number || '';
     document.getElementById('editPhone').value = user.phone_number || '';
@@ -700,7 +702,7 @@ window.showEditUserModal = async (userId) => {
     const jobTitleSelect = document.getElementById('editJobTitle');
     jobTitleSelect.disabled = !selectedDepartment;
     jobTitleSelect.innerHTML = selectedDepartment
-        ? companyJobTitleOptions(user.job_title || '', selectedDepartment)
+        ? companyJobTitleOptions(user.job_title_en || user.job_title || '', selectedDepartment)
         : '<option value="">Select Department first</option>';
     const currentAvatar = user.avatar_url || localStorage.getItem('user_avatar_' + user.id) || '';
     const avatarPreview = document.getElementById('editAvatarPreview');
@@ -711,15 +713,19 @@ window.showEditUserModal = async (userId) => {
 
     const mgrSelect = document.getElementById('editManagerId');
     mgrSelect.innerHTML = '<option value="">No Manager</option>';
-    const users = await db.fetchUsers();
+    const users = currentView === 'employees' ? window.currentAdminUsers : await db.fetchUsers();
     users.filter(m => m.role === 'MANAGER' || m.role === 'ADMIN').forEach(m => {
-        mgrSelect.innerHTML += `<option value="${m.id}" ${user.manager_id === m.id ? 'selected' : ''}>${window.formatEmployeeName(m) || 'Mgr'}</option>`;
+        mgrSelect.add(new Option(directoryName(m), m.id, false, user.manager_id === m.id));
     });
 
     document.getElementById('editUserModal').classList.add('active');
 };
 
 window.refreshUserRowInPlace = async function (userId, knownUpdates = null) {
+    if (currentView === 'employees') {
+        await window.renderView('employees', true);
+        return;
+    }
     const cached = (window.currentAdminUsers || []).find(item => item.id === userId);
     const user = knownUpdates ? { ...cached, ...knownUpdates, id: userId } : await db.getUserProfile(userId);
     if (!user) return;
@@ -7178,21 +7184,50 @@ window.toggleUserLock = async function (userId, currentlyActive) {
     );
 };
 
-window.downloadUserDirectoryExcel = function () {
-    if (!canCurrentUserManageUsers()) return;
+window.downloadUserDirectoryExcel = async function () {
+    if (!currentUser || !canCurrentUserManageUsers()) return;
     if (typeof XLSX === 'undefined') {
         showToast(window.t('msg_toast_22') || 'Excel export is unavailable. Please reload the page and try again.', 'danger');
         return;
     }
-    const users = Array.isArray(window.currentAdminUsers) ? window.currentAdminUsers : [];
+    const directory = currentView === 'employees';
+    const records = Array.isArray(window.currentAdminUsers) ? window.currentAdminUsers : [];
+    const byId = new Map(records.map(user => [user.id, user]));
+    let users = records;
+    if (directory) {
+        const button = document.getElementById('directoryExport');
+        if (!button || button.disabled || !hasExplicitPageGrant('employees')) return;
+        const epoch = viewSessionEpoch;
+        const ids = [...document.querySelectorAll('#employeeDirectoryTable tbody tr:not([hidden]):not(.page-filter-excluded)')]
+            .map(row => row.dataset.userRow).filter(id => byId.has(id));
+        if (!ids.length) return;
+        button.disabled = true;
+        button.setAttribute('aria-busy', 'true');
+        try {
+            const contacts = await db.fetchDirectoryExportContacts(ids);
+            if (epoch !== viewSessionEpoch || currentView !== 'employees' || records !== window.currentAdminUsers ||
+                !canCurrentUserManageUsers() || !hasExplicitPageGrant('employees')) return;
+            const contactById = new Map((contacts || []).map(row => [row.id, row]));
+            if (ids.some(id => !contactById.has(id))) throw new Error('Incomplete export');
+            users = ids.map(id => ({ ...byId.get(id), ...contactById.get(id) }));
+        } catch {
+            if (epoch === viewSessionEpoch && records === window.currentAdminUsers)
+                showToast(peopleLabel('Could not export the selected employees.', 'تعذر تصدير بيانات الموظفين المحددين.'), 'danger');
+            return;
+        } finally {
+            button.removeAttribute('aria-busy');
+            button.disabled = !document.querySelector('#employeeDirectoryTable tbody tr:not([hidden])');
+        }
+    }
     if (!users.length) {
         showToast(window.t('msg_toast_23') || 'There are no users to export.', 'info');
         return;
     }
-    const managerMap = new Map(users.map(user => [user.id, window.formatEmployeeName(user) || '']));
+    const name = directory ? directoryName : window.formatEmployeeName;
+    const managerMap = new Map(records.map(user => [user.id, name(user) || '']));
     const rows = users.map(user => ({
         'Employee ID': formatEmployeeId(user.emp_index),
-        'Full Name': window.formatEmployeeName(user) || '',
+        'Full Name': name(user) || '',
         'Role': user.role || '',
         'Department': user.department_name || user.department || '',
         'Job Title': user.job_title || '',
@@ -8354,18 +8389,31 @@ window.deleteReminder = async (id) => {
     });
 };
 
+function profileAvatar(profile, displayName) {
+    const photo = profile.avatar_url || localStorage.getItem('user_avatar_' + profile.id);
+    if (photo) return photo;
+    const initials = escapeHTML(employeeInitials(displayName));
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><circle cx="50" cy="50" r="50" fill="#215fa8"/><text x="50" y="61" text-anchor="middle" fill="white" font-family="sans-serif" font-size="34">${initials}</text></svg>`;
+    return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
+}
+
 async function renderProfile() {
-    const [profile, notificationSoundPreference, emailNotificationPreference] = await Promise.all([
-        db.getUserProfile(currentUser.id),
+    const epoch = viewSessionEpoch;
+    const viewerId = currentUser?.id;
+    if (!viewerId) return '';
+    const [profile, notificationSoundPreference, emailNotificationPreference, ownContracts, ownPrintRequests] = await Promise.all([
+        db.getUserProfile(viewerId),
         db.getMyNotificationSoundPreference(),
-        db.getMyEmailNotificationPreference()
+        db.getMyEmailNotificationPreference(),
+        db.fetchContracts(viewerId),
+        db.fetchContractPrintRequests({ employeeId: viewerId })
     ]);
-    const [ownContracts, ownPrintRequests] = await Promise.all([
-        db.fetchContracts(currentUser.id),
-        db.fetchContractPrintRequests({ employeeId: currentUser.id })
-    ]);
+    if (epoch !== viewSessionEpoch || viewerId !== currentUser?.id || currentView !== 'profile') return '';
+    if (!profile || profile.profileUnavailable || profile.id !== viewerId) return `<section class="card people-empty" role="status">
+        <h1>${peopleLabel('Profile unavailable', 'تعذر تحميل الملف الشخصي')}</h1>
+        <button type="button" class="btn btn-secondary" onclick="renderView('profile', true)">${peopleLabel('Try again', 'إعادة المحاولة')}</button></section>`;
     const ownContract = (ownContracts || []).find(contract => contract.status === 'Active') || ownContracts?.[0] || null;
-    const latestPrintRequest = ownContract ? ownPrintRequests.find(request => request.contract_id === ownContract.id) : null;
+    const latestPrintRequest = ownContract ? ownPrintRequests?.find(request => request.contract_id === ownContract.id) : null;
     const displayName = getProfileDisplayName(profile);
     const storedEmployeeNumber = String(profile.employee_id || '').trim();
     const employeeNumberSource = /^(?:MQ[-\s]*)?\d+$/i.test(storedEmployeeNumber)
@@ -8374,8 +8422,7 @@ async function renderProfile() {
     const companyEmployeeId = employeeNumberSource !== null && employeeNumberSource !== undefined && String(employeeNumberSource).trim()
         ? formatEmployeeId(employeeNumberSource)
         : t('emp_na');
-    const userAvatar = profile.avatar_url || localStorage.getItem('user_avatar_' + currentUser.id);
-    const avatar = userAvatar || `https://ui-avatars.com/api/?name=${encodeURIComponent(displayName)}&background=007AFF&color=fff`;
+    const avatar = profileAvatar(profile, displayName);
     return `
         <div class="page-header">
             <div>
@@ -8383,59 +8430,58 @@ async function renderProfile() {
                 <p class="page-subtitle">${t('prof_sub')}</p>
             </div>
         </div>
-        <div class="dashboard-grid fade-in-up">
-            <!-- Profile Photo & Summary -->
-            <div class="card col-span-4 profile-photo-summary" style="text-align: center;">
-                <div style="position: relative; display: inline-block;">
-                    <img src="${avatar}" style="width: 140px; height: 140px; border-radius: 50%; object-fit: cover; margin-bottom: 1rem; border: 4px solid var(--border-default); box-shadow: var(--shadow-sm);" />
+        <div class="people-account fade-in-up">
+            <div class="card profile-photo-summary">
+                <img src="${escapeHTML(avatar)}" alt="" width="112" height="112">
+                <h2 dir="auto">${escapeHTML(displayName)}</h2>
+                ${profile.job_title ? `<p dir="auto">${escapeHTML(profile.job_title)}</p>` : ''}
+                <div class="profile-meta">
+                    <span class="people-role">${escapeHTML(directoryRole(profile.role))}</span>
+                    <bdi dir="ltr">${escapeHTML(companyEmployeeId)}</bdi>
                 </div>
-                <h3 style="font-size: 1.25rem; font-weight: 600; margin-bottom: 0.25rem;">${escapeHTML(displayName)}</h3>
-                <p style="color: var(--color-primary); font-weight: 500; margin-bottom: 1.5rem;">${t(`role_${String(currentUserRole || 'employee').toLowerCase()}`) || currentUserRole}</p>
-                <form autocomplete="off" onsubmit="handleUpdateProfilePhoto(event)" style="margin-bottom: 1rem; padding-top: 1rem; border-top: 1px solid var(--color-border);">
-                    <div class="form-group" style="text-align: left;">
-                        <label class="form-label" style="font-size: 0.85rem;">${t('prof_update_pic')}</label>
-                        <input type="file" id="avatarFile" accept="image/*" style="display: none;" required onchange="document.getElementById('avatarFileName').textContent=this.files?.[0]?.name || t('prof_no_file_selected')">
+                <form autocomplete="off" onsubmit="handleUpdateProfilePhoto(event)">
+                    <div class="form-group">
+                        <label for="avatarFile" class="form-label">${t('prof_update_pic')}</label>
+                        <input type="file" id="avatarFile" accept="image/*" required aria-describedby="avatarFileName" onchange="document.getElementById('avatarFileName').textContent=this.files?.[0]?.name || t('prof_no_file_selected')">
                         <label for="avatarFile" class="profile-file-picker"><i data-lucide="image-plus"></i><span>${t('prof_choose_photo')}</span></label>
-                        <small id="avatarFileName" class="profile-file-name">${t('prof_no_file_selected')}</small>
+                        <small id="avatarFileName" class="profile-file-name" role="status">${t('prof_no_file_selected')}</small>
                     </div>
-                    <button type="submit" class="btn-secondary" style="width: 100%; transition: all 0.2s;">${t('prof_upload_photo')}</button>
+                    <button type="submit" class="btn-secondary">${t('prof_upload_photo')}</button>
                 </form>
             </div>
-
-            <!-- Account Details & Password -->
-            <div class="col-span-8" style="display: flex; flex-direction: column; gap: 1.5rem;">
+            <div class="profile-sections">
                 <div class="card">
-                    <div class="card-title">${t('prof_acc_details')}</div>
+                    <h2 class="card-title">${t('prof_acc_details')}</h2>
                     <form autocomplete="off" onsubmit="handleUpdateProfileDetails(event)">
-                        <div class="dashboard-grid" style="gap: 1rem; margin-bottom: 1rem;">
-                            <div class="form-group col-span-6">
-                                <label class="form-label">${t('prof_display_name')}</label>
+                        <div class="profile-fields">
+                            <div class="form-group">
+                                <label class="form-label" for="profileDisplayName">${t('prof_display_name')}</label>
                                 <input type="text" id="profileDisplayName" class="form-control" value="${escapeHTML(displayName)}" placeholder="${t('prof_display_name_ph')}" autocomplete="nickname" required maxlength="100">
                                 <small style="display: block; margin-top: 0.35rem; color: var(--color-text-secondary);">${t('prof_display_name_help')}</small>
                             </div>
                             
-                            <div class="form-group col-span-6">
-                                <label class="form-label">${t('prof_email')}</label>
-                                <input type="email" class="form-control" value="${currentUser.email}" disabled style="background-color: var(--color-surface); opacity: 0.7; cursor: not-allowed;">
+                            <div class="form-group">
+                                <label class="form-label" for="profileEmail">${t('prof_email')}</label>
+                                <input type="email" id="profileEmail" class="form-control" dir="ltr" value="${escapeHTML(currentUser.email || '')}" readonly aria-readonly="true">
                             </div>
-                            <div class="form-group col-span-6">
-                                <label class="form-label">${t('ui_employee_id')}</label>
-                                <input type="text" id="profileCompanyEmployeeId" class="form-control" value="${escapeHTML(companyEmployeeId)}" readonly aria-readonly="true" data-no-translate>
+                            <div class="form-group">
+                                <label class="form-label" for="profileCompanyEmployeeId">${t('ui_employee_id')}</label>
+                                <input type="text" dir="ltr" id="profileCompanyEmployeeId" class="form-control" value="${escapeHTML(companyEmployeeId)}" readonly aria-readonly="true" data-no-translate>
                             </div>
-                            <div class="form-group col-span-6">
-                                <label class="form-label">${t('prof_iqama')}</label>
-                                <input type="text" id="profileIqama" class="form-control" value="${profile.iqama_number || ''}" placeholder="${t('users_iqama_ph')}">
+                            <div class="form-group">
+                                <label class="form-label" for="profileIqama">${t('prof_iqama')}</label>
+                                <input type="text" dir="ltr" id="profileIqama" class="form-control" value="${escapeHTML(profile.iqama_number || '')}" placeholder="${t('users_iqama_ph')}">
                             </div>
-                            <div class="form-group col-span-6">
-                                <label class="form-label">${t('prof_phone')}</label>
-                                <input type="text" id="profilePhone" class="form-control" value="${profile.phone_number || ''}" placeholder="${t('users_phone_ph')}">
+                            <div class="form-group">
+                                <label class="form-label" for="profilePhone">${t('prof_phone')}</label>
+                                <input type="tel" dir="ltr" id="profilePhone" autocomplete="tel" class="form-control" value="${escapeHTML(profile.phone_number || '')}" placeholder="${t('users_phone_ph')}">
                             </div>
                         </div>
                         <button type="submit" class="btn-primary" style="transition: all 0.2s;">${t('prof_save')}</button>
                     </form>
                 </div>
 
-                <div class="card profile-contract-card">
+                <div class="card profile-contract-card" tabindex="-1">
                     <div class="card-title">${t('profile_my_contract')}</div>
                     ${ownContract ? `
                         <div class="profile-contract-grid">
@@ -8457,11 +8503,11 @@ async function renderProfile() {
 
                 <div class="card">
                     <div class="card-title">${t('prof_security')}</div>
-                    <form autocomplete="off" onsubmit="handleUpdatePassword(event)" style="display: flex; gap: 1rem; align-items: flex-end;">
+                    <form autocomplete="off" class="profile-password" onsubmit="handleUpdatePassword(event)">
                         <div class="form-group" style="flex: 1; margin-bottom: 0; position: relative;">
-                            <label class="form-label">${t('prof_new_pass')}</label>
+                            <label class="form-label" for="newPassword">${t('prof_new_pass')}</label>
                             <input type="password" autocomplete="new-password" id="newPassword" class="form-control" required minlength="6" style="padding-right: 40px;">
-                            <button type="button" class="password-toggle-btn" onclick="togglePasswordVisibility('newPassword')">
+                            <button type="button" class="password-toggle-btn" aria-label="${peopleLabel('Show or hide password', 'إظهار كلمة المرور أو إخفاؤها')}" onclick="togglePasswordVisibility('newPassword')">
                                 <i data-lucide="eye" id="newPassword-eye-icon" style="width: 20px; height: 20px;"></i>
                             </button>
                         </div>
@@ -8497,13 +8543,21 @@ window.handleUpdateProfilePhoto = async function (e) {
     const fileInput = document.getElementById('avatarFile');
     if (!fileInput.files || fileInput.files.length === 0) return;
 
+    const viewerId = currentUser?.id;
+    const epoch = viewSessionEpoch;
+    const active = () => viewerId && epoch === viewSessionEpoch && viewerId === currentUser?.id && fileInput.isConnected;
+    const failed = () => {
+        if (active()) showToast(t('toast_error_updating_photo'), "danger");
+    };
     const file = fileInput.files[0];
     const reader = new FileReader();
+    reader.onerror = failed;
     reader.onload = async function (event) {
         const rawUrl = event.target.result;
 
         // Compress image using canvas to ensure lightweight base64 string
         const img = new Image();
+        img.onerror = failed;
         img.onload = async function () {
             const canvas = document.createElement('canvas');
             const maxDim = 250;
@@ -8529,9 +8583,11 @@ window.handleUpdateProfilePhoto = async function (e) {
 
             const compressedBase64 = canvas.toDataURL('image/jpeg', 0.85);
 
-            localStorage.setItem('user_avatar_' + currentUser.id, compressedBase64);
-            const { success, error } = await db.updateProfilePhoto(currentUser.id, compressedBase64);
+            if (!active()) return;
+            const { success, error } = await db.updateProfilePhoto(viewerId, compressedBase64);
+            if (!active()) return;
             if (success) {
+                localStorage.removeItem('user_avatar_' + viewerId);
                 showToast(t('toast_profile_photo_updated') || 'Profile photo updated successfully!', "success");
                 const topAvatar = document.getElementById('topbarAvatar');
                 if (topAvatar) topAvatar.src = compressedBase64;
@@ -8547,7 +8603,6 @@ window.handleUpdateProfilePhoto = async function (e) {
                 }
                 renderView('profile');
             } else {
-                localStorage.removeItem('user_avatar_' + currentUser.id);
                 showToast(error?.message || t('toast_error_updating_photo') || 'Error updating profile photo', "danger");
             }
         };
@@ -8584,7 +8639,9 @@ window.handleUpdatePassword = async function (e) {
 window.handleUpdateProfileDetails = async function (e) {
     e.preventDefault();
     const displayName = document.getElementById('profileDisplayName').value.trim();
-    const fullName = currentUserProfile?.full_name || '';
+    const viewerId = currentUser?.id;
+    const epoch = viewSessionEpoch;
+    if (!viewerId || currentView !== 'profile') return;
     const iqama = document.getElementById('profileIqama').value.trim();
     const phone = document.getElementById('profilePhone').value.trim();
 
@@ -8597,13 +8654,14 @@ window.handleUpdateProfileDetails = async function (e) {
         return;
     }
 
-    const { success, data, error } = await db.updateUserProfileDetails(currentUser.id, displayName, fullName, iqama, phone);
+    const { success, data, error } = await db.updateUserProfileDetails(viewerId, displayName, iqama, phone);
+    if (epoch !== viewSessionEpoch || currentUser?.id !== viewerId) return;
     if (success) {
         showToast(t('toast_profile_details_updated_successfully'), "success");
-        const profile = data || await db.getUserProfile(currentUser.id);
-        updateTopbarProfile(profile);
+        currentUserProfile = { ...currentUserProfile, ...data, display_name: displayName };
+        updateTopbarProfile(currentUserProfile);
         delete window.viewHTMLCache.dashboard;
-        await renderView('profile');
+        if (currentView === 'profile') await renderView('profile', true);
     } else {
         showToast(error?.message || "Error updating profile details.", "danger");
     }
@@ -12042,7 +12100,7 @@ window.navigateToContract = async function (employeeId, empName) {
     modal.innerHTML = `
         <div class="modal-content" style="max-width: 900px; width: 90%; background: var(--color-bg-surface); padding: 0; max-height: 90vh; overflow-y: auto;">
             <div class="modal-header" style="position: sticky; top: 0; background: var(--color-bg-surface); z-index: 10; padding: 1.5rem; border-bottom: 1px solid var(--color-border); display: flex; justify-content: space-between; align-items: center;">
-                <h2 style="margin:0">${t('users_contract') || 'Contract'} - ${empName}</h2>
+                <h2 style="margin:0">${t('users_contract') || 'Contract'} - ${escapeHTML(empName)}</h2>
                 <button class="close-modal" onclick="document.getElementById('contractEditModal').style.display = 'none'"><i data-lucide="x" aria-hidden="true"></i></button>
             </div>
             <div class="modal-body contract-modal-body" style="padding: 1.5rem; padding-top: 0.5rem;">
@@ -12270,7 +12328,7 @@ async function renderContractPage() {
         <div class="page-header fade-in-up">
             <div>
                 <h1 class="page-title">${t('users_contract') || 'Contract'}</h1>
-                <p class="page-subtitle">${currentContractEmployeeName}</p>
+                <p class="page-subtitle">${escapeHTML(currentContractEmployeeName)}</p>
             </div>
             <button class="btn-secondary" onclick="currentView='${returnView}'; renderView('${returnView}');">
                 <i data-lucide="arrow-left" style="width:16px;height:16px;margin-right:4px;"></i> ${returnLabel}
@@ -12433,96 +12491,174 @@ async function renderContractPage() {
     `;
 }
 
-async function renderEmployeesDirectory() {
-    const [users, viewerProfile, printRequests] = await Promise.all([
-        db.fetchUsers(),
-        db.getUserProfile(currentUser?.id),
-        db.fetchContractPrintRequests({ managerId: currentUser?.id, status: 'PENDING' })
-    ]);
-    const canEditContracts = window.canCurrentUserEditContracts(viewerProfile);
-    const canApprovePrints = currentUserRole === 'ADMIN' || currentUserRole === 'MANAGER' || currentUserRole === 'SUPERVISOR';
-    const pendingPrintRequests = canApprovePrints ? printRequests : [];
+const peopleLabel = (en, ar) => currentLang === 'ar' ? ar : en;
 
-    // Directory is visible to everyone, but we only show basic info.
+function directoryRole(role) {
+    const key = normalizeAccessValue(role);
+    const labels = {
+        ADMIN: ['Administrator', 'مسؤول النظام'], EMPLOYEE: ['Employee', 'موظف'],
+        MANAGER: ['Manager', 'مدير'], SUPERVISOR: ['Supervisor', 'مشرف'],
+        'HR MANAGER': ['HR manager', 'مدير الموارد البشرية'], OWNER: ['Owner', 'المالك']
+    };
+    return labels[key] ? peopleLabel(...labels[key]) : role || peopleLabel('Not assigned', 'غير محدد');
+}
 
-    // Only Admins or the Manager themselves can see team members' contracts
-    // For now, let's allow ADMIN to see all, Manager to see their team
-    let visibleUsers = users;
+function directoryName(user) {
+    const english = user.full_name_en || user.full_name;
+    const arabic = user.display_name_ar || user.full_name_ar;
+    return (currentLang === 'ar' ? arabic || english : english || arabic) || user.display_name || t('emp_na');
+}
+
+function employeeInitials(name) {
+    const parts = String(name || '').trim().split(/\s+/);
+    return [parts[0], parts.length > 1 ? parts.at(-1) : ''].map(word => Array.from(word)[0]).join('').toUpperCase() || '–';
+}
+
+function directoryId(user) {
+    return user.emp_index == null ? '—' : formatEmployeeId(user.emp_index);
+}
+
+function renderEmployeeRow(user, canEditContracts, canManage) {
+    const name = directoryName(user);
+    const label = peopleLabel;
+    const action = (icon, text, handler, style = '') =>
+        `<button type="button" class="people-action ${style}" aria-label="${escapeHTML(text + ' · ' + name)}" title="${escapeHTML(text)}" onclick="${handler}"><i data-lucide="${icon}" aria-hidden="true"></i><span>${text}</span></button>`;
+    const id = "this.closest('[data-user-row]').dataset.userRow";
+    const canPreview = hasExplicitPageGrant('contract_preview');
+    const ownProfile = user.id === currentUser.id && hasExplicitPageGrant('profile');
+    let contract = '';
     if (canEditContracts) {
-        visibleUsers = users;
-    } else if ((currentUserRole === 'MANAGER' || currentUserRole === 'SUPERVISOR') || currentUserRole === 'SUPERVISOR') {
-        visibleUsers = users.filter(u => u.manager_id === currentUser.id || u.id === currentUser.id);
-    } else {
-          // Employees see ONLY themselves
-          visibleUsers = users.filter(u => u.id === currentUser.id);
-      }
-    window.currentAdminUsers = visibleUsers;
-
-    return `
-        <div class="page-header fade-in-up">
-            <div>
-                <h1 class="page-title">${t('nav_emp_dir')}</h1>
-                <p class="page-subtitle">${t('emp_dir_sub')}</p>
+        contract = action('file-pen-line', label('Edit contract', 'تعديل العقد'), `navigateToContract(${id}, this.closest('tr').querySelector('.directory-employee-name').textContent)`);
+    } else if (ownProfile) {
+        contract = action('file-text', label('My contract', 'عقدي'), 'openMyProfileContract()');
+    } else if (canPreview) {
+        contract = action('file-text', label('View contract', 'عرض العقد'), `handlePrintContract(${id})`);
+    }
+    return `<tr data-user-row="${escapeHTML(user.id)}">
+        <td data-user-details>
+            <div class="people-identity">
+                <span class="people-initials" aria-hidden="true">${escapeHTML(employeeInitials(name))}</span>
+                <div><bdi class="directory-employee-name">${escapeHTML(name)}</bdi>
+                <small dir="auto">${escapeHTML(user.job_title || t('emp_na'))}</small></div>
             </div>
-        </div>
-        <div class="card fade-in-up" style="padding: .5rem; margin-bottom: 1rem; display: flex; gap: .5rem;">
-            <button class="btn-primary" type="button" aria-current="page"><i data-lucide="users"></i> ${t("active_contracts")}</button>
-            <button class="btn-secondary" type="button" onclick="window.downloadUserDirectoryExcel()" title="Download user directory as Excel"><i data-lucide="download"></i> Download Excel</button>
-            ${canEditContracts ? `<button class="btn-secondary" type="button" onclick="renderView('archived_contracts')"><i data-lucide="archive"></i> ${t("archived_contracts")}</button>` : ''}
-        </div>
-        ${pendingPrintRequests.length ? `
-        <div class="card fade-in-up contract-print-requests">
-            <div class="card-title"><i data-lucide="printer-check"></i> ${t('profile_print_requests')}</div>
+        </td>
+        <td data-user-id><bdi class="directory-employee-id" dir="ltr">${escapeHTML(directoryId(user))}</bdi></td>
+        <td data-department><bdi>${escapeHTML(user.department_name)}</bdi></td>
+        <td data-user-role><span class="people-role" data-user-role-badge>${escapeHTML(directoryRole(user.role))}</span></td>
+        <td class="people-action-cell"><div class="people-actions">
+            ${action('contact-round', label('Profile', 'الملف'), `showEmployeeDetailsCard(${id})`, 'primary')}
+            ${contract}
+            ${canManage ? action('user-pen', label('Edit employee', 'تعديل الموظف'), `showEditUserModal(${id})`, 'compact') : ''}
+            ${canEditContracts ? action('trash-2', label('Delete contract', 'حذف العقد'), `handleDeleteContract(${id})`, 'compact danger') : ''}
+        </div></td>
+    </tr>`;
+}
+
+window.openMyProfileContract = async function () {
+    await window.renderView('profile');
+    document.querySelector('.profile-contract-card')?.focus();
+};
+
+async function renderEmployeesDirectory() {
+    const epoch = viewSessionEpoch;
+    const viewerId = currentUser?.id;
+    if (!viewerId || !hasExplicitPageGrant('employees')) return '';
+    const label = peopleLabel;
+    const canEditContracts = window.canCurrentUserEditContracts();
+    const canManage = canCurrentUserManageUsers();
+    const leadsTeam = ['MANAGER', 'SUPERVISOR'].includes(currentUserRole);
+    const scope = canEditContracts ? 'company' : leadsTeam ? 'team' : 'self';
+    // Recheck the signed-in employee before requesting a wider directory.
+    const loadDirectory = async () => {
+        const self = await db.fetchEmployeeDirectory(viewerId, 'self');
+        if (scope === 'self') return self;
+        const viewer = self?.find(user => user.id === viewerId);
+        if (!viewer || epoch !== viewSessionEpoch || currentView !== 'employees' || viewerId !== currentUser?.id ||
+            normalizeAccessValue(viewer.role) !== normalizeAccessValue(currentUserRole) ||
+            (canEditContracts && !window.canCurrentUserEditContracts(viewer)) ||
+            (canManage && isExecutiveAdminProfile(viewer))) return null;
+        return db.fetchEmployeeDirectory(viewerId, scope);
+    };
+    const [users, departments, printRequests] = await Promise.all([
+        loadDirectory(),
+        db.fetchDepartments(),
+        currentUserRole === 'ADMIN' || leadsTeam
+            ? db.fetchContractPrintRequests({ managerId: viewerId, status: 'PENDING' }) : []
+    ]);
+    if (epoch !== viewSessionEpoch || viewerId !== currentUser?.id || currentView !== 'employees') return '';
+    window.currentAdminUsers = [];
+    if (!Array.isArray(users)) return `<section class="card people-empty" role="status">
+        <h1>${label('Employee directory unavailable', 'تعذر تحميل دليل الموظفين')}</h1>
+        <button type="button" class="btn btn-secondary" onclick="renderView('employees', true)">${label('Try again', 'إعادة المحاولة')}</button></section>`;
+    const byId = new Map(departments.map(dept => [dept.id, dept]));
+    const visibleUsers = users.filter(user => user.is_active !== false &&
+        (canEditContracts || user.id === viewerId || (leadsTeam && user.manager_id === viewerId)))
+        .map(user => {
+            const dept = byId.get(user.department_id);
+            return { ...user, department_name: (currentLang === 'ar' && dept?.name_ar) || dept?.name || label('Not assigned', 'غير محدد'),
+                departmentNames: [getCanonicalDepartmentName(dept), dept?.name_ar].join(' ') };
+        });
+    window.currentAdminUsers = visibleUsers;
+    const pendingPrintRequests = (printRequests || []).filter(request =>
+        visibleUsers.some(user => user.id === request.employee_id));
+    const options = (values, title) => [...new Set(values)].map(value =>
+        `<option value="${escapeHTML(value)}">${escapeHTML(title(value))}</option>`).join('');
+    const subtitle = canEditContracts ? label('All active employees', 'جميع الموظفين النشطين') :
+        leadsTeam ? label('You and your direct reports', 'أنت وموظفوك المباشرون') : label('Your employee record', 'سجلك الوظيفي');
+    const search = label('Search by name, ID or job title', 'بحث بالاسم أو الرقم أو المسمى');
+    return `<section class="people-directory">
+        <header class="people-heading">
+            <div><h1 class="page-title">${label('Employee directory', 'دليل الموظفين')}</h1><p class="page-subtitle">${subtitle}</p></div>
+            <div class="people-tools">
+                ${canEditContracts && hasExplicitPageGrant('archived_contracts') ? `<button class="btn btn-secondary" type="button" onclick="renderView('archived_contracts')"><i data-lucide="archive"></i>${t('archived_contracts')}</button>` : ''}
+                ${canManage ? `<button id="directoryExport" class="btn btn-primary" type="button" onclick="downloadUserDirectoryExcel()" ${visibleUsers.length ? '' : 'disabled'}><i data-lucide="download"></i>${label('Export results', 'تصدير النتائج')}</button>` : ''}
+            </div>
+        </header>
+        ${pendingPrintRequests.length ? `<section class="card contract-print-requests">
+            <div class="card-title">${t('profile_print_requests')}</div>
             ${pendingPrintRequests.map(request => {
-                const employee = users.find(user => user.id === request.employee_id);
-                return `<div class="contract-print-request-row">
-                    <span>${escapeHTML(window.formatEmployeeName(employee))}</span>
+                const employee = visibleUsers.find(user => user.id === request.employee_id);
+                return `<div class="contract-print-request-row" data-request="${escapeHTML(request.id)}">
+                    <span>${escapeHTML(employee ? directoryName(employee) : t('emp_na'))}</span>
                     <div>
-                        <button class="btn btn-primary btn-sm" onclick="handleContractPrintDecision('${request.id}', 'APPROVED')">${t('ui_approve')}</button>
-                        <button class="btn btn-secondary btn-sm" onclick="handleContractPrintDecision('${request.id}', 'REJECTED')">${t('ui_reject')}</button>
+                        <button class="btn btn-primary btn-sm" onclick="handleContractPrintDecision(this.closest('[data-request]').dataset.request, 'APPROVED')">${t('ui_approve')}</button>
+                        <button class="btn btn-secondary btn-sm" onclick="handleContractPrintDecision(this.closest('[data-request]').dataset.request, 'REJECTED')">${t('ui_reject')}</button>
                     </div>
                 </div>`;
             }).join('')}
-        </div>` : ''}
-        <div class="dashboard-grid fade-in-up">
-            <div class="card col-span-12">
-                <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1rem; flex-wrap: wrap; gap: 1rem;">
-                    <div class="card-title" style="margin-bottom: 0;">${t('emp_dir_company')}</div>
-                    <div style="position: relative;">
-                        <i data-lucide="search" style="position: absolute; left: 0.75rem; top: 50%; transform: translateY(-50%); width: 16px; height: 16px; color: var(--text-light);"></i>
-                        <input type="text" id="employeeSearchInput" class="form-control" placeholder="${t('search') || 'Search employees...'}" style="padding-left: 2.25rem; width: 250px;" onkeyup="filterEmployees()">
-                    </div>
-                </div>
-                <div class="table-responsive">
-                    <table class="data-table" id="employeeDirectoryTable">
-                        <thead>
-                            <tr>
-                                <th>ID</th><th>Employee Details</th><th>Role</th><th>${t('edited_by') || 'Edited By'}</th><th>${t('actions') || 'Actions'}</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            ${visibleUsers.map(u => `
-                                <tr data-user-row="${u.id}">
-                                    <td data-user-id><span class="directory-employee-id">${escapeHTML(formatEmployeeId(u.emp_index))}</span></td>
-                                    <td data-user-details><div class="directory-employee-name">${escapeHTML(window.formatEmployeeName(u) || t('emp_na'))}</div></td>
-                                    <td data-user-role><span data-user-role-badge class="status-badge ${u.role === 'ADMIN' ? 'success' : (u.role === 'MANAGER' ? 'warning' : 'info')}">${escapeHTML(u.role || 'EMPLOYEE')}</span></td>
-                                    <td>${escapeHTML(u.contract_edited_by || '-')}</td>
-                                    <td>
-                                        <div class="directory-actions">
-                                            <button type="button" class="btn-secondary btn-sm directory-view-button" onclick="window.showEmployeeDetailsCard('${u.id}')" title="View employee details"><i data-lucide="eye"></i><span>View</span></button>
-                                            ${canCurrentUserManageUsers() ? `<button type="button" class="btn-primary btn-sm directory-edit-button" onclick="window.showEditUserModal('${u.id}')" title="Edit user"><i data-lucide="user-pen"></i><span>Edit</span></button>` : ''}
-                                            <button type="button" class="btn-secondary btn-sm" onclick="navigateToContract('${u.id}', '${(window.formatEmployeeName(u) || 'Employee').replace(/'/g, "\\'")}')" title="${canEditContracts ? 'Edit Contract' : 'View Contract'}"><i data-lucide="file-signature"></i><span>${canEditContracts ? 'Edit Contract' : 'View Contract'}</span></button>
-                                            ${canEditContracts ? `<button type="button" class="btn-secondary btn-sm" style="color:var(--color-danger)" onclick="handleDeleteContract('${u.id}')" title="Delete Contract"><i data-lucide="trash-2"></i><span>Delete Contract</span></button>` : ''}
-                                        </div>
-                                    </td>
-                                </tr>
-                            `).join('')}
-                        </tbody>
-                    </table>
-                </div>
+        </section>` : ''}
+        <div class="card people-panel">
+            <form class="people-filters" role="search" onsubmit="event.preventDefault()" oninput="filterEmployees()">
+                <label class="people-search"><i data-lucide="search" aria-hidden="true"></i>
+                    <input type="search" id="employeeSearchInput" class="form-control" placeholder="${label('Search employees', 'بحث عن موظف')}" aria-label="${search}" title="${search}" autocomplete="off">
+                </label>
+                <select id="employeeDepartment" class="form-control" aria-label="${label('Department', 'القسم')}">
+                    <option value="">${label('All departments', 'جميع الأقسام')}</option>
+                    ${options(visibleUsers.map(u => u.department_name).sort(), name => name)}
+                </select>
+                <select id="employeeRole" class="form-control" aria-label="${label('Role', 'الدور')}">
+                    <option value="">${label('All roles', 'جميع الأدوار')}</option>
+                    ${options(visibleUsers.map(u => u.role).filter(Boolean).sort(), directoryRole)}
+                </select>
+                <select id="employeeOrder" class="form-control" aria-label="${label('Sort by', 'ترتيب حسب')}">
+                    <option value="id">${label('Employee ID', 'رقم الموظف')}</option>
+                    <option value="name">${label('Name A–Z', 'الاسم أبجديًا')}</option>
+                </select>
+            </form>
+            <div class="people-results"><span id="employeeCount" role="status">${directoryCount(visibleUsers.length, visibleUsers.length)}</span>
+                <button type="button" id="directoryReset" onclick="this.closest('.people-panel').querySelector('form').reset(); filterEmployees(); document.getElementById('employeeSearchInput').focus()" hidden>${label('Clear filters', 'مسح التصفية')}</button>
+            </div>
+            <table class="data-table" id="employeeDirectoryTable">
+                <thead><tr><th scope="col">${label('Employee', 'الموظف')}</th><th scope="col">${t('ui_employee_id')}</th>
+                    <th scope="col">${label('Department', 'القسم')}</th><th scope="col">${label('Role', 'الدور')}</th><th scope="col">${label('Actions', 'الإجراءات')}</th>
+                </tr></thead>
+                <tbody>${visibleUsers.map(user => renderEmployeeRow(user, canEditContracts, canManage)).join('')}</tbody>
+            </table>
+            <div id="directoryEmpty" class="people-empty" ${visibleUsers.length ? 'hidden' : ''}>
+                <i data-lucide="user-search"></i><p>${visibleUsers.length ? label('No matching employees. Try another name or clear the filters.', 'لا توجد نتائج مطابقة. جرّب اسمًا آخر أو امسح التصفية.') : label('No employee records available.', 'لا توجد سجلات موظفين متاحة.')}</p>
             </div>
         </div>
-    `;
+    </section>`;
 }
 
 window.handleDeleteContract = async function(employeeId) {
@@ -12533,10 +12669,10 @@ window.handleDeleteContract = async function(employeeId) {
     }
     const contract = await db.fetchContractByEmployeeId(employeeId);
     if (!contract || !contract.id) {
-        showToast("No active contract found for this employee.", "info");
+        showToast(peopleLabel('No active contract found for this employee.', 'لا يوجد عقد نشط لهذا الموظف.'), "info");
         return;
     }
-    window.showConfirmModal('Delete Contract', 'Are you sure you want to permanently delete this contract? This action cannot be undone.', async () => {
+    window.showConfirmModal(peopleLabel('Delete contract', 'حذف العقد'), peopleLabel('Permanently delete this contract? This action cannot be undone.', 'هل تريد حذف العقد نهائيًا؟ لا يمكن التراجع عن هذا الإجراء.'), async () => {
         const result = await db.deleteContractByEmployeeId(employeeId);
         if (result.success) {
             showToast(window.t('msg_toast_35') || 'Contract deleted successfully.', 'success');
@@ -12549,64 +12685,100 @@ window.handleDeleteContract = async function(employeeId) {
 };
 
 window.closeEmployeeDetailsCard = function () {
-    document.getElementById('employeeDetailsOverlay')?.remove();
+    const dialog = document.getElementById('employeeDetailsOverlay');
+    dialog?.close();
+    dialog?.remove();
 };
 
 window.showEmployeeDetailsCard = async function (userId) {
-    const user = await db.getUserProfile(userId);
-    if (!user || !user.id) {
-        showToast(window.t('msg_toast_36') || 'Employee details could not be loaded.', 'danger');
-        return;
-    }
-    if (window.currentAdminUsers && Array.isArray(window.currentAdminUsers)) {
-        const idx = window.currentAdminUsers.findIndex(item => item.id === userId);
-        if (idx >= 0) window.currentAdminUsers[idx] = { ...window.currentAdminUsers[idx], ...user };
-    }
-    const users = window.currentAdminUsers || await db.fetchUsers();
+    const source = currentView;
+    const epoch = viewSessionEpoch;
+    const label = peopleLabel;
+    const users = window.currentAdminUsers || [];
+    const user = users.find(item => item.id === userId);
+    if (!currentUser || !user || !hasExplicitPageGrant(source)) return;
+    if (source === 'employees') {
+        const reportsToMe = ['SUPERVISOR', 'MANAGER'].includes(currentUserRole) && user.manager_id === currentUser.id;
+        if (!window.canCurrentUserEditContracts() && !reportsToMe && userId !== currentUser.id) return;
+    } else if (!['admin', 'users'].includes(source) || !isAdminRole(currentUserRole)) return;
     const manager = users.find(item => item.id === user.manager_id);
-    const departments = await db.fetchDepartments();
-    const department = departments.find(item => item.id === user.department_id)?.name || user.department_name || user.department || 'Not assigned';
+    const department = user.department_name || (await db.fetchDepartments()).find(item => item.id === user.department_id)?.name;
+    if (epoch !== viewSessionEpoch || source !== currentView || users !== window.currentAdminUsers) return;
+    const name = directoryName(user);
+    const unknown = label('Not provided', 'غير متوفر');
+    const fields = [
+        [t('ui_employee_id'), directoryId(user)],
+        [label('Role', 'الدور'), directoryRole(user.role)],
+        [label('Department', 'القسم'), department],
+        [label('Job title', 'المسمى الوظيفي'), user.job_title],
+        [label('Manager', 'المدير المباشر'), manager ? directoryName(manager) : user.manager_id ? unknown : label('Not assigned', 'غير محدد')],
+        [label('Full name', 'الاسم الكامل'), user.full_name_en || user.full_name]
+    ];
     window.closeEmployeeDetailsCard();
-    const overlay = document.createElement('div');
-    overlay.id = 'employeeDetailsOverlay';
-    overlay.className = 'employee-details-overlay';
-    overlay.innerHTML = `
-        <button type="button" class="employee-details-backdrop" aria-label="Close employee details" onclick="window.closeEmployeeDetailsCard()"></button>
-        <section class="employee-details-card" role="dialog" aria-modal="true" aria-labelledby="employeeDetailsTitle">
-            <button type="button" class="employee-details-close" aria-label="Close" onclick="window.closeEmployeeDetailsCard()"><i data-lucide="x"></i></button>
-            <div class="employee-details-avatar"><i data-lucide="user-round"></i></div>
-            <p class="employee-details-kicker">Employee profile</p>
-            <h2 id="employeeDetailsTitle">${escapeHTML(window.formatEmployeeName(user) || 'Employee')}</h2>
-            <div class="employee-details-grid">
-                <div><span>Full Name</span><strong>${escapeHTML(user.full_name || 'Not provided')}</strong></div>
-                <div><span>Department</span><strong>${escapeHTML(department)}</strong></div>
-                <div><span>ID/Iqama number</span><strong>${escapeHTML(user.iqama_number || formatEmployeeId(user.emp_index, 'Not assigned'))}</strong></div>
-                <div><span>Job Title</span><strong>${escapeHTML(user.job_title || 'System Administrator')}</strong></div>
-                <div><span>Assigned Manager</span><strong>${escapeHTML(manager ? window.formatEmployeeName(manager) : 'No Manager')}</strong></div>
-                <div><span>Role</span><strong>${escapeHTML(user.role || 'ADMIN')}</strong></div>
-            </div>
-        </section>`;
-    document.body.appendChild(overlay);
-    translateArabicInterface(overlay);
-    if (window.lucide) window.lucide.createIcons();
+    const dialog = document.createElement('dialog');
+    dialog.id = 'employeeDetailsOverlay';
+    dialog.className = 'employee-details-card people-preview';
+    dialog.setAttribute('aria-labelledby', 'employeeDetailsTitle');
+    dialog.innerHTML = `
+        <button type="button" autofocus class="employee-details-close" aria-label="${label('Close', 'إغلاق')}" onclick="closeEmployeeDetailsCard()"><i data-lucide="x"></i></button>
+        <div class="people-identity"><span class="people-initials" aria-hidden="true">${escapeHTML(employeeInitials(name))}</span>
+        <div><p class="employee-details-kicker">${label('Employee profile', 'ملف الموظف')}</p>
+        <h2 id="employeeDetailsTitle" dir="auto">${escapeHTML(name)}</h2></div></div>
+        <div class="employee-details-grid">
+            ${fields.map(([key, value]) => `<div><span>${escapeHTML(key)}</span><strong dir="auto">${escapeHTML(value || unknown)}</strong></div>`).join('')}
+        </div>
+        ${user.id === currentUser.id && hasExplicitPageGrant('profile') ? `<button type="button" class="btn btn-primary" onclick="renderView('profile')">${t('nav_profile')} <i data-lucide="arrow-up-right"></i></button>` : ''}`;
+    dialog.addEventListener('close', () => dialog.remove(), { once: true });
+    dialog.addEventListener('click', event => {
+        if (event.target !== dialog) return;
+        const rect = dialog.getBoundingClientRect();
+        if (event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom) dialog.close();
+    });
+    document.body.appendChild(dialog);
+    window.lucide?.createIcons({ root: dialog });
+    dialog.showModal();
 };
 
-window.filterEmployees = () => {
-    const input = document.getElementById('employeeSearchInput');
-    if (!input) return;
-    const filter = input.value.toLowerCase();
-    const table = document.getElementById('employeeDirectoryTable');
-    if (!table) return;
-    const tr = table.getElementsByTagName('tr');
+function directoryCount(count, total) {
+    return peopleLabel(`Showing ${count} of ${total}`, `عرض ${count} من ${total}`);
+}
 
-    for (let i = 1; i < tr.length; i++) {
-        const textContent = tr[i].textContent || tr[i].innerText;
-        if (textContent.toLowerCase().indexOf(filter) > -1) {
-            tr[i].style.display = "";
-        } else {
-            tr[i].style.display = "none";
-        }
+function directorySearchKey(value) {
+    return normalizeSearchText(value).replace(/[٠-٩]/g, digit => String(digit.charCodeAt(0) - 1632))
+        .replace(/mq[\s-]*(?=\d)/g, 'mq');
+}
+
+window.filterEmployees = () => {
+    const table = document.getElementById('employeeDirectoryTable');
+    if (!table || currentView !== 'employees') return;
+    const value = id => document.getElementById(id).value;
+    const query = directorySearchKey(value('employeeSearchInput'));
+    const terms = query.split(/\s+/);
+    const department = value('employeeDepartment');
+    const role = value('employeeRole');
+    const byName = value('employeeOrder') === 'name';
+    const users = window.currentAdminUsers || [];
+    const rows = new Map([...table.tBodies[0].rows].map(row => [row.dataset.userRow, row]));
+    const ordered = byName ? [...users].sort((a, b) => directoryName(a).localeCompare(directoryName(b), currentLang)) : users;
+    let count = 0;
+    const fragment = document.createDocumentFragment();
+    for (const user of ordered) {
+        const row = rows.get(user.id);
+        if (!row) continue;
+        const text = directorySearchKey([user.full_name, user.full_name_en, user.display_name_ar, user.full_name_ar,
+            directoryId(user), user.emp_index, user.job_title, user.job_title_en, user.job_title_ar,
+            user.department_name, user.departmentNames, user.role, directoryRole(user.role)].join(' '));
+        row.hidden = !!((department && department !== user.department_name) || (role && role !== user.role)
+            || !terms.every(term => text.includes(term)));
+        if (!row.hidden) count++;
+        fragment.appendChild(row);
     }
+    table.tBodies[0].appendChild(fragment);
+    document.getElementById('employeeCount').textContent = directoryCount(count, users.length);
+    document.getElementById('directoryReset').hidden = !query && !department && !role && !byName;
+    document.getElementById('directoryEmpty').hidden = count > 0;
+    const download = document.getElementById('directoryExport');
+    if (download) download.disabled = !count || download.hasAttribute('aria-busy');
 };
 
 window.handlePrintContract = async (employeeId) => {
@@ -13638,6 +13810,7 @@ window.viewHTMLCache = window.viewHTMLCache || {};
 window.renderView = async function (viewId, isBack = false) {
     const renderSessionEpoch = viewSessionEpoch;
     if (!viewId) return;
+    window.closeEmployeeDetailsCard?.();
     window.toggleHeaderSearch?.(false);
     if (viewId === 'null') {
         viewId = 'dashboard';
@@ -13651,6 +13824,7 @@ window.renderView = async function (viewId, isBack = false) {
     if (viewId !== 'dashboard') stopDashboardNewsCarousel();
     if (viewId !== 'crm') window.MogamCrmDashboard?.unmount?.();
     document.body.classList.remove('crm-dashboard-active');
+    if (currentView === 'employees' || viewId === 'employees') window.currentAdminUsers = [];
     currentView = viewId;
 
     if (!currentUser && viewId !== 'login') {
@@ -13700,7 +13874,7 @@ window.renderView = async function (viewId, isBack = false) {
 
     // Keep the last task workspace available for an instant return. Its data is
     // refreshed below while the cached workspace remains visible.
-    if (viewId === 'dashboard' || viewId === 'users' || viewId === 'admin') {
+    if (viewId === 'dashboard' || viewId === 'users' || viewId === 'admin' || viewId === 'employees' || viewId === 'profile') {
         delete window.viewHTMLCache[viewId];
     }
 
@@ -13802,7 +13976,7 @@ window.renderView = async function (viewId, isBack = false) {
             window.closeMobileNavigation({ restoreFocus: false });
         }
         console.log("renderView: updating viewContainer.innerHTML for", viewId);
-        window.viewHTMLCache[viewId] = content;
+        if (viewId !== 'employees' && viewId !== 'profile') window.viewHTMLCache[viewId] = content;
         // Always update the view with the fresh content!
         viewContainer.innerHTML = content;
         applyFeatureAccessControls(viewContainer);
@@ -13833,7 +14007,7 @@ window.renderView = async function (viewId, isBack = false) {
         console.log("renderView: done updating DOM.");
     } else {
         console.log("renderView: skipped DOM update because currentView changed.");
-        window.viewHTMLCache[viewId] = content;
+        if (viewId !== 'employees' && viewId !== 'profile') window.viewHTMLCache[viewId] = content;
     }
 
     // Show Back only when the app has an in-app parent or the current URL is
@@ -13859,13 +14033,14 @@ function updateTopbarProfile(profile) {
     const roleSpan = document.querySelector('.user-role');
     const displayName = getProfileDisplayName(profile);
     if (avatarImg) {
-        avatarImg.src = profile.avatar_url || localStorage.getItem('user_avatar_' + profile.id) || `https://ui-avatars.com/api/?name=${encodeURIComponent(displayName)}&background=007AFF&color=fff`;
+        avatarImg.src = profileAvatar(profile, displayName);
     }
     if (nameSpan) {
+        nameSpan.removeAttribute('data-i18n');
         nameSpan.textContent = displayName;
     }
     if (roleSpan) {
-        let rawRole = profile.job_title || profile.role;
+        const rawRole = profile.job_title || profile.role || directoryRole(null);
         const roleKey = 'role_' + rawRole.toLowerCase().replace(/\s+/g, '_');
         const translatedRole = t(roleKey);
         roleSpan.textContent = translatedRole && translatedRole !== roleKey ? translatedRole : localizeRuntimeText(rawRole);
@@ -20641,6 +20816,7 @@ document.addEventListener('keydown', function (event) {
 const pageFilterSelector = 'table.data-table tbody tr, .card, .task-card, .list-group-item, .project-card, .client-card';
 function getPageFilterItems() {
     const root = document.getElementById('viewContainer');
+    if (root?.querySelector('.people-directory')) return [];
     return [...(root?.querySelectorAll(pageFilterSelector) || [])].filter(item => {
         if (item.tagName === 'TR' && item.cells.length === 1 && item.cells[0].colSpan > 1) return false;
         return !item.querySelector(pageFilterSelector) && item.getClientRects().length > 0;

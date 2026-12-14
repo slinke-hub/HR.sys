@@ -1656,6 +1656,7 @@ html[dir="rtl"] #viewContainer .employees-radar-name {
 }
 
 html[data-platform="android"] .sidebar-nav > .nav-item > span {
+  color: var(--sidebar-text) !important;
   display: -webkit-box;
   width: 100%;
   min-width: 0;

@@ -1278,6 +1278,37 @@ const db = {
 
     // USER MANAGEMENT (ADMIN)
     // ==========================================
+    // Keep directory reads separate from user management and payroll queries.
+    // The authenticated client still applies the database's row policies.
+    async fetchEmployeeDirectory(viewerId, scope) {
+        if (!supabaseClient || !viewerId || !['self', 'team', 'company'].includes(scope)) return null;
+        const read = columns => {
+            let query = supabaseClient.from('profiles').select(columns).eq('is_active', true);
+            if (scope === 'self') query = query.eq('id', viewerId);
+            if (scope === 'team') query = query.or(`id.eq.${viewerId},manager_id.eq.${viewerId}`);
+            return query.order('emp_index', { ascending: true });
+        };
+        const basic = 'id, emp_index, full_name, department_id, job_title, manager_id, role';
+        try {
+            let result = await read(basic + ', display_name_ar, job_title_ar');
+            if (['42703', 'PGRST204'].includes(result.error?.code)) result = await read(basic);
+            if (result.error || !Array.isArray(result.data)) return null;
+            return result.data.map(applyI18nGetters);
+        } catch {
+            return null;
+        }
+    },
+    async fetchDirectoryExportContacts(ids) {
+        if (!supabaseClient || !ids.length) return null;
+        const rows = [];
+        for (let offset = 0; offset < ids.length; offset += 75) {
+            const { data, error } = await supabaseClient.from('profiles')
+                .select('id, iqama_number, phone_number').eq('is_active', true).in('id', ids.slice(offset, offset + 75));
+            if (error || !Array.isArray(data)) return null;
+            rows.push(...data);
+        }
+        return rows;
+    },
     async fetchUsers(includeInactive = false) {
         if (!supabaseClient) return [];
         try {
@@ -1593,27 +1624,6 @@ const db = {
         }
     },
 
-    async updateUserProfileDetails(userId, displayName, fullName, iqama, phone) {
-        if (!supabaseClient) return { success: false, error: new Error('Supabase not initialized') };
-        try {
-            const { data, error } = await supabaseClient
-                .from('profiles')
-                .update({
-                    display_name: displayName,
-                    full_name: fullName,
-                    iqama_number: iqama,
-                    phone_number: phone
-                })
-                .eq('id', userId)
-                .select('id, display_name, full_name, iqama_number, phone_number, role')
-                .single();
-            if (error) throw error;
-            return { success: true, data };
-        } catch (error) {
-            console.error("updateUserProfileDetails Error:", JSON.stringify(error, null, 2));
-            return { success: false, error };
-        }
-    },
     // ==========================================
     // DOCUMENT REQUESTS
     // ==========================================
@@ -1757,14 +1767,13 @@ const db = {
         }
     },
 
-    async updateUserProfileDetails(userId, displayName, fullName, iqama, phone) {
+    async updateUserProfileDetails(userId, displayName, iqama, phone) {
         if (!supabaseClient) return { success: false, error: new Error('Supabase not initialized') };
         try {
             const { data, error } = await supabaseClient
                 .from('profiles')
                 .update({
                     display_name: displayName,
-                    full_name: fullName,
                     iqama_number: iqama,
                     phone_number: phone
                 })
