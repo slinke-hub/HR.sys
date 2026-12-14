@@ -9,6 +9,7 @@ let viewSessionEpoch = 0;
 let pageAccessRefreshPromise = null;
 const pristineTaskPanelMarkup = document.getElementById('taskSidePanel')?.innerHTML || '';
 function clearSessionViewState() {
+    document.getElementById('employeeHandoff')?.close();
     document.getElementById('updatesDialog')?.close();
     viewSessionEpoch += 1;
     pageAccessRefreshPromise = null;
@@ -6297,7 +6298,7 @@ async function renderAdmin() {
                     <button type="button" class="btn-primary btn-sm" onclick="window.showEditUserModal('${u.id}')" title="Edit user"><i data-lucide="user-pen"></i><span>Edit</span></button>
                     <button type="button" class="btn-secondary btn-sm" data-employee-id="${escapeHTML(String(u.id))}" data-employee-name="${escapeHTML(String(window.formatEmployeeName(u) || 'Employee'))}" onclick="navigateToContract(this.dataset.employeeId, this.dataset.employeeName)" title="${t('users_contract')}"><i data-lucide="file-signature"></i></button>
                     <button type="button" class="btn-secondary btn-sm" style="color: var(--color-warning);" onclick="showAdminPasswordResetModal('${u.id}')" title="${t('password_reset_button')}"><i data-lucide="key"></i></button>
-                    <button type="button" class="btn-secondary btn-sm" style="color:${u.is_active === false ? 'var(--color-success)' : 'var(--color-warning)'};" onclick="window.toggleUserLock('${u.id}', ${u.is_active !== false})" title="${u.is_active === false ? 'Unlock user' : 'Lock user'}"><i data-lucide="${u.is_active === false ? 'unlock' : 'lock'}"></i></button>
+                    <button type="button" class="btn-secondary btn-sm" style="color:${u.is_active === false ? 'var(--color-success)' : 'var(--color-warning)'};" onclick="window.toggleUserLock('${u.id}', ${u.is_active !== false})" title="${u.is_active === false ? 'Unlock user' : (currentLang === 'ar' ? 'تعطيل حساب الموظف' : 'Deactivate employee')}"><i data-lucide="${u.is_active === false ? 'unlock' : 'lock'}"></i></button>
                     <button type="button" class="btn-secondary btn-sm" style="color: var(--color-danger);" onclick="handleDeleteUser('${u.id}')" title="Remove User"><i data-lucide="trash-2"></i></button>
                 </div>
             </td>
@@ -7132,7 +7133,7 @@ async function renderUsers() {
                                             <button class="btn-secondary" style="padding: 0.4rem; font-size: 0.8rem; color: var(--color-warning);" onclick="showAdminPasswordResetModal('${u.id}')" title="${t('password_reset_button')}">
                                                 <i data-lucide="key" style="width:14px;height:14px;"></i>
                                             </button>
-                                            <button type="button" class="btn-secondary btn-sm" style="padding:.4rem; color:${u.is_active === false ? 'var(--color-success)' : 'var(--color-warning)'};" onclick="window.toggleUserLock('${u.id}', ${u.is_active !== false})" title="${u.is_active === false ? 'Unlock user' : 'Lock user'}"><i data-lucide="${u.is_active === false ? 'unlock' : 'lock'}" style="width:14px;height:14px;"></i></button>
+                                            <button type="button" class="btn-secondary btn-sm" style="padding:.4rem; color:${u.is_active === false ? 'var(--color-success)' : 'var(--color-warning)'};" onclick="window.toggleUserLock('${u.id}', ${u.is_active !== false})" title="${u.is_active === false ? 'Unlock user' : (currentLang === 'ar' ? 'تعطيل حساب الموظف' : 'Deactivate employee')}"><i data-lucide="${u.is_active === false ? 'unlock' : 'lock'}" style="width:14px;height:14px;"></i></button>
                                             <button class="btn-secondary" style="padding: 0.4rem; font-size: 0.8rem; color: var(--color-danger);" onclick="handleDeleteUser('${u.id}')" title="Remove User">
                                                 <i data-lucide="trash-2" style="width:14px;height:14px;"></i>
                                             </button>
@@ -7148,25 +7149,133 @@ async function renderUsers() {
     `;
 }
 
+async function reviewEmployeeHandoff(userId) {
+    if (document.getElementById('employeeHandoff') || !canCurrentUserManageUsers() || userId === currentUser?.id) return;
+    const epoch = viewSessionEpoch;
+    const ar = currentLang === 'ar';
+    const label = (en, arabic) => ar ? arabic : en;
+    const dialog = document.createElement('dialog');
+    dialog.id = 'employeeHandoff';
+    dialog.dir = ar ? 'rtl' : 'ltr';
+    dialog.setAttribute('aria-labelledby', 'handoffTitle');
+    dialog.innerHTML = `<form>
+        <h2 id="handoffTitle">${label('Deactivate employee', 'تعطيل حساب الموظف')}</h2>
+        <p data-employee></p>
+        <div data-work></div>
+        <p role="status" aria-live="polite"></p>
+        <footer>
+            <button type="button" class="btn-secondary">${label('Cancel', 'إلغاء')}</button>
+            <button type="submit" class="btn-primary" disabled>${label('Deactivate', 'تعطيل الحساب')}</button>
+        </footer>
+    </form>`;
+    const form = dialog.querySelector('form');
+    const work = form.querySelector('[data-work]');
+    const status = form.querySelector('[role=status]');
+    const cancel = form.querySelector('button[type=button]');
+    const submit = form.querySelector('button[type=submit]');
+    let busy = false;
+    let preview;
+    const valid = () => dialog.open && epoch === viewSessionEpoch && canCurrentUserManageUsers();
+    const employeeName = p => [p.number != null ? 'MQ-' + String(p.number).padStart(2,'0') : '',
+        (ar && p.ar) || p.name || p.ar].filter(Boolean).join(' · ');
+    cancel.onclick = () => dialog.close();
+    dialog.oncancel = e => { if (busy) e.preventDefault(); };
+    dialog.onclose = () => dialog.remove();
+    document.body.append(dialog);
+    dialog.showModal();
+
+    function enable() {
+        submit.disabled = busy || !preview || !form.checkValidity();
+    }
+    form.onchange = enable;
+    async function review(changed = false) {
+        preview = null;
+        enable();
+        work.replaceChildren();
+        status.textContent = label('Checking open assignments…', 'جارٍ التحقق من التكليفات المفتوحة…');
+        try {
+            const data = await db.employeeHandoff(userId);
+            if (!valid()) return;
+            if (!data?.snapshot || !Array.isArray(data.candidates) ||
+                ![data.tasks, data.deals].every(n => Number.isSafeInteger(n) && n >= 0)) throw Error();
+            form.querySelector('[data-employee]').textContent = employeeName(data);
+            const counts = document.createElement('div');
+            counts.className = 'handoff-counts';
+            for (const [key, text, prompt] of [
+                ['tasks', label('Open tasks', 'المهام المفتوحة'), label('Assign tasks to', 'إسناد المهام إلى')],
+                ['deals', label('Open deals', 'الصفقات المفتوحة'), label('Assign deals to a CRM user', 'إسناد الصفقات لمستخدم لديه صلاحية إدارة العملاء')]
+            ]) {
+                const count = document.createElement('span');
+                count.textContent = text + ' · ' + data[key];
+                counts.append(count);
+                if (!data[key]) continue;
+                const row = document.createElement('label');
+                row.textContent = prompt;
+                const select = document.createElement('select');
+                select.required = true;
+                select.name = key;
+                select.append(new Option(label('Choose an employee', 'اختر موظفًا'), ''));
+                for (const person of data.candidates) {
+                    if (person.id && person.id !== userId && (key !== 'deals' || person.crm === true))
+                        select.append(new Option(employeeName(person), person.id));
+                }
+                if (select.length === 1) select.options[0].text = label('No eligible employee available', 'لا يوجد موظف مؤهل');
+                row.append(select);
+                work.append(row);
+            }
+            work.prepend(counts);
+            const hasWork = data.tasks + data.deals > 0;
+            submit.textContent = hasWork ? label('Reassign and deactivate', 'نقل التكليفات وتعطيل الحساب') : label('Deactivate', 'تعطيل الحساب');
+            status.textContent = changed
+                ? label('Assignments changed. Review the counts and choose again.', 'تغيرت التكليفات. راجع الأعداد واختر من جديد.')
+                : label('This employee will lose access. Completed tasks and closed deals stay unchanged.', 'سيفقد الموظف صلاحية الدخول. لن تتغير المهام المكتملة والصفقات المغلقة.');
+            preview = data;
+            enable();
+            form.querySelector('select')?.focus();
+        } catch {
+            if (valid()) status.textContent = label('Could not check assignments. Close and try again.', 'تعذر التحقق من التكليفات. أغلق النافذة وحاول مجددًا.');
+        }
+    }
+    form.onsubmit = async e => {
+        e.preventDefault();
+        if (!valid() || busy || !preview || !form.reportValidity()) return;
+        busy = true;
+        submit.disabled = cancel.disabled = true;
+        const choices = new FormData(form);
+        for (const select of form.querySelectorAll('select')) select.disabled = true;
+        status.textContent = label('Saving changes…', 'جارٍ حفظ التغييرات…');
+        try {
+            const result = await db.employeeHandoff(userId, preview.snapshot, choices.get('tasks'), choices.get('deals'));
+            if (!valid()) return;
+            if (result?.deactivated !== true) throw Error();
+        } catch (error) {
+            if (!valid()) return;
+            busy = cancel.disabled = false;
+            if (['P1001','P1002','P1003'].includes(error?.code)) return review(true);
+            preview = null;
+            status.textContent = label('Could not confirm deactivation. Refresh the user list and check assignment permissions before retrying.',
+                'تعذر تأكيد تعطيل الحساب. حدّث قائمة المستخدمين وراجع صلاحيات الإسناد قبل المحاولة مجددًا.');
+            return;
+        }
+        dialog.close();
+        showToast(label('Account deactivated. All open assignments transferred.', 'تم تعطيل الحساب ونقل جميع التكليفات المفتوحة.'), 'success');
+        await renderView('users');
+    };
+    await review();
+}
+
 window.toggleUserLock = async function (userId, currentlyActive) {
     if (!canCurrentUserManageUsers() || userId === currentUser?.id) {
         showToast('You cannot lock your own account.', 'warning');
         return;
     }
-    const action = currentlyActive ? 'lock' : 'unlock';
-    window.showConfirmModal(
-        currentlyActive ? 'Lock user' : 'Unlock user',
-        currentlyActive ? 'This user will no longer be able to sign in. Continue?' : 'Allow this user to sign in again?',
-        async () => {
-            const result = await db.updateUserProfile(userId, { is_active: !currentlyActive });
-            if (!result?.success) {
-                showToast(result?.error?.message || `Failed to ${action} user.`, 'danger');
-                return;
-            }
-            showToast(currentlyActive ? 'User locked.' : 'User unlocked.', 'success');
-            await renderView('users');
-        }
-    );
+    if (currentlyActive) return reviewEmployeeHandoff(userId);
+    window.showConfirmModal('Unlock user', 'Allow this user to sign in again?', async () => {
+        const result = await db.updateUserProfile(userId, { is_active: true });
+        if (!result?.success) return showToast(result?.error?.message || 'Failed to unlock user.', 'danger');
+        showToast('User unlocked.', 'success');
+        await renderView('users');
+    });
 };
 
 window.downloadUserDirectoryExcel = async function () {

@@ -565,6 +565,13 @@ const db = {
             return { success: false, error };
         }
     },
+    async employeeHandoff(userId, snapshot = null, tasksTo = null, dealsTo = null) {
+        const { data, error } = await supabaseClient.rpc('admin_employee_handoff', {
+            p_employee: userId, p_snapshot: snapshot, p_tasks_to: tasksTo, p_deals_to: dealsTo
+        });
+        if (error) throw error;
+        return data;
+    },
     async deleteUser(userId) {
         if (!supabaseClient) return { success: false, error: new Error('Supabase not initialized') };
         try {
