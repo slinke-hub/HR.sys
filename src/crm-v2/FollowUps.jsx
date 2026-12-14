@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Bell, BellPlus, CalendarDays, Check, ListChecks, Pencil } from 'lucide-react';
 import { stageLabel, visibleStage } from './pipeline.mjs';
+import { openFromCard } from './deal-card.mjs';
 import { buckets, buildQueue, closingDay, dayOf, primaryOwner, reminderTag, reminderTime, shiftDay } from './sales.mjs';
 import { salesCopy } from './sales-copy.mjs';
 
@@ -65,7 +66,7 @@ function ReminderForm({deal, today, s, save, busy, cancel, error}) {
   </dialog>;
 }
 
-export function FollowUps({deals, payload, lang, t, today, formatter, ownerName, canEdit, canOpenDetails}) {
+export function FollowUps({deals, payload, lang, t, today, formatter, ownerName, creators, canEdit, canOpenDetails}) {
   const s = salesCopy[lang];
   const user = payload.profile?.id;
   const schedule = payload.canInteractCrm === true && canSchedule(user);
@@ -151,14 +152,16 @@ export function FollowUps({deals, payload, lang, t, today, formatter, ownerName,
     {notice && <p role="status" className={notice.endsWith('Error')?'v2-warning':'v2-success'}>{s[notice]}</p>}
     {!shown.length && !loading && <p className="v2-queue-empty">{s.noQueue}</p>}
     {shown.map(({deal,assigned,reminder,day,source,bucket:key})=>
-      <article data-followup={deal.id} data-urgency={key} key={deal.id}>
+      <article data-followup={deal.id} data-urgency={key} key={deal.id} data-openable={canOpenDetails}
+        onClick={canOpenDetails ? event=>openFromCard(event,()=>window.openDealWorkflowModal?.(deal.id)) : undefined}>
         <div className="v2-deadline"><span><CalendarDays size={14}/>{s[key]}</span>
           {day && <><strong>{date(day)}</strong><small>{s[source]}</small></>}</div>
         <div className="v2-queue-deal">
           <button type="button" disabled={!canOpenDetails} onClick={()=>window.openDealWorkflowModal?.(deal.id)}>
             <bdi>{deal.clientName || deal.title || t.client}</bdi></button>
           <small><bdi>{deal.title}</bdi> · {stageLabel(deal.stage,lang)}</small>
-          <small>{ownerName(primaryOwner(deal))}</small>
+          <small className="v2-creator">{creators.get(deal.id).label} <bdi>{creators.get(deal.id).name}</bdi></small>
+          <small>{t.owner} · <bdi>{ownerName(primaryOwner(deal))}</bdi></small>
         </div>
         <div className="v2-queue-work">
           <strong>{s[deal.stage==='NEGOTIATION'?'NEGOTIATION':visibleStage(deal.stage)]}</strong>

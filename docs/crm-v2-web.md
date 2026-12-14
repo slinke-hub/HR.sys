@@ -45,6 +45,14 @@ The Next action filter separates deals awaiting documents, deals ready for a clo
 
 The web forms prevent repeat submissions and wait for the server before moving the card. A failed loss keeps the reason for retry. Once an order succeeds, a later attachment or notification error shows a warning and leaves the deal Won. The staging web build skips the deal-won webhook.
 
+## Deal creator and card interaction
+
+The board, list and follow-ups show the employee who created the deal separately from its assignees and the client creator. Deal details and the Lost summary use the same attribution. Search matches English and Arabic creator names. The recorded creator may be inactive. A missing creator displays as unknown. Older records may reflect the assignee copied into the creator field by the historical September 2026 migration.
+
+Select the card body to open the existing details or Lost summary. Keyboard users can still focus the title and press Enter or Space. Moving the card, selecting text, editing, deleting, submitting documents, opening tasks and managing reminders keep their own behavior.
+
+For consistent attribution across CRM viewers, the deal list must supply `created_by_employee` with the creator's English and Arabic names. The web app can also match the recorded creator ID against the existing employee list, which can exclude inactive employees or be limited by profile visibility.
+
 ## Excel downloads
 
 In the pipeline, select **Download Excel**. Choose Today, Last 7 days, Last 30 days, This month, Last month or All dates. Edit From and To for a custom interval. Use the same date in both fields for a single day. Dates follow deal creation in Riyadh, including both endpoints. This month is the default and ends today. The rolling periods include today.

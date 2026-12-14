@@ -66,6 +66,9 @@ export interface Deal {
   title: string;
   stage: DealStage | string;
   client_id?: string | null;
+  /** Server-recorded deal creator, independent of the client and assignees. */
+  created_by?: string | null;
+  created_by_employee?: { full_name?: string | null; display_name_ar?: string | null } | null;
   assigned_to?: string | null;
   /** All active deal assignees; assigned_to remains the legacy primary id. */
   assignee_ids?: string[];

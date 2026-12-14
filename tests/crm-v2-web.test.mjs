@@ -87,6 +87,48 @@ try {
   assert.deepEqual(await labels(),['Lead','Qualification','Discussion','Won','Lost']);
   assert.equal(await count('#crm-col-DISCUSSION article'),2);
   await snapshotUI('desktop');
+  const textOf=selector=>page.$eval(selector,el=>el.innerText);
+  assert.match(await textOf('#deal-card-0 .v2-creator'),/Deal created by Lina Zaid/);
+  assert.match(await textOf('#deal-card-0 .v2-client-origin'),/Sara Ali/);
+  assert.match(await textOf('#deal-card-0 .v2-owner'),/Omar Saad/);
+  await page.evaluate(()=>{
+    window.openedCards=[];
+    window.originalOpen=window.openDealWorkflowModal;
+    window.originalLost=window.openLostDealSummaryModal;
+    window.originalEdit=window.showCRMDealModal;
+    window.openDealWorkflowModal=id=>openedCards.push('view-'+id);
+    window.openLostDealSummaryModal=deal=>openedCards.push('lost-'+deal.id);
+    window.showCRMDealModal=id=>openedCards.push('edit-'+id);
+  });
+  await page.click('#deal-card-0',{offset:{x:6,y:6}});
+  await page.click('#deal-card-0 .v2-creator bdi');
+  await page.click('#deal-card-0 .v2-open bdi');
+  await page.focus('#deal-card-0 .v2-open');
+  await page.keyboard.press('Enter');
+  await page.click('#deal-card-0 .v2-actions button svg');
+  await page.evaluate(()=>{
+    const card=document.getElementById('deal-card-0');
+    const dataTransfer=new DataTransfer();
+    card.dispatchEvent(new DragEvent('dragstart',{bubbles:true,dataTransfer}));
+    card.click();
+    if(openedCards.length!==5)throw Error('Click during drag');
+    card.dispatchEvent(new DragEvent('dragend',{bubbles:true,dataTransfer}));
+    const selected=window.getSelection();
+    selected.selectAllChildren(card.querySelector('.v2-creator'));
+    if(selected.isCollapsed)throw Error('Selection unavailable');
+    card.click();
+    if(openedCards.length!==5)throw Error('Click while selecting text');
+    selected.removeAllRanges();
+  });
+  await page.click('#deal-card-0 .v2-move svg');
+  await page.keyboard.press('Escape');
+  await page.click('#deal-card-4 .v2-info');
+  await page.click('#deal-card-3 .v2-owner');
+  await page.click('.v2-switch button:last-child');
+  await page.click('#deal-card-2 .v2-label');
+  assert.match(await textOf('#deal-card-2 .v2-creator'),/Omar Saad/);
+  await page.click('.v2-switch button:first-child');
+  assert.deepEqual(await page.evaluate(()=>openedCards),['view-0','view-0','view-0','view-0','edit-0','lost-4','view-3','view-2']);
   const view=async key=>{await page.click('[data-view-v2="'+key+'"]');await page.waitForSelector('[data-view-v2="'+key+'"][aria-pressed=true]');};
   const home=async()=>{await view('pipeline');await page.click('.v2-switch button:first-child');};
   await view('insights');
@@ -109,6 +151,15 @@ try {
   assert.ok(await page.$('[data-followup="7"][data-urgency="late"]'));
   assert.ok(await page.$('[data-followup="2"][data-urgency="today"]'));
   await snapshotUI('followups');
+  assert.match(await textOf('[data-followup="2"] .v2-creator'),/Omar Saad/);
+  await page.click('[data-followup="2"] .v2-deadline');
+  assert.equal(await page.evaluate(()=>openedCards.at(-1)),'view-2');
+  assert.equal(await page.evaluate(()=>openedCards.length),9);
+  await page.evaluate(()=>{
+    window.openDealWorkflowModal=originalOpen;
+    window.openLostDealSummaryModal=originalLost;
+    window.showCRMDealModal=originalEdit;
+  });
   await page.click('[data-due="today"]');
   assert.equal(await count('[data-followup]'),1);
   await page.click('.v2-queue-work button');
@@ -194,6 +245,7 @@ try {
   assert.ok(await page.$eval('.v2-save',button=>button.getBoundingClientRect().height>=40));
   await page.keyboard.press('Escape');
   await home();
+  assert.match(await textOf('#deal-card-0 .v2-creator'),/لينا زيد/);
   await page.type('.v2-search input','الافق');
   await page.waitForFunction(()=>document.querySelectorAll('.v2-card').length===1);
   assert.equal(await count('#deal-card-1'),1);
@@ -237,11 +289,18 @@ try {
   await page.evaluate(()=>{
     window.MogamCrmDashboard.mount(document.getElementById('crm-react-root'),{
       lang:'en',canViewFinancials:false,canInteractCrm:false,profile:{id:'readonly'},
-      deals:[{id:'readonly',stage:'PITCH',title:'Historical',amount:1234567}]
+      deals:[{id:'readonly',stage:'PITCH',title:'Historical',amount:1234567,created_by:'former',
+        created_by_employee:{full_name:'Inactive Employee',display_name_ar:'موظف سابق'}}]
     });
   });
   await page.waitForSelector('#crm-col-DISCUSSION #deal-card-readonly');
+  assert.match(await textOf('#deal-card-readonly .v2-creator'),/Inactive Employee/);
+  await page.click('#deal-card-readonly .v2-info');
+  assert.equal(await count('#editor[open]'),0);
   assert.equal(await count('.v2-actions select, .v2-tools button, .v2-docs, .v2-actions button'),0);
+  await page.type('.v2-search input','موظف سابق');
+  assert.equal(await count('#deal-card-readonly'),1);
+  await page.click('.v2-controls button[title]');
   assert.doesNotMatch(await page.$eval('#crm-react-root',el=>el.innerText),/SAR|1,234,567/);
   await view('insights');
   assert.equal(await count('.v2-distribution bdi'),0);
@@ -258,6 +317,8 @@ try {
     });
   });
   await page.waitForSelector('#deal-card-export');
+  assert.match(await textOf('#deal-card-export .v2-creator'),/Unknown/);
+  console.log('PASS creator attribution, card and list clicks, keyboard activation, separate controls and restricted access');
   assert.equal(await count('.v2-move'),0);
   await view('followups');
   assert.equal(await count('[data-followup]'),1);
