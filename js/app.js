@@ -9,6 +9,8 @@ let viewSessionEpoch = 0;
 const pristineTaskPanelMarkup = document.getElementById('taskSidePanel')?.innerHTML || '';
 function clearSessionViewState() {
     viewSessionEpoch += 1;
+    window.closeMobileNavigation?.({ restoreFocus: false });
+    window.toggleHeaderSearch?.(false);
     window.viewHTMLCache = {};
     window.taskCache = {};
     window.visibleTaskIds = [];
@@ -1399,9 +1401,79 @@ window.closeMobileNavigation = function (options = {}) {
     if (options.restoreFocus !== false && opener?.isConnected) opener.focus();
 };
 
-window.openMobileNavigation = async function (opener = null) {
+// Match either translation, ignoring Arabic vowel marks, elongation and common alef variants.
+function normalizeSearchText(text) {
+    return text.normalize('NFKC').toLowerCase().replace(/[\u0640\u064b-\u065f\u0670]/g, '')
+        .replace(/[أإآٱ]/g, 'ا').replace(/ى/g, 'ي').trim();
+}
+
+function setupNavigationSearch(drawer, sourceItems) {
+    const input = drawer.querySelector('#navigationSearch');
+    const clear = drawer.querySelector('[data-clear-search]');
+    const status = drawer.querySelector('[role="status"]');
+    const list = drawer.querySelector('.navigation-drawer-list');
+    const groups = [...list.querySelectorAll('.navigation-drawer-group')];
+    const labels = new Map(sourceItems.map(item => {
+        const span = item.querySelector('span');
+        const key = span?.dataset.i18n;
+        return [item.dataset.view, normalizeSearchText([span?.textContent, i18n.en[key], i18n.ar[key]].join(' '))];
+    }));
+    const buttons = [...list.querySelectorAll('.navigation-drawer-item')];
+    const visible = () => buttons.filter(button => !button.hidden);
+    function filter() {
+        const query = normalizeSearchText(input.value);
+        const terms = query.split(/\s+/);
+        for (const button of buttons) {
+            const label = labels.get(button.dataset.view);
+            button.hidden = !terms.every(term => label.includes(term));
+        }
+        for (const group of groups) group.hidden = !group.querySelector('button:not([hidden])');
+        clear.hidden = !input.value;
+        drawer.querySelector('kbd').hidden = !clear.hidden;
+        const count = visible().length;
+        status.textContent = !query ? '' : count
+            ? (currentLang === 'ar' ? `عدد النتائج ${count}` : `${count} ${count === 1 ? 'page' : 'pages'}`)
+            : (currentLang === 'ar' ? 'لا توجد صفحات مطابقة' : 'No matching pages');
+        list.scrollTop = 0;
+    }
+    input.addEventListener('input', filter);
+    clear.addEventListener('click', () => {
+        input.value = '';
+        filter();
+        input.focus();
+    });
+    const filterPage = drawer.querySelector('[data-filter-page]');
+    filterPage.hidden = !document.querySelector('#viewContainer .page-filter-excluded') && !getPageFilterItems().length;
+    filterPage.addEventListener('click', () => {
+        window.closeMobileNavigation({ restoreFocus: false });
+        window.toggleHeaderSearch(true, input.value);
+    });
+    drawer.addEventListener('keydown', event => {
+        if (event.isComposing) return;
+        const fromInput = event.target === input;
+        if (!fromInput && !event.target.matches('.navigation-drawer-item')) return;
+        const results = visible();
+        if (fromInput && event.key === 'Enter') {
+            event.preventDefault();
+            if (normalizeSearchText(input.value)) results[0]?.click();
+        } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+            event.preventDefault();
+            const choices = [input, ...results];
+            const step = event.key === 'ArrowDown' ? 1 : -1;
+            choices[(choices.indexOf(event.target) + step + choices.length) % choices.length].focus();
+        }
+    });
+}
+
+window.openMobileNavigation = async function (opener = null, focusSearch = false) {
+    if (!currentUser?.id || currentView === 'login') return;
+    const sessionEpoch = viewSessionEpoch;
     const existingDrawer = document.getElementById('appNavigationDrawerOverlay');
     if (existingDrawer?.classList.contains('is-open')) {
+        if (focusSearch) {
+            existingDrawer.querySelector('#navigationSearch').focus();
+            return;
+        }
         window.closeMobileNavigation();
         return;
     }
@@ -1418,16 +1490,20 @@ window.openMobileNavigation = async function (opener = null) {
     let sourceItems;
     try {
         const accessResults = await Promise.all(candidates.map(item => canCurrentUserAccessView(item.dataset.view)));
-        sourceItems = candidates.filter((item, index) => accessResults[index]);
+        if (sessionEpoch !== viewSessionEpoch || !currentUser?.id || currentView === 'login') return;
+        sourceItems = candidates.filter((item, index) => accessResults[index] && !item.hidden && item.style.display !== 'none');
     } catch (error) {
         console.warn('Navigation access check failed; drawer remains closed.', error?.message || error);
-        window.navigationDrawerOpening = false;
         return;
+    } finally {
+        window.navigationDrawerOpening = false;
     }
 
     const localized = (en, ar) => currentLang === 'ar' ? ar : en;
     const closeLabel = t('ui_close') || localized('Close', 'إغلاق');
     const title = localized('Navigation', 'التنقل');
+    const searchLabel = localized('Search pages', 'البحث في الصفحات');
+    const shortcut = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘ K' : 'Ctrl K';
     const groups = [
         { key: 'workspace', label: localized('Workspace', 'مساحة العمل'), views: new Set(['dashboard', 'my-day', 'tasks', 'projects', 'archived_tasks']) },
         { key: 'people-hr', label: localized('People & HR', 'الأفراد والموارد البشرية'), views: new Set(['time', 'requests', 'departments', 'leave', 'leave_calculator']) },
@@ -1472,8 +1548,18 @@ window.openMobileNavigation = async function (opener = null) {
                 </div>
                 <button type="button" class="navigation-drawer-close" data-drawer-close aria-label="${escapeHTML(closeLabel)}" title="${escapeHTML(closeLabel)}"><i data-lucide="x" aria-hidden="true"></i></button>
             </header>
-            <nav class="navigation-drawer-list" aria-label="${escapeHTML(title)}">${sections}</nav>
+            <div class="navigation-search">
+                <i data-lucide="search" aria-hidden="true"></i>
+                <input id="navigationSearch" type="text" dir="auto" autocomplete="off" spellcheck="false" maxlength="120"
+                    aria-label="${searchLabel}" placeholder="${searchLabel}" aria-controls="navigationPages" aria-keyshortcuts="Control+k Meta+k">
+                <kbd dir="ltr" aria-hidden="true">${shortcut}</kbd>
+                <button type="button" data-clear-search aria-label="${localized('Clear search', 'مسح البحث')}" hidden><i data-lucide="x" aria-hidden="true"></i></button>
+            </div>
+            <div class="navigation-search-status" role="status"></div>
+            <nav id="navigationPages" class="navigation-drawer-list" aria-label="${escapeHTML(title)}">${sections}</nav>
+            <button type="button" data-filter-page><i data-lucide="list-filter" aria-hidden="true"></i>${localized('Filter this page', 'تصفية هذه الصفحة')}</button>
         </aside>`;
+    setupNavigationSearch(drawerOverlay, sourceItems);
     drawerOverlay.addEventListener('click', async event => {
         if (event.target.closest('[data-drawer-close]')) {
             window.closeMobileNavigation();
@@ -1488,14 +1574,16 @@ window.openMobileNavigation = async function (opener = null) {
         }
     });
     drawerOverlay.addEventListener('keydown', event => {
+        if (event.isComposing) return;
         if (event.key === 'Escape') {
             event.preventDefault();
+            event.stopPropagation();
             window.closeMobileNavigation();
             return;
         }
         if (event.key !== 'Tab') return;
         const panel = drawerOverlay.querySelector('.app-navigation-drawer');
-        const focusable = [...panel.querySelectorAll('button:not([disabled]), [href], [tabindex]:not([tabindex="-1"])')]
+        const focusable = [...panel.querySelectorAll('input, button:not([disabled]), [href], [tabindex]:not([tabindex="-1"])')]
             .filter(element => element.getClientRects().length);
         if (!focusable.length) {
             event.preventDefault();
@@ -1524,10 +1612,10 @@ window.openMobileNavigation = async function (opener = null) {
     document.getElementById('mobileMoreNav')?.setAttribute('aria-expanded', 'true');
     if (window.lucide) window.lucide.createIcons();
     requestAnimationFrame(() => {
+        if (drawerOverlay.classList.contains('is-closing') || !drawerOverlay.isConnected) return;
         drawerOverlay.classList.add('is-open');
-        drawerOverlay.querySelector('.navigation-drawer-close')?.focus();
+        drawerOverlay.querySelector(focusSearch ? '#navigationSearch' : '.navigation-drawer-close')?.focus();
     });
-    window.navigationDrawerOpening = false;
 };
 
 window.updateNavigationControlLabels = function () {
@@ -13415,6 +13503,7 @@ window.viewHTMLCache = window.viewHTMLCache || {};
 window.renderView = async function (viewId, isBack = false) {
     const renderSessionEpoch = viewSessionEpoch;
     if (!viewId) return;
+    window.toggleHeaderSearch?.(false);
     if (viewId === 'null') {
         viewId = 'dashboard';
     }
@@ -20399,9 +20488,12 @@ window.handleApprovalAction = async function (taskId, newStatus) {
 
 // Global Esc Key Handler for Modals and Popups
 document.addEventListener('keydown', function (event) {
-    if (event.key === 'Escape') {
-        window.toggleHeaderSearch?.(false);
+    if (event.key === 'Escape' && !event.isComposing) {
         const activeModals = document.querySelectorAll('.modal.active, .modal.show, .popup.active, .slide-panel.active');
+        if (pageFilterBar && !pageFilterBar.hidden && !activeModals.length) {
+            window.toggleHeaderSearch(false);
+            return;
+        }
         activeModals.forEach(modal => {
             modal.classList.remove('active');
             modal.classList.remove('show');
@@ -20409,45 +20501,65 @@ document.addEventListener('keydown', function (event) {
     }
 });
 
-// Global Search Logic
-const searchInput = document.querySelector('#headerSearchInput, .search-input');
-window.toggleHeaderSearch = function (open) {
-    const modal = document.getElementById('headerSearchModal');
-    const input = document.getElementById('headerSearchInput');
-    if (!modal) return;
-    modal.hidden = !open;
-    if (open) setTimeout(() => input?.focus(), 0);
-};
-if (searchInput) {
-    searchInput.addEventListener('input', function (e) {
-        const query = e.target.value.toLowerCase().trim();
-        const mainContainer = document.getElementById('viewContainer');
-        if (!mainContainer) return;
-
-        // Find elements to filter: table rows, cards
-        const filterableElements = mainContainer.querySelectorAll('table.data-table tbody tr, .card, .task-card, .list-group-item, .project-card, .client-card');
-
-        filterableElements.forEach(el => {
-            // Ignore empty table rows or special rows
-            if (el.tagName === 'TR' && el.cells.length === 1 && el.cells[0].colSpan > 1) return;
-
-            if (!query) {
-                el.style.display = '';
-            } else {
-                const text = el.textContent.toLowerCase();
-                el.style.display = text.includes(query) ? '' : 'none';
-            }
-        });
-    });
-
-    // Shortcut Cmd/Ctrl + K
-    document.addEventListener('keydown', function (event) {
-        if ((event.metaKey || event.ctrlKey) && event.key === 'k') {
-            event.preventDefault();
-            window.toggleHeaderSearch(true);
-        }
+// A page filter is temporary. Never overwrite display styles owned by a view.
+const pageFilterSelector = 'table.data-table tbody tr, .card, .task-card, .list-group-item, .project-card, .client-card';
+function getPageFilterItems() {
+    const root = document.getElementById('viewContainer');
+    return [...(root?.querySelectorAll(pageFilterSelector) || [])].filter(item => {
+        if (item.tagName === 'TR' && item.cells.length === 1 && item.cells[0].colSpan > 1) return false;
+        return !item.querySelector(pageFilterSelector) && item.getClientRects().length > 0;
     });
 }
+
+const pageFilterBar = document.getElementById('headerSearchModal');
+const pageFilterInput = document.getElementById('headerSearchInput');
+const pageFilterCount = document.getElementById('headerSearchCount');
+function resetPageFilter() {
+    document.querySelectorAll('#viewContainer .page-filter-excluded').forEach(item => item.classList.remove('page-filter-excluded'));
+    pageFilterCount.textContent = '';
+}
+
+function applyPageFilter() {
+    resetPageFilter();
+    const query = normalizeSearchText(pageFilterInput.value);
+    if (!query) return;
+    const items = getPageFilterItems();
+    const excluded = items.filter(item => !normalizeSearchText(item.innerText).includes(query));
+    excluded.forEach(item => item.classList.add('page-filter-excluded'));
+    const count = items.length - excluded.length;
+    pageFilterCount.textContent = currentLang === 'ar' ? `${count} من ${items.length}` : `${count} of ${items.length}`;
+}
+
+window.toggleHeaderSearch = function (open, query = '') {
+    if (!pageFilterBar || !pageFilterInput || (!open && pageFilterBar.hidden)) return;
+    if (open && (!currentUser?.id || currentView === 'login')) return;
+    pageFilterBar.hidden = !open;
+    pageFilterInput.value = open ? query : '';
+    if (!open) {
+        resetPageFilter();
+        if (currentUser && currentView !== 'login') document.getElementById('appNavigationToggle')?.focus();
+        return;
+    }
+    const label = currentLang === 'ar' ? 'تصفية هذه الصفحة' : 'Filter this page';
+    pageFilterInput.placeholder = label;
+    pageFilterInput.setAttribute('aria-label', label);
+    pageFilterBar.querySelector('button').setAttribute('aria-label', currentLang === 'ar' ? 'إلغاء التصفية' : 'Close filter');
+    applyPageFilter();
+    pageFilterInput.focus();
+};
+pageFilterInput?.addEventListener('input', applyPageFilter);
+
+document.addEventListener('keydown', event => {
+    if (event.defaultPrevented || event.isComposing || event.altKey || event.shiftKey ||
+        !(event.metaKey || event.ctrlKey) || (event.code !== 'KeyK' && event.key.toLowerCase() !== 'k')) return;
+    if (!currentUser?.id || currentView === 'login' ||
+        document.querySelector('.modal.active, .modal.show, dialog[open], .side-panel.active, .slide-panel.active, .my-day-modal-backdrop.is-open')) return;
+    event.preventDefault();
+    if (event.repeat) return;
+    window.toggleHeaderSearch(false);
+    const opener = document.activeElement === document.body ? document.getElementById('appNavigationToggle') : document.activeElement;
+    window.openMobileNavigation(opener, true);
+});
 
 // Close modals when clicking on the backdrop
 document.addEventListener('click', function (e) {

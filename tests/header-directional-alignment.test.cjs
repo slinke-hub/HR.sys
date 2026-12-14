@@ -117,7 +117,6 @@ function assertDirection(layout, direction, width) {
   assert.equal(layout.logoMaxHeight, expectedLogoMaxHeight,
     `logo uses the responsive ${expectedLogoMaxHeight}px size cap at ${width}px`);
   assert.deepEqual(layout.actionChildren, [
-    'header-search-trigger',
     'header-language-switcher',
     'notification-dropdown-wrapper',
     'profile-dropdown-wrapper',
