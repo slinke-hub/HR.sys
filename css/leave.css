@@ -1,0 +1,113 @@
+/* Leave planning and employee self-service */
+#leaveWorkspace, #myRequests, .lv-report { container: leave / inline-size; min-width: 0; }
+:is(#leaveWorkspace, #myRequests, #requestModal, .lv-report) [hidden] { display: none !important; }
+.lv-heading, .lv-actions, .lv-month, .lv-legend, .lv-usage, .lv-filters {
+  display: flex; align-items: center; flex-wrap: wrap; gap: .75rem;
+}
+.lv-heading { justify-content: space-between; }
+:is(#leaveWorkspace, #myRequests, .lv-report) > .lv-heading { margin-bottom: 1rem; }
+.lv-heading .page-subtitle { margin-block: .2rem 0; }
+.lv-heading :is(h2,h3), .lv-entry h3 { margin: 0; font-size: 1.05rem; font-weight: 650; }
+.lv-actions .btn, .lv-filters button, .lv-report button { min-height: 42px; }
+.lv-balances { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 1rem; }
+#leaveWorkspace .lv-balance { display: grid; gap: .85rem; min-width: 0; padding: 1.15rem; }
+.lv-balance span, .lv-balance small, .lv-entry small, .lv-entry p, .lv-note, .lv-legend, .lv-empty {
+  color: var(--text-secondary); font-size: .86rem; line-height: 1.6;
+}
+.lv-balance strong { display: block; margin-top: .3rem; font-size: 1.7rem; font-variant-numeric: tabular-nums; }
+.lv-balance small { font-weight: 500; }
+.lv-usage { border-top: 1px solid var(--border-default); padding-top: .65rem; gap: .5rem 1rem; }
+.lv-usage b { color: var(--text-primary); }
+.lv-note { margin-block: .55rem 1.1rem; }
+#leaveWorkspace .lv-planner { padding: 1.25rem; display: block; min-width: 0; }
+.lv-month { flex-wrap: nowrap; gap: .5rem; }
+.lv-month h2 { text-align: center; min-width: 9rem; }
+.lv-month button, .lv-link {
+  background: transparent; color: var(--brand-primary); font: inherit; font-size: .87rem;
+  font-weight: 600; cursor: pointer; min-height: 40px; border: none;
+}
+.lv-month button { display: grid; place-items: center; width: 40px; border: 1px solid var(--border-default); border-radius: .7rem; }
+[dir=rtl] .lv-month svg { transform: rotate(180deg); }
+.lv-link:disabled { opacity: .5; cursor: default; }
+.lv-filters { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%,11rem),1fr)); margin-block: 1rem; }
+.lv-filters .form-control, .lv-filters button { width: 100%; height: 44px; min-width: 0; }
+.lv-columns { display: grid; grid-template-columns: minmax(0,1.15fr) minmax(0,1fr); gap: 1.5rem; padding-top: 1rem; border-top: 1px solid var(--border-default); }
+.lv-columns > section { border-inline-start: 1px solid var(--border-default); padding-inline-start: 1.4rem; }
+#leaveCalendar { display: grid; grid-template-columns: repeat(7,minmax(0,1fr)); gap: .35rem; scroll-margin-block-start: 1rem; }
+#leaveCalendar button, .lv-entry button { scroll-margin-block: 5rem; }
+#leaveCalendar > span { text-align: center; font-weight: 600; font-size: .8rem; padding-block: .6rem; }
+#leaveCalendar button {
+  display: grid; align-content: center; gap: .4rem; justify-items: center; min-width: 0;
+  background: var(--bg-subtle); color: var(--text-primary); min-height: clamp(3rem,5.3cqi,4.5rem);
+  padding: .45rem .1rem .2rem; cursor: pointer; border-radius: .7rem; border: 1px solid transparent;
+  font: inherit; font-size: .93rem; font-weight: 600; font-variant-numeric: tabular-nums;
+}
+#leaveCalendar [aria-current=date], #leaveCalendar button:hover, .lv-month button:hover { border-color: var(--brand-primary); }
+#leaveCalendar [aria-pressed=true] { background: var(--brand-primary-soft); box-shadow: inset 0 0 0 2px var(--brand-primary); }
+.lv-dots { display: flex; gap: .25rem; min-height: 7px; }
+.lv-legend { margin-top: .85rem; }
+.lv-legend span { display: inline-flex; align-items: center; gap: .4rem; }
+.lv-dots i, .lv-legend span[class]::before { display: block; content: ''; width: 7px; height: 7px; border-radius: 50%; }
+.lv-dots .lv-approved, .lv-legend .lv-approved::before { background: #139c83; }
+.lv-dots .lv-pending, .lv-legend .lv-pending::before { background: #e99321; }
+.lv-entry { min-width: 0; padding-block: 1rem; overflow-wrap: anywhere; }
+.lv-entry + .lv-entry { border-top: 1px solid var(--border-default); }
+.lv-entry p { margin: .2rem 0; }
+.lv-entry .lv-actions { margin-top: .6rem; }
+.lv-status { display: inline-flex; align-items: center; color: var(--text-secondary); background: var(--bg-subtle); border-radius: .6rem; padding: .32rem .65rem; font-size: .82rem; font-weight: 600; }
+.lv-status[data-state=approved] { background: var(--success-soft); color: var(--success); }
+.lv-status[data-state=pending] { background: var(--warning-soft); color: var(--warning); }
+.lv-status[data-state=rejected] { background: var(--danger-soft); color: var(--danger); }
+.lv-empty { padding: 2rem 1rem; text-align: center; }
+.lv-report input { max-width: 26rem; margin-bottom: 1rem; }
+.lv-report .data-table { min-width: 0; width: 100%; }
+.lv-report .data-table :is(td,th) { text-align: start; white-space: normal; overflow-wrap: anywhere; padding: .8rem .6rem; }
+#myRequests .lv-entry { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr) 11rem; gap: 1rem; align-items: center; }
+#myRequests .lv-entry h3 { margin-top: .3rem; }
+#myRequests .lv-entry .request-delete-button { width: auto; height: auto; min-height: 44px; justify-self: end; padding: .5rem .85rem; white-space: normal; }
+#requestModal.active { display: flex; visibility: visible; opacity: 1; }
+#requestModal.active .modal-content { max-height: 90dvh; overflow: auto; width: min(600px,calc(100% - 1rem)); opacity: 1; transform: none; }
+#requestModal [readonly] { background: var(--bg-subtle); }
+#requestModal :is(.form-group,.form-control,#requestLeaveDatesGroup > div > div) { min-width: 0; }
+#requestModal .form-actions { flex-wrap: wrap; }
+:is(#leaveWorkspace,#myRequests,.lv-report) button:focus-visible { outline: 2px solid var(--brand-primary); outline-offset: 2px; }
+@container leave (max-width: 920px) {
+  .lv-columns { grid-template-columns: minmax(0,1fr); }
+  .lv-columns > section { padding-inline-start: 0; border: none; }
+  .lv-filters { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .lv-report .data-table { display: block; }
+  .lv-report thead { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
+  .lv-report tbody { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(17rem,100%),1fr)); gap: 1rem; }
+  .lv-report tbody tr { display: block; padding: .6rem; border: 1px solid var(--border-default); border-radius: .85rem; }
+  .lv-report .data-table tbody td { display: flex; justify-content: space-between; gap: .7rem; border: 0; text-align: end; padding: .3rem; }
+  .lv-report tbody td::before { content: attr(data-caption); text-align: start; color: var(--text-secondary); }
+}
+@container leave (max-width: 710px) {
+  .lv-balances { grid-template-columns: minmax(0,1fr); gap: .55rem; }
+  #leaveWorkspace .lv-balance { display: flex; flex-direction: row; justify-content: space-between; gap: .45rem; align-items: center; padding: .85rem; }
+  .lv-balance strong { font-size: 1.23rem; }
+  .lv-usage { border: 0; padding: 0; display: grid; gap: .12rem; }
+  .lv-usage span { display: flex; justify-content: space-between; gap: .45rem; }
+  #myRequests .lv-entry { grid-template-columns: minmax(0,1fr); gap: .6rem; }
+  #myRequests .lv-entry .request-delete-button { justify-self: stretch; }
+  .lv-actions, .lv-actions button { flex: auto; }
+  .lv-month { width: 100%; justify-content: space-between; }
+  .lv-month h2 { min-width: 0; }
+  #leaveCalendar { gap: .17rem; }
+  #leaveCalendar button { min-height: 43px; border-radius: .5rem; }
+  #leaveCalendar > span { font-size: .68rem; }
+}
+@container leave (max-width: 460px) {
+  .lv-filters { grid-template-columns: minmax(0,1fr); gap: .5rem; }
+  .lv-balance :is(span,small) { font-size: .78rem; }
+  .lv-usage { min-width: 36%; }
+  #leaveWorkspace .lv-planner { padding: .65rem !important; }
+  .lv-planner .lv-filters { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .lv-planner .lv-filters > :last-child:nth-child(odd) { grid-column: 1/-1; }
+  .lv-planner select.form-control { font-size: .8rem; text-overflow: ellipsis; }
+  .lv-planner #leaveCalendar > span { min-width: 0; overflow-wrap: anywhere; }
+}
+@media (max-width: 570px) {
+  #requestLeaveDatesGroup > div { grid-template-columns: minmax(0,1fr) !important; }
+  #requestModal .form-actions button { flex: auto; }
+}

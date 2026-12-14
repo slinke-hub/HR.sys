@@ -9,7 +9,7 @@ const data = fs.readFileSync(path.join(root, 'js/data.js'), 'utf8');
 const migration = fs.readFileSync(path.join(root, 'supabase/migrations/20261129110000_request_approval_actor_history.sql'), 'utf8');
 const priorApprovalMigration = fs.readFileSync(path.join(root, 'supabase/migrations/20260912102600_allow_manager_approvals.sql'), 'utf8');
 
-const helperSource = app.slice(app.indexOf('function getProfileEmployeeId('), app.indexOf('async function renderRequests()'));
+const helperSource = app.slice(app.indexOf('function getProfileEmployeeId('), app.indexOf('async function renderEmployeeRequestsWithApprovalHistory()'));
 const context = {
   window: {
     formatEmployeeId: value => `MQ-${String(value).padStart(2, '0')}`,

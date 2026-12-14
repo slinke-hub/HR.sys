@@ -30,6 +30,7 @@ const css = [...html.matchAll(/<link\s+rel="stylesheet"\s+href="([^"]+)"/g)]
   .map(read)
   .join('\n');
 const testHeader = header
+  .replace('aria-controls="hrAssistant" hidden', 'aria-controls="hrAssistant"')
   .replace(/<img src="\/images\/logo\.png"[^>]*>/, '<img src="data:image/gif;base64,R0lGODlhAQABAAD/ACwAAAAAAQABAAACADs=" alt="MUQAM HR Logo" class="app-logo app-logo-light" width="120" height="36">')
   .replace(/<img src="\/images\/logo-dark\.png[^"]*"[^>]*>/, '<img src="data:image/gif;base64,R0lGODlhAQABAAD/ACwAAAAAAQABAAACADs=" alt="MUQAM HR Logo" class="app-logo app-logo-dark" width="120" height="36">');
 
@@ -117,7 +118,7 @@ function assertDirection(layout, direction, width) {
   assert.equal(layout.logoMaxHeight, expectedLogoMaxHeight,
     `logo uses the responsive ${expectedLogoMaxHeight}px size cap at ${width}px`);
   assert.deepEqual(layout.actionChildren, [
-    'header-search-trigger',
+    'icon-btn',
     'header-language-switcher',
     'notification-dropdown-wrapper',
     'profile-dropdown-wrapper',
@@ -128,7 +129,7 @@ function assertDirection(layout, direction, width) {
   const browser = await puppeteer.launch({ headless: true, args: ['--no-sandbox'] });
   try {
     const page = await browser.newPage();
-    for (const width of [1440, 1024, 768, 430, 390, 375]) {
+    for (const width of [1440, 1024, 768, 430, 390, 375, 320]) {
       for (const theme of ['light', 'dark']) {
         for (const direction of ['ltr', 'rtl']) {
           await page.setViewport({ width, height: width <= 430 ? (width === 430 ? 932 : 844) : 900 });

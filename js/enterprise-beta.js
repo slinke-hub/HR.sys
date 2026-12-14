@@ -19,23 +19,9 @@ function renderEnterpriseBetaPlaceholder(moduleName, icon, description) {
     `;
 }
 
-window.renderAtsBeta = () => renderEnterpriseBetaPlaceholder(
-    'Recruitment & ATS', 
-    'users', 
-    'Manage job postings, applicant pipelines, and interview scheduling all in one place. Streamline your hiring process from open role to final offer.'
-);
+// The ATS route now uses recruitment.js.
 
-window.renderLmsBeta = () => renderEnterpriseBetaPlaceholder(
-    'Training & LMS', 
-    'graduation-cap', 
-    'Assign mandatory training, track course completions, and help your employees grow with internal learning resources.'
-);
-
-window.renderAppraisalsBeta = () => renderEnterpriseBetaPlaceholder(
-    'Performance & Appraisals', 
-    'target', 
-    'Conduct 360-degree reviews, track employee OKRs, and manage continuous feedback loops.'
-);
+// Learning and appraisal routes are handled by performance.js.
 
 window.renderSurveysBeta = () => renderEnterpriseBetaPlaceholder(
     'Employee Surveys', 

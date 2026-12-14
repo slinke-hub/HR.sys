@@ -21,7 +21,9 @@ assert.match(appSource, /startNotificationsRealtime\(\)/);
 assert.match(appSource, /knownNotificationIds/);
 assert.match(appSource, /class="notification-title-button"/);
 assert.match(appSource, /openNotificationDestination/);
-assert.match(appSource, /actionView = 'requests'/);
+const inboxSource = fs.readFileSync(path.join(__dirname, '..', 'js', 'inbox.js'), 'utf8');
+assert.match(inboxSource, /request:'requests'/);
+assert.match(appSource, /actionView==='requests' && route.request\) focusNotificationRequest/);
 assert.match(appSource, /openTaskNotification\(actionTaskId\)/);
 
 assert.match(cssSource, /\.notification-badge[\s\S]*background: var\(--action-danger-bg\)/);

@@ -19,8 +19,14 @@ assert.doesNotMatch(db, /fallback mock data/);
 
 assert.doesNotMatch(contract, /Demo Company|شركة تجريبية/);
 assert.match(contract, /Employer details are unavailable/);
-assert.match(app, /allowance === null \? '—'/);
-assert.match(app, /remaining === null \? '—'/);
+const leave = fs.readFileSync(path.join(root, 'js/leave.js'), 'utf8');
+const planner = require('node:vm').runInNewContext(leave + '\nleavePlanner');
+const allowance = planner.allowance(null);
+const remaining = planner.remaining(allowance, {approved: 2, pending: 1});
+assert.equal(allowance, null);
+assert.equal(remaining, null);
+assert.equal(planner.number(allowance), '—');
+assert.equal(planner.number(remaining), '—');
 assert.doesNotMatch(app, /annual_leave_allowance\) > 0 \? Number\(profile\.annual_leave_allowance\) : 30/);
 
 assert.doesNotMatch(html, /whatsapp-mock-data\.js/);

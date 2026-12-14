@@ -37,9 +37,9 @@
     <script defer src="js/vendor/lucide.min.js"></script>
 
     <!-- CSS -->
-    <link rel="stylesheet" href="css/variables.css?v=2026120101">
-    <link rel="stylesheet" href="css/layout.css?v=2026100801">
-    <link rel="stylesheet" href="css/components.css?v=2026121218">
+    <link rel="stylesheet" href="css/variables.css?v=2026121401">
+    <link rel="stylesheet" href="css/layout.css?v=2026121401">
+    <link rel="stylesheet" href="css/components.css?v=2026121405">
     <link rel="stylesheet" href="css/task-manager-mobile-final.css?v=2026111904">
     <link rel="stylesheet" href="css/hr-suite-beta.css?v=2026100408">
     <link rel="stylesheet" href="css/android.css?v=2026090702">
@@ -47,8 +47,17 @@
     <link rel="stylesheet" href="css/theme-foundation.css?v=2026100801">
     <link rel="stylesheet" href="css/component-semantic-migration.css?v=2026100408">
     <link rel="stylesheet" href="css/ui-01-production-layout.css?v=2026110101">
-    <link rel="stylesheet" href="css/ui-02-structural-layout.css?v=2026120301">
+    <link rel="stylesheet" href="css/ui-02-structural-layout.css?v=2026121403">
     <link rel="stylesheet" href="css/cyber-obsidian-theme.css?v=2026120104">
+    <link rel="stylesheet" href="css/people.css?v=2026121403">
+    <link rel="stylesheet" href="css/attendance.css?v=2026121404">
+    <link rel="stylesheet" href="css/leave.css?v=2026121405">
+    <link rel="stylesheet" href="css/payroll.css?v=2026121406">
+    <link rel="stylesheet" href="css/documents.css?v=2026121407">
+    <link rel="stylesheet" href="css/performance.css?v=2026121408">
+    <link rel="stylesheet" href="css/recruitment.css?v=2026121409">
+    <link rel="stylesheet" href="css/assistant.css?v=2026121410">
+    <link rel="stylesheet" href="css/workspace.css?v=2026121413">
     <style>
         @media (hover: none) and (pointer: coarse) {
             [draggable="true"] {
@@ -64,7 +73,6 @@
     <!-- payroll-modal-color-fix -->
     <style>
         #successModal .modal-content *,
-        #payrollProcessingModal .modal-content *,
         #payrollLogSalesModal .modal-content *,
         #payrollLogAbsenceModal .modal-content *,
         #payrollNewLoanModal .modal-content * {
@@ -72,7 +80,7 @@
         }
     </style>
 </head>
-<body>
+<body class="login-screen">
     <div class="app-container">
         <!-- Sidebar -->
         <aside class="sidebar">
@@ -80,23 +88,24 @@
             <nav class="sidebar-nav">
                 <a href="#" class="nav-item active" data-view="dashboard"><i data-lucide="layout-dashboard"></i><span data-i18n="nav_dashboard">Dashboard</span></a>
                 <a href="#" class="nav-item" data-view="my-day"><i data-lucide="sun"></i><span data-i18n="nav_my_day">My Day</span></a>
+                <a href="#" class="nav-item" data-view="notifications"><i data-lucide="bell"></i><span data-i18n="nav_notifications">Notifications</span></a>
                 <a href="#" class="nav-item" data-view="tasks"><i data-lucide="list-checks"></i><span data-i18n="nav_task_manager">Task Manager</span></a>
                 <a href="#" class="nav-item" data-view="archived_tasks"><i data-lucide="archive"></i><span data-i18n="nav_archived_tasks">Archived Tasks</span></a>
                 <a href="#" class="nav-item" data-view="clients"><i data-lucide="users"></i><span data-i18n="nav_clients">Clients</span></a>
                 <a href="#" class="nav-item" data-view="crm"><i data-lucide="bar-chart-2"></i><span data-i18n="nav_crm">CRM</span></a>
-                <a href="#" class="nav-item" data-view="employees"><i data-lucide="briefcase"></i><span data-i18n="nav_contracts">Contracts</span></a>
+                <a href="#" class="nav-item" data-view="employees"><i data-lucide="contact-round"></i><span data-i18n="nav_people_contracts">Employees &amp; contracts</span></a>
                 <a href="#" class="nav-item" data-view="documents"><i data-lucide="file-text"></i><span data-i18n="nav_documents">Documents</span></a>
                 <a href="#" class="nav-item" data-view="requests"><i data-lucide="file-signature"></i><span data-i18n="nav_employee_requests">Employee Requests</span></a>
                 <a href="#" class="nav-item" data-view="projects"><i data-lucide="folder"></i><span data-i18n="nav_projects">Projects</span></a>
                 <a href="#" class="nav-item" data-view="schedule"><i data-lucide="calendar-clock"></i><span data-i18n="nav_schedule">Schedule & Reminders</span></a>
-                <a href="#" class="nav-item" data-view="whatsapp_inbox" id="navWhatsAppBeta" style="display:none"><i data-lucide="message-circle"></i><span>WhatsApp Inbox</span><small class="nav-beta-badge">BETA</small></a>
+                <a href="#" class="nav-item" data-view="whatsapp_inbox" id="navWhatsAppBeta" style="display:none"><i data-lucide="message-circle"></i><span data-i18n="nav_whatsapp_inbox">WhatsApp Inbox</span><small class="nav-beta-badge">BETA</small></a>
                 <!-- NEW ENTERPRISE BETA FEATURES -->
-                <a href="#" class="nav-item" data-view="ats_beta" id="navAtsBeta"><i data-lucide="users"></i><span>Recruitment (ATS)</span><small class="nav-beta-badge">BETA</small></a>
-                <a href="#" class="nav-item" data-view="lms_beta" id="navLmsBeta"><i data-lucide="graduation-cap"></i><span>Training (LMS)</span><small class="nav-beta-badge">BETA</small></a>
-                <a href="#" class="nav-item" data-view="appraisals_beta" id="navAppraisalsBeta"><i data-lucide="target"></i><span>Appraisals</span><small class="nav-beta-badge">BETA</small></a>
-                <a href="#" class="nav-item" data-view="surveys_beta" id="navSurveysBeta"><i data-lucide="bar-chart-3"></i><span>Surveys</span><small class="nav-beta-badge">BETA</small></a>
-                <a href="#" class="nav-item" data-view="shifts_beta" id="navShiftsBeta"><i data-lucide="calendar-days"></i><span>Shift Planner</span><small class="nav-beta-badge">BETA</small></a>
-                <a href="#" class="nav-item" data-view="expenses_beta" id="navExpensesBeta"><i data-lucide="receipt"></i><span>Expenses</span><small class="nav-beta-badge">BETA</small></a>
+                <a href="#" class="nav-item" data-view="ats_beta" id="navAtsBeta"><i data-lucide="users"></i><span data-i18n="nav_ats_beta">Recruitment (ATS)</span><small class="nav-beta-badge">BETA</small></a>
+                <a href="#" class="nav-item" data-view="lms_beta" id="navLmsBeta"><i data-lucide="graduation-cap"></i><span data-i18n="nav_lms_beta">Training (LMS)</span><small class="nav-beta-badge">BETA</small></a>
+                <a href="#" class="nav-item" data-view="appraisals_beta" id="navAppraisalsBeta"><i data-lucide="target"></i><span data-i18n="nav_appraisals_beta">Appraisals</span><small class="nav-beta-badge">BETA</small></a>
+                <a href="#" class="nav-item" data-view="surveys_beta" id="navSurveysBeta"><i data-lucide="bar-chart-3"></i><span data-i18n="nav_surveys_beta">Surveys</span><small class="nav-beta-badge">BETA</small></a>
+                <a href="#" class="nav-item" data-view="shifts_beta" id="navShiftsBeta"><i data-lucide="calendar-days"></i><span data-i18n="nav_shifts_beta">Shift Planner</span><small class="nav-beta-badge">BETA</small></a>
+                <a href="#" class="nav-item" data-view="expenses_beta" id="navExpensesBeta"><i data-lucide="receipt"></i><span data-i18n="nav_expenses_beta">Expenses</span><small class="nav-beta-badge">BETA</small></a>
                 <a href="#" class="nav-item" data-view="time"><i data-lucide="clock"></i><span data-i18n="nav_time">Time & Attendance</span></a>
                 <button type="button" class="nav-item mobile-more-nav" id="mobileMoreNav" onclick="window.openMobileNavigation(this)" aria-label="More navigation"><i data-lucide="menu"></i><span data-i18n="nav_more">More</span></button>
 
@@ -111,11 +120,11 @@
                 <a href="#" class="nav-item" data-view="integrations" style="display:none !important"><i data-lucide="webhook"></i><span data-i18n="ui_nav_api">API Integrations</span></a>
                 <a href="#" class="nav-item" data-view="archived" style="display:none !important"><i data-lucide="archive"></i><span data-i18n="ui_nav_archived_requests">Archived Requests</span></a>
                 <a href="#" class="nav-item" data-view="expenses" style="display:none !important"><i data-lucide="receipt"></i><span data-i18n="ui_nav_expenses">Expenses</span></a>
-                <a href="#" class="nav-item" data-view="leave" style="display:none !important"><i data-lucide="calendar-off"></i><span data-i18n="nav_leave">Leave</span></a>
+                <a href="#" class="nav-item" data-view="leave"><i data-lucide="calendar-days"></i><span data-i18n="nav_leave">Leave</span></a>
                 <a href="#" class="nav-item" id="navLeaveCalculator" data-view="leave_calculator" style="display:none"><i data-lucide="calculator"></i><span data-i18n="nav_leave_calculator">Leave Calculator</span></a>
                 <a href="#" class="nav-item" data-view="payroll" id="navPayroll"><i data-lucide="banknote"></i><span data-i18n="nav_payroll">Payroll</span></a>
                 <a href="#" class="nav-item" data-view="performance"><i data-lucide="target"></i><span data-i18n="nav_performance">Performance</span></a>
-                <a href="#" class="nav-item" data-view="hr_suite_beta" id="navHrSuiteBeta" style="display:none"><i data-lucide="flask-conical"></i><span>HR Suite Beta</span><small class="nav-beta-badge">BETA</small></a>
+                <a href="#" class="nav-item" data-view="hr_suite_beta" id="navHrSuiteBeta" style="display:none"><i data-lucide="flask-conical"></i><span data-i18n="nav_hr_suite_beta">HR Suite Beta</span><small class="nav-beta-badge">BETA</small></a>
             </nav>
         </aside>
 
@@ -137,18 +146,21 @@
                 </div>
 
                 <div class="topbar-actions">
+                    <button type="button" id="hrAssistantButton" class="icon-btn" aria-haspopup="dialog" aria-controls="hrAssistant" hidden>
+                        <i data-lucide="sparkles" aria-hidden="true"></i>
+                    </button>
                     <button type="button" class="header-language-switcher" onclick="window.toggleLanguage()" data-i18n-title="nav_language" aria-label="Switch language" title="Switch language">
                         <i data-lucide="languages"></i>
                     </button>
                     <div class="notification-dropdown-wrapper">
-                        <button type="button" class="icon-btn header-notification-button" id="headerNotificationsButton" onclick="window.toggleNotifications()" aria-label="Notifications" aria-haspopup="true" aria-expanded="false" title="Notifications">
+                        <button type="button" class="icon-btn header-notification-button" id="headerNotificationsButton" onclick="window.toggleNotifications()" aria-label="Notifications" aria-controls="notificationsDropdown" aria-expanded="false" title="Notifications">
                             <i data-lucide="bell"></i>
                             <span class="notification-badge" aria-live="polite" aria-label="0 unread notifications" hidden>0</span>
                         </button>
-                        <div class="notifications-dropdown" id="notificationsDropdown" role="menu" aria-label="Notifications" aria-hidden="true"></div>
+                        <div class="notifications-dropdown" id="notificationsDropdown" role="region" aria-label="Notifications" aria-hidden="true"></div>
                     </div>
                     <div class="profile-dropdown-wrapper" style="position: relative;">
-                        <div class="user-profile" onclick="window.toggleProfileDropdown()" style="cursor: pointer;">
+                        <div class="user-profile" role="button" tabindex="0" aria-controls="profileDropdown" aria-expanded="false" onclick="window.toggleProfileDropdown()" style="cursor: pointer;">
                             <div style="position: relative;">
                                 <img src="" alt="Profile" class="avatar" id="topbarAvatar" style="object-fit: cover;">
                             </div>
@@ -164,7 +176,7 @@
                                 <i data-lucide="user" style="width: 18px; height: 18px;"></i>
                                 <span data-i18n="nav_profile">My Profile</span>
                             </a>
-                            <a href="#" class="dropdown-item" onclick="renderView('notifications'); window.toggleProfileDropdown(); return false;" style="display: flex; align-items: center; gap: 0.75rem; padding: 1rem; color: var(--color-text); text-decoration: none; border-bottom: 1px solid var(--color-border);">
+                            <a href="#" class="dropdown-item" id="profileNotificationsLink" onclick="window.toggleProfileDropdown(); renderView('notifications'); return false;" style="display: flex; align-items: center; gap: 0.75rem; padding: 1rem; color: var(--color-text); text-decoration: none; border-bottom: 1px solid var(--color-border);">
                                 <i data-lucide="bell" style="width: 18px; height: 18px;"></i>
                                 <span data-i18n="nav_notifications">Notifications Center</span>
                             </a>
@@ -181,15 +193,15 @@
                     </div>
                 </div>
             </header>
-            <div class="header-search-modal" id="headerSearchModal" hidden>
-                <div class="header-search-dialog" role="dialog" aria-modal="true" aria-label="Search">
-                    <i data-lucide="search" class="search-icon"></i>
-                    <input id="headerSearchInput" type="text" autocomplete="off" placeholder="Search (Cmd/Ctrl + K)" class="search-input" data-i18n-placeholder="search_placeholder">
-                    <button type="button" class="icon-btn" onclick="window.toggleHeaderSearch(false)" aria-label="Close"><i data-lucide="x"></i></button>
-                </div>
+            <div class="header-search-dialog" id="headerSearchModal" role="search" hidden>
+                <i data-lucide="list-filter" class="search-icon" aria-hidden="true"></i>
+                <input id="headerSearchInput" type="search" autocomplete="off" dir="auto" class="search-input">
+                <span id="headerSearchCount" role="status"></span>
+                <button type="button" class="icon-btn" onclick="window.toggleHeaderSearch(false)" aria-label="Close"><i data-lucide="x" aria-hidden="true"></i></button>
             </div>
 
             <!-- Dynamic Views Container -->
+            <div id="viewAnnouncement" class="sr-only" role="status"></div>
             <div class="view-container" id="viewContainer">
                 <!-- Views will be injected here by app.js -->
             </div>
@@ -800,16 +812,56 @@
     </div>
 
     
-    <!-- Payroll Processing Modal -->
-    <div class="modal" id="payrollProcessingModal">
-        <div class="modal-content" style="max-width: 400px; text-align: center">
-            <div class="modal-body" style="padding: 2.5rem 1.5rem;">
-                <div class="spinner" style="margin: 0 auto 1.5rem; border-left-color: var(--color-primary); width: 48px; height: 48px;"></div>
-                <h3 style="margin-bottom: 0.5rem;" data-i18n="ui_payroll_engine">Payroll Engine</h3>
-                <p class="text-secondary" style="font-size: 1.1rem;" id="payrollProcessingMessage" data-i18n="ui_running_calculations">Running calculations...</p>
+
+    <!-- Delete User Modal -->
+    <div class="modal" id="deleteUserModal">
+        <div class="modal-content" style="max-width: 500px;">
+            <div class="modal-header">
+                <h2 data-i18n="html_delete_user">Delete User</h2>
+                <button class="btn btn-icon" onclick="closeDeleteUserModal()"><i data-lucide="x"></i></button>
+            </div>
+            <div class="modal-body">
+                <input type="hidden" id="deleteUserIdInput">
+                <div style="text-align: center; margin-bottom: 1.5rem; padding-top: 1rem;">
+                    <i data-lucide="alert-triangle" style="width: 48px; height: 48px; color: var(--color-danger); margin-bottom: 1rem;"></i>
+                    <p style="color: var(--color-text-secondary); font-size: 1.1rem;" data-i18n="html_are_you_sure_you_want_to_delete_this_user">Are you sure you want to delete this user?</p>
+                    <p style="color: var(--color-danger); font-size: 0.9rem; margin-top: 0.5rem;" data-i18n="html_this_action_cannot_be_undone">This action cannot be undone.</p>
+                </div>
+                <div style="display: flex; gap: 1rem; justify-content: flex-end; margin-top: 2rem;">
+                    <button type="button" class="btn btn-secondary" onclick="closeDeleteUserModal()" data-i18n="html_cancel">Cancel</button>
+                    <button type="button" class="btn btn-primary" style="background-color: var(--color-danger);" onclick="executeDeleteUser()" data-i18n="html_delete_user">Delete User</button>
+                </div>
             </div>
         </div>
     </div>
+
+    <!-- Delete Project Modal -->
+    <div class="modal" id="deleteProjectModal">
+        <div class="modal-content" style="max-width: 500px">
+            <div class="modal-header">
+                <h2 data-i18n="ui_delete_project">Delete Project</h2>
+                <button class="btn btn-icon" onclick="closeDeleteProjectModal()"><i data-lucide="x"></i></button>
+            </div>
+            <div class="modal-body">
+                <input type="hidden" id="deleteProjectIdInput">
+                <div style="text-align: center; margin-bottom: 1.5rem; padding-top: 1rem;">
+                    <i data-lucide="alert-triangle" style="width: 48px; height: 48px; color: var(--color-danger); margin-bottom: 1rem;"></i>
+                    <p style="color: var(--color-text-secondary); font-size: 1.1rem;" data-i18n="ui_confirm_delete_project">Are you sure you want to delete this project?</p>
+                    <p style="color: var(--color-danger); font-size: 0.9rem; margin-top: 0.5rem;" data-i18n="ui_action_cannot_be_undone">This action cannot be undone.</p>
+                </div>
+                <div style="display: flex; gap: 1rem; justify-content: flex-end; margin-top: 2rem;">
+                    <button type="button" class="btn btn-secondary" onclick="closeDeleteProjectModal()"><span data-i18n="btn_cancel">Cancel</span></button>
+                    <button type="button" class="btn btn-primary" style="background-color: var(--color-danger);" onclick="executeDeleteProject()"><span data-i18n="btn_delete_project">Delete Project</span></button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+
+    <!-- User Modal -->
+    
+
+    
 
     <!-- Delete User Modal -->
     <div class="modal" id="deleteUserModal">
@@ -855,23 +907,23 @@
         </div>
     </div>
     <!-- Request Modal -->
-    <div class="modal" id="requestModal">
+    <div class="modal" id="requestModal" role="dialog" aria-modal="true" aria-labelledby="requestModalTitle">
         <div class="modal-content fade-in-up" style="max-width: 600px">
             <div class="modal-header">
-                <h2><i data-lucide="file-signature"></i> New Request</h2>
-                <button class="icon-btn" onclick="document.getElementById('requestModal').classList.remove('active')">
+                <h2 id="requestModalTitle">New Request</h2>
+                <button class="icon-btn" type="button" aria-label="Close" onclick="closeRequestModal()">
                     <i data-lucide="x"></i>
                 </button>
             </div>
             <form autocomplete="off" onsubmit="handleCreateRequest(event)">
                 <div class="form-group">
-                    <label class="form-label" data-i18n="html_employee">Employee</label>
+                    <label class="form-label" for="requestEmployeeId" data-i18n="html_employee">Employee</label>
                     <select id="requestEmployeeId" class="form-control" required>
                         <!-- Filled by JS -->
                     </select>
                 </div>
                 <div class="form-group">
-                    <label class="form-label" data-i18n="html_request_type">Request Type</label>
+                    <label class="form-label" for="requestType" data-i18n="html_request_type">Request Type</label>
                     <select id="requestType" class="form-control" required onchange="handleNewRequestTypeChange(this.value)">
                         <option value="Leave Request" data-i18n="html_leave_request">Leave Request</option>
                         <option value="IT Support" data-i18n="html_it_support">IT Support</option>
@@ -881,7 +933,7 @@
                     </select>
                 </div>
                 <div class="form-group" id="leaveTypeGroup">
-                    <label class="form-label" data-i18n="html_leave_type">Leave Type</label>
+                    <label class="form-label" for="requestLeaveType" data-i18n="html_leave_type">Leave Type</label>
                     <select id="requestLeaveType" class="form-control" onchange="handleRequestLeaveTypeChange(this.value)">
                         <option value="Annual/Vacation" data-i18n="html_annual_vacation">Annual/Vacation</option>
                         <option value="Sick Leave" data-i18n="html_sick_leave">Sick Leave</option>
@@ -905,7 +957,11 @@
                 </div>
                 <div class="form-group" id="leaveDaysGroup" style="display:none;">
                     <label class="form-label" for="requestNumberOfDays" data-i18n="ui_number_of_days">Number of Days</label>
-                    <input type="number" id="requestNumberOfDays" class="form-control" min="1" step="1" inputmode="numeric" placeholder="Enter number of days" required>
+                    <input type="number" id="requestNumberOfDays" class="form-control" min="1" step="1" inputmode="numeric" readonly aria-readonly="true">
+                </div>
+                <div class="form-group" id="leaveReasonGroup" hidden>
+                    <label class="form-label" for="leaveReason" data-i18n="reason">Reason</label>
+                    <textarea id="leaveReason" class="form-control" rows="2"></textarea>
                 </div>
                 <div class="form-group" id="loanAmountGroup" style="display:none;">
                     <label class="form-label" for="requestLoanAmount" data-i18n="ui_loan_amount">Loan Amount (SAR)</label>
@@ -941,147 +997,7 @@
                     </div>
                 </div>
                 <div class="form-actions" style="margin-top: 2rem; display: flex; justify-content: flex-end; gap: 1rem;">
-                    <button type="button" class="btn btn-secondary" onclick="document.getElementById('requestModal').classList.remove('active')" data-i18n="html_cancel">Cancel</button>
-                    <button type="submit" class="btn btn-primary" data-i18n="html_submit_request">Submit Request</button>
-                </div>
-            </form>
-        </div>
-    </div>
-
-    <!-- User Modal -->
-    
-
-    
-    <!-- Payroll Processing Modal -->
-    <div class="modal" id="payrollProcessingModal">
-        <div class="modal-content" style="max-width: 400px; text-align: center">
-            <div class="modal-body" style="padding: 2.5rem 1.5rem;">
-                <div class="spinner" style="margin: 0 auto 1.5rem; border-left-color: var(--color-primary); width: 48px; height: 48px;"></div>
-                <h3 style="margin-bottom: 0.5rem;" data-i18n="ui_payroll_engine">Payroll Engine</h3>
-                <p class="text-secondary" style="font-size: 1.1rem;" id="payrollProcessingMessage" data-i18n="ui_running_calculations">Running calculations...</p>
-            </div>
-        </div>
-    </div>
-
-    <!-- Delete User Modal -->
-    <div class="modal" id="deleteUserModal">
-        <div class="modal-content" style="max-width: 500px;">
-            <div class="modal-header">
-                <h2 data-i18n="html_delete_user">Delete User</h2>
-                <button class="btn btn-icon" onclick="closeDeleteUserModal()"><i data-lucide="x"></i></button>
-            </div>
-            <div class="modal-body">
-                <input type="hidden" id="deleteUserIdInput">
-                <div style="text-align: center; margin-bottom: 1.5rem; padding-top: 1rem;">
-                    <i data-lucide="alert-triangle" style="width: 48px; height: 48px; color: var(--color-danger); margin-bottom: 1rem;"></i>
-                    <p style="color: var(--color-text-secondary); font-size: 1.1rem;" data-i18n="html_are_you_sure_you_want_to_delete_this_user">Are you sure you want to delete this user?</p>
-                    <p style="color: var(--color-danger); font-size: 0.9rem; margin-top: 0.5rem;" data-i18n="html_this_action_cannot_be_undone">This action cannot be undone.</p>
-                </div>
-                <div style="display: flex; gap: 1rem; justify-content: flex-end; margin-top: 2rem;">
-                    <button type="button" class="btn btn-secondary" onclick="closeDeleteUserModal()" data-i18n="html_cancel">Cancel</button>
-                    <button type="button" class="btn btn-primary" style="background-color: var(--color-danger);" onclick="executeDeleteUser()" data-i18n="html_delete_user">Delete User</button>
-                </div>
-            </div>
-        </div>
-    </div>
-
-    <!-- Delete Project Modal -->
-    <div class="modal" id="deleteProjectModal">
-        <div class="modal-content" style="max-width: 500px">
-            <div class="modal-header">
-                <h2 data-i18n="ui_delete_project">Delete Project</h2>
-                <button class="btn btn-icon" onclick="closeDeleteProjectModal()"><i data-lucide="x"></i></button>
-            </div>
-            <div class="modal-body">
-                <input type="hidden" id="deleteProjectIdInput">
-                <div style="text-align: center; margin-bottom: 1.5rem; padding-top: 1rem;">
-                    <i data-lucide="alert-triangle" style="width: 48px; height: 48px; color: var(--color-danger); margin-bottom: 1rem;"></i>
-                    <p style="color: var(--color-text-secondary); font-size: 1.1rem;" data-i18n="ui_confirm_delete_project">Are you sure you want to delete this project?</p>
-                    <p style="color: var(--color-danger); font-size: 0.9rem; margin-top: 0.5rem;" data-i18n="ui_action_cannot_be_undone">This action cannot be undone.</p>
-                </div>
-                <div style="display: flex; gap: 1rem; justify-content: flex-end; margin-top: 2rem;">
-                    <button type="button" class="btn btn-secondary" onclick="closeDeleteProjectModal()"><span data-i18n="btn_cancel">Cancel</span></button>
-                    <button type="button" class="btn btn-primary" style="background-color: var(--color-danger);" onclick="executeDeleteProject()"><span data-i18n="btn_delete_project">Delete Project</span></button>
-                </div>
-            </div>
-        </div>
-    </div>
-    <!-- Request Modal -->
-    <div class="modal" id="requestModal">
-        <div class="modal-content fade-in-up" style="max-width: 600px">
-            <div class="modal-header">
-                <h2><i data-lucide="file-signature"></i> New Request</h2>
-                <button class="icon-btn" onclick="document.getElementById('requestModal').classList.remove('active')">
-                    <i data-lucide="x"></i>
-                </button>
-            </div>
-            <form autocomplete="off" onsubmit="handleCreateRequest(event)">
-                <div class="form-group">
-                    <label class="form-label" data-i18n="html_employee">Employee</label>
-                    <select id="requestEmployeeId" class="form-control" required>
-                        <!-- Filled by JS -->
-                    </select>
-                </div>
-                <div class="form-group">
-                    <label class="form-label" data-i18n="html_request_type">Request Type</label>
-                    <select id="requestType" class="form-control" required onchange="handleNewRequestTypeChange(this.value)">
-                        <option value="Leave Request" data-i18n="html_leave_request">Leave Request</option>
-                        <option value="IT Support" data-i18n="html_it_support">IT Support</option>
-                        <option value="Loan Request" data-i18n="html_loan">Loan Request</option>
-                        <option value="Early Leaving" data-i18n="html_early_leaving">Early Leaving</option>
-                        <option value="Payslip print" data-i18n="html_payslip_print">Payslip print</option>
-                    </select>
-                </div>
-                <div class="form-group" id="leaveTypeGroup">
-                    <label class="form-label" data-i18n="html_leave_type">Leave Type</label>
-                    <select id="requestLeaveType" class="form-control" onchange="handleRequestLeaveTypeChange(this.value)">
-                        <option value="Annual/Vacation" data-i18n="html_annual_vacation">Annual/Vacation</option>
-                        <option value="Sick Leave" data-i18n="html_sick_leave">Sick Leave</option>
-                        <option value="Unpaid Leave" data-i18n="html_unpaid_leave">Unpaid Leave</option>
-                        <option value="Bereavement" data-i18n="html_bereavement">Bereavement</option>
-                        <option value="Maternity/Paternity" data-i18n="html_maternity_paternity">Maternity/Paternity</option>
-                        <option value="Short Leave" data-i18n="ui_short_leave">Short Leave</option>
-                    </select>
-                </div>
-                <div class="form-group" id="leaveDaysGroup" style="display:none;">
-                    <label class="form-label" for="requestNumberOfDays" data-i18n="ui_number_of_days">Number of Days</label>
-                    <input type="number" id="requestNumberOfDays" class="form-control" min="1" step="1" inputmode="numeric" placeholder="Enter number of days" required>
-                </div>
-                <div class="form-group" id="loanAmountGroup" style="display:none;">
-                    <label class="form-label" for="requestLoanAmount" data-i18n="ui_loan_amount">Loan Amount (SAR)</label>
-                    <div style="position:relative;">
-                        <input type="number" id="requestLoanAmount" class="form-control" min="1" step="0.01" inputmode="decimal" placeholder="0.00" style="padding-inline-end:4rem;">
-                        <span style="position:absolute; inset-inline-end:1rem; top:50%; transform:translateY(-50%); font-weight:800; color:var(--color-text-secondary);" data-i18n="ui_sar">SAR</span>
-                    </div>
-                </div>
-                <div class="form-group" id="loanReasonGroup" style="display:none;">
-                    <label class="form-label" for="requestLoanReason" data-i18n="ui_loan_reason">Loan Reason</label>
-                    <textarea id="requestLoanReason" class="form-control" rows="3" maxlength="2000" data-i18n-placeholder="ui_loan_reason_placeholder" placeholder="Explain why you need the loan"></textarea>
-                </div>
-                <div id="requestShortLeaveFields" style="display:none;">
-                    <div class="form-group">
-                        <label class="form-label" for="requestShortLeaveReason" data-i18n="ui_short_leave_reason">Short Leave Reason</label>
-                        <select id="requestShortLeaveReason" class="form-control">
-                            <option value="" data-i18n="ui_select_reason">Select reason</option>
-                            <option value="I am running late to the office." data-i18n="ui_running_late">I am running late to the office.</option>
-                            <option value="I will be out for a meeting." data-i18n="ui_out_for_meeting">I will be out for a meeting.</option>
-                            <option value="I need to attend an urgent family matter." data-i18n="ui_urgent_family_matter">I need to attend an urgent family matter.</option>
-                            <option value="I have an important outing to run." data-i18n="ui_important_outing">I have an important outing to run.</option>
-                        </select>
-                    </div>
-                    <div class="form-group">
-                        <label class="form-label" for="requestShortLeaveDuration" data-i18n="ui_duration">Duration</label>
-                        <select id="requestShortLeaveDuration" class="form-control">
-                            <option value="15" data-i18n="ui_15_mins">15 Minutes</option>
-                            <option value="60" data-i18n="ui_1_hour">1 Hour</option>
-                            <option value="120" data-i18n="ui_2_hours">2 Hours</option>
-                            <option value="180" data-i18n="ui_3_hours">3 Hours</option>
-                            <option value="1440" data-i18n="ui_1_day">1 Day</option>
-                        </select>
-                    </div>
-                </div>
-                <div class="form-actions" style="margin-top: 2rem; display: flex; justify-content: flex-end; gap: 1rem;">
-                    <button type="button" class="btn btn-secondary" onclick="document.getElementById('requestModal').classList.remove('active')" data-i18n="html_cancel">Cancel</button>
+                    <button type="button" class="btn btn-secondary" onclick="closeRequestModal()" data-i18n="html_cancel">Cancel</button>
                     <button type="submit" class="btn btn-primary" data-i18n="html_submit_request">Submit Request</button>
                 </div>
             </form>
@@ -1121,7 +1037,7 @@
                 </div>
                 <div class="form-group">
                     <label class="form-label" data-i18n="ui_temp_password">Temp Password</label>
-                    <input type="text" autocomplete="off" id="newPassword" class="form-control" required>
+                    <input type="password" autocomplete="new-password" id="newPassword" class="form-control" minlength="12" required>
                 </div>
                 <div style="display: flex; gap: 1rem; margin-top: 1.5rem;">
                     <button type="button" class="btn btn-secondary w-full" onclick="closeAddUserModal()" data-i18n="ui_cancel">Cancel</button>
@@ -1514,76 +1430,6 @@
         </div>
     </div>
 
-    <!-- Document View / Edit Modal -->
-    <div class="modal" id="employeeDocumentModal" role="dialog" aria-modal="true" aria-labelledby="employeeDocumentModalTitle">
-        <div class="modal-content fade-in-up" style="max-width: 860px;">
-            <div class="modal-header">
-                <h2 id="employeeDocumentModalTitle" data-i18n="ui_document_details2">Document Details</h2>
-                <button type="button" class="icon-btn" onclick="closeEmployeeDocumentModal()" aria-label="Close">
-                    <i data-lucide="x"></i>
-                </button>
-            </div>
-            <form id="employeeDocumentForm" autocomplete="off" onsubmit="handleEmployeeDocumentEdit(event)">
-                <input type="hidden" id="employeeDocumentRecordId">
-                <div style="display:grid; grid-template-columns:repeat(auto-fit,minmax(220px,1fr)); gap:1rem;">
-                    <div class="form-group">
-                        <label class="form-label" data-i18n="doc_document_id">Document ID</label>
-                        <input type="text" id="employeeDocumentDisplayId" class="form-control" readonly>
-                    </div>
-                    <div class="form-group">
-                        <label class="form-label" data-i18n="doc_document_name">Document Name</label>
-                        <input type="text" id="employeeDocumentName" class="form-control" required>
-                    </div>
-                    <div class="form-group">
-                        <label class="form-label" data-i18n="doc_owner_name">Owner Name</label>
-                        <input type="text" id="employeeDocumentOwnerName" class="form-control" required>
-                    </div>
-                    <div class="form-group">
-                        <label class="form-label"><span data-i18n="doc_owner_email">Owner Email</span> <small class="optional-field-label" data-i18n="ph_optional">Optional</small></label>
-                        <input type="email" id="employeeDocumentOwnerEmail" class="form-control">
-                    </div>
-                    <div class="form-group">
-                        <label class="form-label" data-i18n="doc_responsible_name">Responsible Name</label>
-                        <input type="text" id="employeeDocumentResponsibleName" class="form-control" required>
-                    </div>
-                    <div class="form-group">
-                        <label class="form-label" data-i18n="doc_responsible_email">Responsible Email</label>
-                        <input type="email" id="employeeDocumentResponsibleEmail" class="form-control" required>
-                    </div>
-                    <div class="form-group">
-                        <label class="form-label" data-i18n="doc_expiry_date">Expiry Date</label>
-                        <input type="date" id="employeeDocumentExpiryDate" class="form-control" oninput="updateEmployeeDocumentModalExpiryPreview()" required>
-                    </div>
-                    <div class="form-group">
-                        <label class="form-label" data-i18n="doc_days_left">Days Left</label>
-                        <input type="number" id="employeeDocumentDaysLeft" class="form-control" readonly>
-                    </div>
-                    <div class="form-group">
-                        <label class="form-label" data-i18n="status">Status</label>
-                        <input type="text" id="employeeDocumentStatus" class="form-control" readonly>
-                    </div>
-                    <div class="form-group">
-                        <label class="form-label" data-i18n="doc_notified_30_days">Notified 30 Days</label>
-                        <input type="text" id="employeeDocumentNotified" class="form-control" readonly>
-                    </div>
-                    <div class="form-group">
-                        <label class="form-label"><span data-i18n="doc_owner_phone">Owner Phone</span> <small class="optional-field-label" data-i18n="ph_optional">Optional</small></label>
-                        <input type="tel" id="employeeDocumentOwnerPhone" class="form-control">
-                    </div>
-                </div>
-                <div class="form-actions" style="margin-top:1.5rem; display:flex; justify-content:flex-end; gap:0.75rem; flex-wrap:wrap;">
-                    <button type="button" id="employeeDocumentLegacyFileButton" class="btn btn-secondary" onclick="openLegacyEmployeeDocumentFile()" style="display:none;">
-                        <i data-lucide="external-link"></i> <span data-i18n="doc_open_stored_file">Open Stored File</span>
-                    </button>
-                    <button type="button" class="btn btn-secondary" onclick="printEmployeeDocument(document.getElementById('employeeDocumentRecordId').value)">
-                        <i data-lucide="printer"></i> <span data-i18n="doc_action_print">Print</span>
-                    </button>
-                    <button type="button" class="btn btn-secondary" onclick="closeEmployeeDocumentModal()" data-i18n="html_cancel">Close</button>
-                    <button type="submit" id="employeeDocumentSaveButton" class="btn btn-primary" data-i18n="html_save_changes">Save Changes</button>
-                </div>
-            </form>
-        </div>
-    </div>
 
     <!-- Secure Admin Password Reset Modal -->
     <div class="modal" id="adminPasswordResetModal" role="dialog" aria-modal="true" aria-labelledby="adminPasswordResetTitle">
@@ -1670,7 +1516,7 @@
                         <input type="text" id="employeeDocumentStatus" class="form-control" readonly>
                     </div>
                     <div class="form-group">
-                        <label class="form-label" data-i18n="doc_notified_30_days">Notified 30 Days</label>
+                        <label class="form-label" for="employeeDocumentNotified"></label>
                         <input type="text" id="employeeDocumentNotified" class="form-control" readonly>
                     </div>
                     <div class="form-group">
@@ -1736,16 +1582,24 @@
     <script defer src="js/document-ocr.js?v=2026091503"></script>
     <script defer src="js/runtime-config-resolver.js?v=2026100201"></script>
     <script defer src="runtime-config.js"></script>
-    <script defer src="js/db.js?v=2026121316"></script>
+    <script defer src="js/db.js?v=2026121411"></script>
     <script defer src="js/shared-services.js?v=2026121201"></script>
-    <script defer src="js/data.js?v=2026121301"></script>
+    <script defer src="js/data.js?v=2026121411"></script>
     <script defer src="js/contract.js?v=2026121317"></script>
-    <script defer src="js/payroll.js?v=2026121317"></script>
+    <script defer src="js/payroll.js?v=2026121406"></script>
+    <script defer src="js/documents.js?v=2026121407"></script>
     <script defer src="js/crm-dashboard.bundle.js?v=2026121314"></script>
     <script defer src="js/hr-suite-beta.js?v=2026090901"></script>
-    <script defer src="js/enterprise-beta.js"></script>
+    <script defer src="js/enterprise-beta.js?v=2026121409"></script>
+    <script defer src="js/recruitment.js?v=2026121409"></script>
+    <script defer src="js/performance.js?v=2026121408"></script>
     <script defer src="js/whatsapp-inbox.js?v=2026121317"></script>
-    <script defer src="js/app.js?v=2026121316"></script>
+    <script defer src="js/attendance.js?v=2026121404"></script>
+    <script defer src="js/leave.js?v=2026121414"></script>
+    <script defer src="js/assistant-topics.js?v=2026121410"></script>
+    <script defer src="js/assistant.js?v=2026121410"></script>
+    <script defer src="js/inbox.js?v=2026121411"></script>
+    <script defer src="js/app.js?v=2026121414"></script>
 
     <!-- Payroll Log Sales Modal -->
     <div class="modal" id="payrollLogSalesModal">

@@ -1,0 +1,115 @@
+/* Shift history adapts to the space available beside the navigation. */
+#attendanceWorkspace { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1.1rem; container: shifts / inline-size; }
+#attendanceWorkspace [hidden], #attendanceEditModal [hidden] { display: none !important; }
+.shift-heading, .shift-today.card, .shift-identity, .shift-times, .shift-filters,
+.shift-punch, [data-log-pages] { display: flex; align-items: center; gap: 1rem; }
+.shift-heading, .shift-today.card, [data-log-pages] { justify-content: space-between; flex-wrap: wrap; }
+.shift-heading .page-subtitle { margin: .25rem 0 0; }
+#attendanceWorkspace .shift-today { padding: 1.1rem 1.35rem; border-inline-start: 4px solid var(--brand-primary); }
+.shift-identity strong { display: block; font-size: 1.15rem; }
+.shift-icon { display: grid; place-items: center; background: var(--brand-primary-soft); color: var(--brand-primary); width: 46px; height: 46px; border-radius: 14px; }
+.shift-times { gap: 1.7rem; flex-wrap: wrap; font-size: .93rem; }
+.shift-times bdi { font-weight: 700; margin-inline: .35rem; }
+.shift-today small, .shift-note, .shift-times span, .shift-metrics span, #shiftTable small { color: var(--text-secondary); }
+.shift-today #attendanceClockButton { min-height: 44px; min-width: 9rem; border-radius: .7rem; }
+#attendanceWorkspace #attendanceClockButton.shift-out { background: var(--danger-soft) !important; color: var(--danger) !important; border: 1px solid currentColor; }
+#attendanceWorkspace .shift-log { display: block; padding: 1.3rem; min-width: 0; }
+.shift-log h2 { font-size: 1.12rem; margin: 0; }
+.shift-note { font-size: .86rem; line-height: 1.6; margin-block: .35rem 1rem; }
+.shift-metrics { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: .75rem; }
+.shift-metrics > * {
+  display: grid;
+  gap: .35rem;
+  padding: .9rem 1.1rem;
+  font: inherit;
+  color: var(--text-primary);
+  text-align: start;
+  border: 1px solid var(--border-default);
+  background: var(--bg-subtle);
+  border-radius: .85rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.shift-metrics > button { background: var(--brand-primary-soft); color: var(--brand-primary); cursor: pointer; }
+.shift-metrics > button:hover { border-color: currentColor; }
+.shift-metrics span { font-size: .86rem; display: flex; align-items: center; gap: .4rem; }
+.shift-metrics strong { font-size: clamp(1.15rem, 2cqi, 1.5rem); line-height: 1.35; font-variant-numeric: tabular-nums; }
+.shift-metrics svg { width: 15px; height: 15px; }
+.shift-filters { margin-block: 1.25rem; gap: .85rem; align-items: end; scroll-margin-top: 6rem; }
+.shift-filters label { display: grid; gap: .45rem; font-size: .83rem; font-weight: 600; flex: 1; min-width: 0; }
+.shift-filters label:has(input[type="search"]) { flex: 1.45; }
+.shift-filters .form-control, .shift-filters .btn { width: 100%; min-width: 0; height: 44px; }
+.shift-filters .btn { width: auto; }
+#shiftTable {
+  width: 100%; min-width: 0; border-collapse: collapse; margin: 0;
+  font-variant-numeric: tabular-nums; font-size: .91rem;
+}
+#shiftTable :is(td,th) { text-align: start; padding: .85rem .7rem; vertical-align: middle; white-space: normal; }
+#shiftTable .shift-person { overflow-wrap: anywhere; max-width: 16rem; font-weight: 600; }
+#shiftTable small { display: block; font-weight: 400; line-height: 1.5; overflow-wrap: anywhere; }
+#shiftTable [dir="ltr"] { unicode-bidi: isolate; }
+#shiftTable .shift-person small { text-align: match-parent; }
+.shift-punch { gap: .25rem; min-height: 34px; }
+.shift-punch a, .shift-edit {
+  display: inline-flex; align-items: center; justify-content: center; width: 34px; height: 34px;
+  border: none; border-radius: .55rem; background: transparent; color: var(--brand-primary); cursor: pointer;
+}
+.shift-edit { float: inline-end; }
+.shift-punch a:hover, .shift-edit:hover { background: var(--brand-primary-soft); }
+#shiftTable .shift-punch svg, #shiftTable .shift-edit svg { width: 16px; height: 16px; }
+#shiftTable td:has(.shift-edit) { min-width: 9rem; }
+.shift-caption { display: none; }
+.shift-state span { display: inline-block; background: var(--brand-primary-soft); color: var(--brand-primary); padding: .35rem .65rem; border-radius: .65rem; font-weight: 600; font-size: .81rem; }
+.shift-state [data-shift="active"] { background: var(--success-soft); color: var(--success); }
+.shift-state :is([data-shift="invalid"], [data-shift="missing"]) { background: var(--danger-soft); color: var(--danger); }
+.shift-state [data-shift="auto"] { background: var(--warning-soft); color: var(--warning); }
+#attendanceNoFilterResults { text-align: center; padding-block: 1.5rem; color: var(--text-secondary); }
+[data-log-pages] { margin-top: 1rem; font-size: .88rem; }
+#attendanceWorkspace :is(a,button):focus-visible { outline: 2px solid var(--brand-primary); outline-offset: 2px; }
+@container shifts (max-width: 970px) {
+  .shift-metrics { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .shift-filters { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); }
+  #shiftTable { display: block; }
+  #shiftTable thead { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden; }
+  #shiftTable tbody { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%, 20rem),1fr)); gap: 1rem; }
+  #shiftTable tbody tr {
+    display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: .9rem .7rem;
+    align-content: start; padding: 1rem; border: 1px solid var(--border-default); border-radius: 1rem;
+  }
+  #shiftTable tbody tr td:nth-child(n) { padding: 0; min-width: 0; border: none; overflow-wrap: anywhere; max-width: none; }
+  #shiftTable .shift-person { grid-column: 1/-1; display: flex; align-items: center; gap: .55rem; flex-wrap: wrap; justify-content: space-between; }
+  #shiftTable .shift-state { grid-row: 1; grid-column: 2; text-align: end; }
+  #shiftTable .shift-date { align-self: center; }
+  #shiftTable td[data-caption]::before, .shift-caption { display: block; font-weight: 500; color: var(--text-secondary); font-size: .8rem; margin-bottom: .22rem; }
+  #shiftTable td[data-caption]::before { content: attr(data-caption); }
+  #shiftTable .shift-edit { margin-top: 1.2rem; background: var(--bg-subtle); }
+  #shiftTable .shift-punch { flex-wrap: wrap; }
+  .shift-punch a, .shift-edit { width: 38px; height: 38px; }
+}
+@container shifts (max-width: 620px) {
+  .shift-today.card { align-items: stretch; flex-direction: column; }
+  .shift-times { gap: .75rem; }
+  .shift-metrics { gap: .5rem; }
+  .shift-metrics > * { padding: .7rem; }
+  .shift-metrics span { font-size: .8rem; }
+  .shift-filters { grid-template-columns: minmax(0,1fr); }
+  .shift-filters .btn { width: 100%; }
+  #shiftTable tbody tr { padding: .75rem; }
+  [data-log-pages] { gap: .4rem; }
+  [data-log-pages] .btn { flex: auto; }
+}
+@container shifts (max-width: 970px) {
+  #shiftTable td:has(.shift-edit) {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 42px)) minmax(0, 1fr);
+    align-content: start;
+    row-gap: .3rem;
+  }
+  #shiftTable .shift-person small { width: auto; }
+  #shiftTable td:has(.shift-edit) .shift-punch { display: contents; }
+  #shiftTable td:has(.shift-edit) .shift-punch bdi { justify-self: start; }
+  #shiftTable .shift-caption, #shiftTable .shift-punch bdi, #shiftTable td:has(.shift-edit) small { grid-column: 1 / -1; }
+  #shiftTable .shift-edit { grid-row: 3; grid-column: 1; margin: 0; }
+  #shiftTable td:has(.shift-edit) .shift-punch a { grid-row: 3; grid-column: 2; background: var(--bg-subtle); }
+  #shiftTable td:has(.shift-edit) small:first-of-type { grid-row: 4; }
+}

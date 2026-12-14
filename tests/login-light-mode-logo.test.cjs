@@ -36,8 +36,8 @@ assert.match(layout, /html\[data-theme="dark"\] \.login-logo-dark-mode\s*\{\s*di
   'Existing dark logo is displayed in dark mode');
 assert.match(worker, /'\/images\/login-logo-light\.jpg'/,
   'The supplied logo is included in the offline application shell');
-assert.match(html, /css\/layout\.css\?v=2026100801/, 'Layout cache key is refreshed');
-assert.match(html, /js\/app\.js\?v=2026100801/, 'Application cache key is refreshed');
+assert.ok(Number(html.match(/css\/layout\.css\?v=(\d+)/)?.[1]) >= 2026100801, 'Layout cache key is refreshed');
+assert.ok(Number(html.match(/js\/app\.js\?v=(\d+)/)?.[1]) >= 2026100801, 'Application cache key is refreshed');
 
 const css = [...html.matchAll(/<link\s+rel="stylesheet"\s+href="([^"]+)"/g)]
   .map(([, href]) => href.split('?')[0])

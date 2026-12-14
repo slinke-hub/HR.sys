@@ -772,8 +772,8 @@ const db = {
         }
     },
 
-    async fetchGenericRequests(employeeIds = null) {
-        if (!supabaseClient) return [];
+    async fetchGenericRequests(employeeIds = null, { unavailable = [] } = {}) {
+        if (!supabaseClient) return unavailable;
         try {
             let query = supabaseClient.from('requests').select('*').order('created_at', { ascending: false });
             const scopedIds = Array.isArray(employeeIds) ? employeeIds.filter(Boolean) : (employeeIds ? [employeeIds] : []);
@@ -784,7 +784,7 @@ const db = {
             return (data || []).map(applyI18nGetters);
         } catch (error) {
             console.error('fetchGenericRequests Error:', error);
-            return [];
+            return unavailable;
         }
     },
 
@@ -891,14 +891,14 @@ const db = {
     },
 
     async fetchMyRequestStatuses() {
-        if (!supabaseClient) return [];
+        if (!supabaseClient) return null;
         try {
             const { data, error } = await supabaseClient.rpc('get_my_request_statuses');
             if (error) throw error;
             return (data || []).map(applyI18nGetters);
         } catch (error) {
             console.error('fetchMyRequestStatuses Error:', error);
-            return [];
+            return null;
         }
     },
 
@@ -1002,7 +1002,7 @@ const db = {
 
 
     async fetchTimePunches(userId = null) {
-        if (!supabaseClient) return [];
+        if (!supabaseClient) return null;
         try {
             let query = supabaseClient
                 .from('attendance')
@@ -1021,7 +1021,7 @@ const db = {
             }).sort((a, b) => new Date(b.punch_time) - new Date(a.punch_time));
         } catch (error) {
             console.error("Error fetching time punches:", error.message);
-            return [];
+            return null;
         }
     },
 
@@ -1193,8 +1193,59 @@ const db = {
         }
     },
 
-    async fetchLeaveRequests(userId = null) {
-        if (!supabaseClient) return [];
+    // The calendar needs dates and routing, never medical reasons or loan details.
+    async fetchLeaveLedger(employeeIds) {
+        if (!supabaseClient || !Array.isArray(employeeIds) || !employeeIds.length) return null;
+        const read = async (table, fields) => {
+            const rows = [];
+            for (let i = 0; i < employeeIds.length; i += 75) {
+                const ids = employeeIds.slice(i, i + 75);
+                for (let offset = 0; ; offset += 500) {
+                    let query = supabaseClient.from(table).select(fields).in('employee_id', ids);
+                    if (table === 'requests') query = query.eq('request_type', 'Leave Request');
+                    const { data, error } = await query.order('id').range(offset, offset + 499);
+                    if (error || !Array.isArray(data)) throw error || new Error('Leave data unavailable');
+                    rows.push(...data);
+                    if (data.length < 500) break;
+                }
+            }
+            return rows;
+        };
+        try {
+            const fields = 'id, employee_id, created_at, status, leave_type, start_date, end_date';
+            const [leaves, requests] = await Promise.all([
+                read('leave_requests', fields + ', short_leave_duration_minutes'),
+                read('requests', fields + ', request_type, number_of_days')
+            ]);
+            return { leaves, requests };
+        } catch { return null; }
+    },
+    async fetchLeaveAllowances() {
+        if (!supabaseClient) return null;
+        try {
+            const { data, error } = await supabaseClient.from('profiles')
+                .select('id, emp_index, full_name, display_name_ar, department_id, annual_leave_allowance, sick_leave_allowance')
+                .eq('is_active', true).order('emp_index');
+            return error || !Array.isArray(data) ? null : data.map(applyI18nGetters);
+        } catch { return null; }
+    },
+    async fetchLeaveStages(ids) {
+        if (!supabaseClient) return null;
+        const workflows = [];
+        try {
+            for (let i = 0; i < ids.length; i += 75) {
+                const { data, error } = await supabaseClient.from('request_approval_workflows')
+                    .select('source_id, source_table, employee_id, status, current_step, steps:request_approval_steps(step_order, stage_key, status, approver_id)')
+                    .in('source_id', ids.slice(i, i + 75)).in('source_table', ['requests', 'leave_requests'])
+                    .eq('status', 'PENDING').is('archived_at', null);
+                if (error || !Array.isArray(data)) return null;
+                workflows.push(...data);
+            }
+            return workflows;
+        } catch { return null; }
+    },
+    async fetchLeaveRequests(userId = null, { unavailable = [] } = {}) {
+        if (!supabaseClient) return unavailable;
         try {
             let query = supabaseClient.from('leave_requests').select('*').order('created_at', { ascending: false });
             const scopedIds = Array.isArray(userId) ? userId.filter(Boolean) : (userId ? [userId] : []);
@@ -1205,7 +1256,7 @@ const db = {
             return (Array.isArray(data) ? data.map(applyI18nGetters) : applyI18nGetters(data));
         } catch (error) {
             console.error("Error fetching leave requests:", error.message);
-            return [];
+            return unavailable;
         }
     },
 
@@ -1278,6 +1329,37 @@ const db = {
 
     // USER MANAGEMENT (ADMIN)
     // ==========================================
+    // Keep directory reads separate from user management and payroll queries.
+    // The authenticated client still applies the database's row policies.
+    async fetchEmployeeDirectory(viewerId, scope) {
+        if (!supabaseClient || !viewerId || !['self', 'team', 'company'].includes(scope)) return null;
+        const read = columns => {
+            let query = supabaseClient.from('profiles').select(columns).eq('is_active', true);
+            if (scope === 'self') query = query.eq('id', viewerId);
+            if (scope === 'team') query = query.or(`id.eq.${viewerId},manager_id.eq.${viewerId}`);
+            return query.order('emp_index', { ascending: true });
+        };
+        const basic = 'id, emp_index, full_name, department_id, job_title, manager_id, role';
+        try {
+            let result = await read(basic + ', display_name_ar, job_title_ar');
+            if (['42703', 'PGRST204'].includes(result.error?.code)) result = await read(basic);
+            if (result.error || !Array.isArray(result.data)) return null;
+            return result.data.map(applyI18nGetters);
+        } catch {
+            return null;
+        }
+    },
+    async fetchDirectoryExportContacts(ids) {
+        if (!supabaseClient || !ids.length) return null;
+        const rows = [];
+        for (let offset = 0; offset < ids.length; offset += 75) {
+            const { data, error } = await supabaseClient.from('profiles')
+                .select('id, iqama_number, phone_number').eq('is_active', true).in('id', ids.slice(offset, offset + 75));
+            if (error || !Array.isArray(data)) return null;
+            rows.push(...data);
+        }
+        return rows;
+    },
     async fetchUsers(includeInactive = false) {
         if (!supabaseClient) return [];
         try {
@@ -1443,35 +1525,120 @@ const db = {
         }
     },
     // ==========================================
+    async fetchAssistantSummary(topic, viewerId) {
+        if (!supabaseClient || !viewerId || !['annual','sick','attendance','requests'].includes(topic)) return null;
+        try {
+            const {data,error} = await supabaseClient.rpc('my_assistant_summary',{p_topic:topic});
+            if (error || data?.viewer !== viewerId || data.topic !== topic || data.day !== getRiyadhDateISO()) return null;
+            return data;
+        } catch { return null; }
+    },
+    // Recruitment lists deliberately omit contact details and interview notes.
+    async fetchRecruitment(scope,viewerId) {
+        if (!supabaseClient || !viewerId || !['company','own'].includes(scope)) return null;
+        const read = async (table,fields,restrict)=>{
+            const rows=[];
+            for (;;) {
+                const query=restrict(supabaseClient.from(table).select(fields,{count:'exact'}));
+                const {data,error,count}=await query.order('created_at',{ascending:false}).order('id')
+                    .range(rows.length,rows.length+249);
+                if (error || !Array.isArray(data) || !Number.isInteger(count)) throw new Error('Recruitment unavailable');
+                rows.push(...data);
+                if (count===rows.length) return rows;
+                if (!data.length || rows.length>count) throw new Error('Incomplete recruitment data');
+            }
+        };
+        try {
+            const {data:access,error}=await supabaseClient.rpc('recruitment_scope');
+            if (error || access!==scope) return null;
+            const jobs=await read('jobs','id,title,description,status,department_id,recruiter_id,closing_date,created_at,revision',
+                q=>scope==='company'?q:q.eq('recruiter_id',viewerId));
+            const candidates=[];
+            for (let i=0;i<jobs.length;i+=75) {
+                const ids=jobs.slice(i,i+75).map(j=>j.id);
+                const rows=await read('candidates',
+                    'id,job_id,first_name,last_name,status,created_at,revision,interview_at,rating,approval,requested_by,evaluated_by,start_date,hired_at,onboarding',
+                    q=>q.in('job_id',ids));
+                candidates.push(...rows);
+            }
+            return {jobs,candidates};
+        } catch { return null; }
+    },
+    async fetchRecruitmentDetails(id,jobId,revision) {
+        if (!supabaseClient || !id || !jobId || revision==null) return null;
+        try {
+            const {data,error}=await supabaseClient.from('candidates')
+                .select('email,phone,interview_location,assessment,review_note,rejection_reason')
+                .eq('id',id).eq('job_id',jobId).eq('revision',revision).single();
+            return error?null:data;
+        } catch { return null; }
+    },
+    async saveRecruitmentAction(action,payload) {
+        if (!supabaseClient) return {success:false};
+        try {
+            const {data,error}=await supabaseClient.rpc('recruitment_action',{p_action:action,p_data:payload});
+            if (!error && typeof data==='string' && data) return {success:true,id:data};
+            const reason=error?.code==='23505'?'duplicate':error?.message==='Interview conflict'?'conflict':
+                error?.message==='Refresh this record'?'stale':'unknown';
+            return {success:false,reason};
+        } catch { return {success:false}; }
+    },
     // PERFORMANCE GOALS
     // ==========================================
-    async fetchGoals(employeeId = null) {
-        if (!supabaseClient) return [];
-        try {
-            let query = supabaseClient.from('performance_goals').select('*').order('created_at', { ascending: false });
-            if (employeeId) {
-                query = query.eq('employee_id', employeeId);
+    // Page-specific projections keep draft feedback, task contents and private
+    // directory details out of unrelated views. RLS is still authoritative.
+    async fetchPerformanceRows(kind, employeeIds, scope) {
+        if (!supabaseClient || !Array.isArray(employeeIds) || !employeeIds.length) return null;
+        if (kind==='people' && (employeeIds.length!==1 || !['company','team'].includes(scope))) return null;
+        const sources = {
+            people:['profiles','id,full_name,emp_index,manager_id',',display_name_ar'],
+            goals:['performance_goals','id,employee_id,title,description,due_date,status,rating,created_at',
+                ',target_value,current_value,metric_unit,revision'],
+            reviews:['performance_reviews','id,employee_id,reviewer_id,review_period,rating,status,comments,created_at,employee_feedback,published_at,acknowledged_at,revision'],
+            learning:['employee_training','id,employee_id,activity_title,learning_plan,required_training,due_date,status,completion_date,created_at,revision,training_courses(title,is_mandatory)'],
+            tasks:['tasks','id,assignee_id,due_date,status']
+        };
+        if (!Object.hasOwn(sources,kind)) return null;
+        const [table,fields,extra=''] = sources[kind];
+        const read = async columns=>{
+            const data = [];
+            for (let i=0; i<employeeIds.length; i+=75) {
+                const group=employeeIds.slice(i,i+75);
+                let offset=0;
+                for (;;) {
+                    let query=supabaseClient.from(table).select(columns,{count:'exact'});
+                    if (kind==='people') {
+                        query=query.eq('is_active',true);
+                        if (scope==='team') query=query.or(`id.eq.${group[0]},manager_id.eq.${group[0]}`);
+                    } else query=query.in(kind==='tasks'?'assignee_id':'employee_id',group);
+                    const page=await query.order('id').range(offset,offset+249);
+                    if (page.error) throw page.error;
+                    if (!Array.isArray(page.data) || !Number.isInteger(page.count)) return null;
+                    data.push(...page.data);
+                    offset+=page.data.length;
+                    if (offset===page.count) break;
+                    if (!page.data.length || offset>page.count) return null;
+                }
             }
-            const { data, error } = await query;
-            if (error) throw error;
-            return (Array.isArray(data) ? data.map(applyI18nGetters) : applyI18nGetters(data));
+            return data;
+        };
+        try {
+            return {rows:await read(fields+extra),legacy:false};
         } catch (error) {
-            console.error("fetchGoals Error:", error);
-            return [];
+            if (extra && ['42703','PGRST204'].includes(error?.code)) {
+                try { return {rows:await read(fields),legacy:kind==='goals'}; } catch { return null; }
+            }
+            return null;
         }
     },
-    async createGoal(employeeId, title, description, dueDate) {
-        if (!supabaseClient) return { success: false };
+    async savePerformanceAction(action,employeeId,details) {
+        if (!supabaseClient || !employeeId) return false;
         try {
-            const { error } = await supabaseClient
-                .from('performance_goals')
-                .insert([{ employee_id: employeeId, title, description, due_date: dueDate }]);
-            if (error) throw error;
-            return { success: true };
-        } catch (error) {
-            console.error("createGoal Error:", error);
-            return { success: false, error };
-        }
+            const {data,error} = await supabaseClient.rpc('record_performance_action',{
+                p_action:action,p_employee:employeeId,p_data:details
+            });
+            return !error && typeof data==='string' && !!data;
+        } catch { return false; }
     },
     // ==========================================
     // DOCUMENT REQUESTS
@@ -1593,27 +1760,6 @@ const db = {
         }
     },
 
-    async updateUserProfileDetails(userId, displayName, fullName, iqama, phone) {
-        if (!supabaseClient) return { success: false, error: new Error('Supabase not initialized') };
-        try {
-            const { data, error } = await supabaseClient
-                .from('profiles')
-                .update({
-                    display_name: displayName,
-                    full_name: fullName,
-                    iqama_number: iqama,
-                    phone_number: phone
-                })
-                .eq('id', userId)
-                .select('id, display_name, full_name, iqama_number, phone_number, role')
-                .single();
-            if (error) throw error;
-            return { success: true, data };
-        } catch (error) {
-            console.error("updateUserProfileDetails Error:", JSON.stringify(error, null, 2));
-            return { success: false, error };
-        }
-    },
     // ==========================================
     // DOCUMENT REQUESTS
     // ==========================================
@@ -1757,14 +1903,13 @@ const db = {
         }
     },
 
-    async updateUserProfileDetails(userId, displayName, fullName, iqama, phone) {
+    async updateUserProfileDetails(userId, displayName, iqama, phone) {
         if (!supabaseClient) return { success: false, error: new Error('Supabase not initialized') };
         try {
             const { data, error } = await supabaseClient
                 .from('profiles')
                 .update({
                     display_name: displayName,
-                    full_name: fullName,
                     iqama_number: iqama,
                     phone_number: phone
                 })
@@ -2124,8 +2269,8 @@ const db = {
             return { success: false, error };
         }
     },
-    async fetchTasks(_userId = null) {
-        if (!supabaseClient) return [];
+    async fetchTasks(_userId = null, { unavailable = [] } = {}) {
+        if (!supabaseClient) return unavailable;
         try {
             const secureResult = await supabaseClient.rpc('list_accessible_tasks_secure');
             if (!secureResult.error) {
@@ -2140,7 +2285,7 @@ const db = {
             return (Array.isArray(data) ? data.map(applyI18nGetters) : applyI18nGetters(data));
         } catch (error) {
             console.error("fetchTasks Error:", error);
-            return [];
+            return unavailable;
         }
     },
     async createTask(title, description, assigneeId, dueDate, createdBy, priority = 'medium', category = 'General', titleI18n = {}, descI18n = {}, startDate = null, endDate = null, estimatedTime = null, visibility = 'public', projectId = null, tags = [], visibleTo = [], contentType = null, sourceLink = null, uploadLink = null, status = 'todo', supervisorId = null, department = null, subType = null, watchers = [], parentTaskId = null, marketingDepartment = null, contentLinks = [], submissionLinks = [], deliveryStatus = null, taskListId = null, repeatType = 'NONE', repeatInterval = 1, notifyViaEmail = false) {
@@ -3014,38 +3159,66 @@ const db = {
     // ==========================================
     // EMPLOYEE DOCUMENTS UPLOAD
     // ==========================================
-    async fetchEmployeeDocuments(employeeId = null) {
-        if (!supabaseClient) return [];
-        try {
-            let query = supabaseClient
-                .from('employee_documents')
-                .select('id, document_id, employee_id, doc_name, doc_type, owner_name, owner_email, responsible_name, responsible_email, expiration_date, notified_30_days, owner_phone, status, last_notification_status, last_notified_at, last_notification_error, created_at')
-                .order('created_at', { ascending: false });
-            if (employeeId) {
-                query = query.eq('employee_id', employeeId);
+    // Scope metadata at the database boundary. Binary files are fetched only on demand.
+    async fetchDocumentRegister(source, employeeIds) {
+        if (!supabaseClient || (employeeIds !== null && (!Array.isArray(employeeIds) || !employeeIds.length))) return null;
+        const docFields = 'id,document_id,employee_id,doc_name,doc_type,owner_name,owner_email,responsible_name,responsible_email,expiration_date,owner_phone,last_notification_status,last_notified_at,last_notification_error';
+        const configs = {
+            documents: ['employee_documents', docFields, ',employee_document_reviews(id,decision,submitted_by,reviewed_at,reason)'],
+            contracts: ['contracts', 'id,employee_id,end_date,contract_type', ',is_archived'],
+            reminders: ['reminders', 'id,renewal_key,due_date,user_id', '']
+        };
+        if (!Object.hasOwn(configs,source)) return null;
+        const [table,columns,extra] = configs[source];
+        if (source==='reminders' && employeeIds?.length!==1) return null;
+        const read = async extended=>{
+            const result = [];
+            const groups = [];
+            if (employeeIds===null) groups.push(null);
+            else for (let i=0;i<employeeIds.length;i+=75) groups.push(employeeIds.slice(i,i+75));
+            for (const group of groups) {
+                let offset = 0;
+                for (;;) {
+                    let query = supabaseClient.from(table).select(columns+(extended?extra:''),{count:'exact'}).order('id');
+                    if (source==='reminders') query = query.eq('user_id',group[0]).eq('status','pending').not('renewal_key','is',null);
+                    else if (group) query = query.in('employee_id',group);
+                    if (extended && source==='documents') query = query.is('employee_document_reviews.superseded_at',null);
+                    if (extended && source==='contracts') query = query.or('is_archived.is.null,is_archived.eq.false');
+                    const {data,error,count} = await query.range(offset,offset+249);
+                    if (error) throw error;
+                    if (!Array.isArray(data) || !Number.isInteger(count)) return null;
+                    result.push(...data);
+                    offset += data.length;
+                    if (offset===count) break;
+                    if (!data.length || offset>count) return null;
+                }
             }
-            const { data, error } = await query;
-            if (error) throw error;
-            return (Array.isArray(data) ? data.map(applyI18nGetters) : applyI18nGetters(data));
-        } catch (error) {
-            console.error("fetchEmployeeDocuments Error:", error);
-            return [];
+            return result;
+        };
+        try { return await read(true); }
+        catch (error) {
+            // Older installations can still display the register without reviews.
+            if (extra && ['PGRST200','PGRST204','42703','42P01'].includes(error?.code)) {
+                try { return await read(false); } catch { return null; }
+            }
+            return null;
         }
     },
-    async fetchEmployeeDocumentFile(documentId) {
-        if (!supabaseClient) return { success: false, error: new Error('Supabase not initialized') };
+    async reviewEmployeeDocument(documentId,version,decision,reason) {
         try {
-            const { data, error } = await supabaseClient
-                .from('employee_documents')
-                .select('doc_base64, doc_type, doc_name')
-                .eq('id', documentId)
-                .single();
-            if (error) throw error;
-            return { success: true, data };
-        } catch (error) {
-            console.error('fetchEmployeeDocumentFile Error:', error);
-            return { success: false, error };
-        }
+            const {data,error} = await supabaseClient.rpc('review_employee_document',{
+                p_document:documentId,p_version:version,p_decision:decision,p_reason:reason
+            });
+            return !error && data===true;
+        } catch { return false; }
+    },
+    async fetchEmployeeDocumentFile(documentId, employeeId) {
+        if (!supabaseClient || !documentId || !employeeId) return {success:false};
+        try {
+            const {data,error} = await supabaseClient.from('employee_documents')
+                .select('doc_base64,doc_type').eq('id',documentId).eq('employee_id',employeeId).single();
+            return {success:!error && !!data,data};
+        } catch { return {success:false}; }
     },
     async uploadEmployeeDocument(employeeId, documentRecord) {
         if (!supabaseClient) return { success: false };
@@ -3245,23 +3418,25 @@ const db = {
         }
     },
     async fetchNotifications(userIdOrOptions = null) {
-        if (!supabaseClient) return [];
+        const options = userIdOrOptions && typeof userIdOrOptions === 'object' ? userIdOrOptions : {};
+        const unavailable = options.reportFailure ? null : [];
+        if (!supabaseClient) return unavailable;
         try {
             // The backend derives the caller from auth.uid(). Keep accepting
             // the legacy user-id argument for web compatibility, but never
             // send it to Supabase as an authorization input.
-            const options = userIdOrOptions && typeof userIdOrOptions === 'object' ? userIdOrOptions : {};
             const { data, error } = await supabaseClient.rpc('list_my_notifications', {
                 p_limit: options.limit || 20,
                 p_before: options.before || null,
                 p_unread_only: options.unreadOnly === true
             });
             if (error) throw error;
-            const notifications = Array.isArray(data) ? data.map(applyI18nGetters) : [];
-            return Promise.all(notifications.map(async notification => {
+            if (!Array.isArray(data)) return unavailable;
+            const notifications = data.map(applyI18nGetters);
+            return await Promise.all(notifications.map(async notification => {
                 const metadata = notification.metadata && typeof notification.metadata === 'object' ? notification.metadata : {};
                 const attachmentLinks = Array.isArray(metadata.attachment_links) ? metadata.attachment_links : [];
-                const resolvedLinks = attachmentLinks.length
+                const resolvedLinks = attachmentLinks.length && options.resolveAttachments !== false
                     ? await this.resolveStorageReferences(attachmentLinks)
                     : [];
                 return {
@@ -3271,7 +3446,7 @@ const db = {
             }));
         } catch (error) {
             console.error("fetchNotifications Error:", error);
-            return [];
+            return unavailable;
         }
     },
     async createNotification(userId, message, taskId = null) {
@@ -3336,15 +3511,15 @@ const db = {
             return null;
         }
     },
-    async getUnreadNotificationCount() {
-        if (!supabaseClient) return 0;
+    async getUnreadNotificationCount(unavailable = 0) {
+        if (!supabaseClient) return unavailable;
         try {
             const { data, error } = await supabaseClient.rpc('get_my_unread_notification_count');
             if (error) throw error;
-            return Number(data || 0);
+            return data != null && Number.isSafeInteger(Number(data)) && Number(data) >= 0 ? Number(data) : unavailable;
         } catch (error) {
             console.error('getUnreadNotificationCount Error:', error);
-            return 0;
+            return unavailable;
         }
     },
     async deleteNotification(id) {
@@ -3569,22 +3744,24 @@ const db = {
             return { success: false, error };
         }
     },
-    async fetchTodayAttendance(employeeId) {
-        if (!supabaseClient) return null;
+    async fetchTodayAttendance(employeeId, { unavailable = null } = {}) {
+        if (!supabaseClient) return unavailable;
         try {
             const today = getRiyadhDateISO();
             const { data, error } = await supabaseClient
                 .from('attendance')
-                .select('*')
+                .select('id, employee_id, date, clock_in_time, clock_out_time')
                 .eq('employee_id', employeeId)
                 .eq('date', today)
+                .order('clock_out_time', { ascending: false, nullsFirst: true })
+                .order('clock_in_time', { ascending: false })
                 .limit(1)
                 .maybeSingle();
             if (error) throw error;
             return data || null;
         } catch (error) {
             console.error("fetchTodayAttendance Error:", error);
-            return null;
+            return unavailable;
         }
     },
     async fetchAttendanceByEmployee(employeeId) {
@@ -3657,7 +3834,7 @@ const db = {
     },
 
     async clockOut(attendanceId, location, type, overtimeHours, locationDetails = null) {
-        if (!supabaseClient) return { success: false };
+        if (!supabaseClient || !attendanceId || !locationDetails?.employeeId || !locationDetails.clockInTime) return { success: false };
         try {
             const updates = {
                 clock_out_time: new Date().toISOString(),
@@ -3672,12 +3849,19 @@ const db = {
                 updates.order_location_shared_at = locationDetails.capturedAt;
                 updates.order_location_photo_path = locationDetails.photoPath;
             }
-            const { error } = await supabaseClient
+            const { data, error } = await supabaseClient
                 .from('attendance')
                 .update(updates)
-                .eq('id', attendanceId);
+                .eq('id', attendanceId)
+                .eq('employee_id', locationDetails.employeeId)
+                .eq('clock_in_time', locationDetails.clockInTime)
+                .eq('date', getRiyadhDateISO(new Date(updates.clock_out_time)))
+                .is('clock_out_time', null)
+                .select('id, employee_id, date, clock_in_time, clock_out_time, clock_out_type, overtime_hours')
+                .maybeSingle();
             if (error) throw error;
-            return { success: true };
+            if (!data?.clock_out_time) return { success: false, stale: true };
+            return { success: true, data };
         } catch (error) {
             console.error("clockOut Error:", error);
             return { success: false, error };
@@ -3731,10 +3915,18 @@ const db = {
             if (type === 'OUT' && changes.onlyIfOpen) {
                 updateQuery = updateQuery.is('clock_out_time', null);
             }
+            if (changes.originalTime) {
+                updateQuery = updateQuery.eq(type === 'IN' ? 'clock_in_time' : 'clock_out_time', changes.originalTime);
+                const editedColumn = type === 'IN' ? 'clock_in_edited_at' : 'clock_out_edited_at';
+                updateQuery = changes.editedAt ? updateQuery.eq(editedColumn, changes.editedAt) : updateQuery.is(editedColumn, null);
+                if (changes.pairedTime) updateQuery = updateQuery.eq(type === 'IN' ? 'clock_out_time' : 'clock_in_time', changes.pairedTime);
+                else if (type === 'IN') updateQuery = updateQuery.is('clock_out_time', null);
+            }
             const { data, error } = await updateQuery
                 .select()
                 .maybeSingle();
             if (error) throw error;
+            if (!data && changes.originalTime) return { success: false, stale: true };
             if (!data) throw new Error('This employee has already been clocked out.');
             return { success: true, data };
         } catch (error) {
@@ -5196,25 +5388,25 @@ const db = {
         }
     },
     async fetchCommissionTiers() {
-        if (!supabaseClient) return [];
+        if (!supabaseClient) return null;
         try {
             const { data, error } = await supabaseClient.from('commission_tiers').select('*').order('min_target_percentage', { ascending: true });
             if (error) throw error;
             return (data || []).map(applyI18nGetters);
         } catch (error) {
             console.error("fetchCommissionTiers Error:", error);
-            return [];
+            return null;
         }
     },
     async fetchMonthlySales(monthYear) {
-        if (!supabaseClient) return [];
+        if (!supabaseClient) return null;
         try {
             const { data, error } = await supabaseClient.from('monthly_sales').select('*, profiles!inner(full_name, display_name_ar)').eq('month_year', monthYear);
             if (error) throw error;
             return (data || []).map(applyI18nGetters);
         } catch (error) {
             console.error("fetchMonthlySales Error:", error);
-            return [];
+            return null;
         }
     },
     async saveMonthlySales(salesData) {
@@ -5229,12 +5421,12 @@ const db = {
         }
     },
     async fetchAbsences(monthYear) {
-        if (!supabaseClient) return [];
+        if (!supabaseClient) return null;
         try {
             const startDate = `${monthYear}-01`;
             const year = parseInt(monthYear.split('-')[0]);
             const month = parseInt(monthYear.split('-')[1]);
-            const endDate = new Date(year, month, 0).toISOString().split('T')[0];
+            const endDate = new Date(Date.UTC(year, month, 0)).toISOString().split('T')[0];
             
             const { data, error } = await supabaseClient.from('absences').select('*')
                 .gte('date_of_absence', startDate)
@@ -5243,7 +5435,7 @@ const db = {
             return (data || []).map(applyI18nGetters);
         } catch (error) {
             console.error("fetchAbsences Error:", error);
-            return [];
+            return null;
         }
     },
     async saveAbsence(absenceData) {
@@ -5258,14 +5450,14 @@ const db = {
         }
     },
     async fetchEmployeeLoans() {
-        if (!supabaseClient) return [];
+        if (!supabaseClient) return null;
         try {
             const { data, error } = await supabaseClient.from('employee_loans').select('*, profiles!inner(full_name, display_name_ar)').neq('status', 'PAID');
             if (error) throw error;
             return (data || []).map(applyI18nGetters);
         } catch (error) {
             console.error("fetchEmployeeLoans Error:", error);
-            return [];
+            return null;
         }
     },
     async saveEmployeeLoan(loanData) {
@@ -5292,29 +5484,32 @@ const db = {
     },
     
     async fetchReleasedPayslips(monthYear = null, employeeId = null) {
-        if (!supabaseClient) return null;
+        if (!supabaseClient || (!monthYear && !employeeId)) return null;
         try {
-            let query = supabaseClient.from('released_payslips').select('*').order('month_year', { ascending: false }).order('created_at', { ascending: false });
-            if (monthYear) query = query.eq('month_year', monthYear);
-            if (employeeId) query = query.eq('employee_id', employeeId);
-            const { data, error } = await query;
-            if (error) throw error;
-            return data || [];
-        } catch (error) {
-            console.error("fetchReleasedPayslips Error:", error);
-            return null;
-        }
+            const rows = [];
+            for (;;) {
+                let query = supabaseClient.from('released_payslips').select('*', { count: 'exact' })
+                    .order('month_year', { ascending: false }).order('id');
+                if (monthYear) query = query.eq('month_year', monthYear);
+                if (employeeId) query = query.eq('employee_id', employeeId);
+                const { data, error, count } = await query.range(rows.length, rows.length + 499);
+                if (error || !Array.isArray(data) || !Number.isInteger(count)) return null;
+                rows.push(...data);
+                if (rows.length === count) return rows;
+                if (!data.length || rows.length > count) return null;
+            }
+        } catch { return null; }
     },
-    async saveReleasedPayslips(payslipsArray) {
-        if (!supabaseClient) return { success: false };
-        try {
-            const { error } = await supabaseClient.from('released_payslips').insert(payslipsArray);
-            if (error) throw error;
-            return { success: true };
-        } catch (error) {
-            console.error("saveReleasedPayslips Error:", error);
-            return { success: false, error };
-        }
+    async fetchPayrollInputs(month) {
+        const { data, error } = await supabaseClient.rpc('payroll_review_inputs', { p_month: month });
+        if (error || !Array.isArray(data)) throw new Error('Payroll inputs unavailable');
+        return data;
+    },
+    async releaseReviewedPayslips(month, rows) {
+        const { data, error } = await supabaseClient.rpc('release_reviewed_payslips', {
+            p_month: month, p_rows: rows
+        });
+        return !error && data === rows.length;
     },
     async fetchPayrollAdjustments(monthYear) {
         if (!supabaseClient) return [];
@@ -5424,12 +5619,11 @@ const db = {
     async fetchDashboardKpiCounts() {
         if (!supabaseClient) return null;
         try {
-            const now = new Date();
-            const today = [now.getFullYear(), String(now.getMonth() + 1).padStart(2, '0'), String(now.getDate()).padStart(2, '0')].join('-');
+            const today = getRiyadhDateISO();
             const [profilesResult, attendanceResult, tasksResult, requestsResult] = await Promise.all([
                 supabaseClient.from('profiles').select('id', { count: 'exact', head: true }).eq('is_active', true),
                 supabaseClient.from('attendance').select('id', { count: 'exact', head: true }).eq('date', today).is('clock_out_time', null),
-                supabaseClient.from('tasks').select('status'),
+                supabaseClient.from('tasks').select('status').is('archived_at', null),
                 supabaseClient.from('requests').select('status')
             ]);
             const failedResult = [profilesResult, attendanceResult, tasksResult, requestsResult].find(result => result.error);
@@ -5439,7 +5633,7 @@ const db = {
                 clockedInNow: attendanceResult.count || 0,
                 openTasks: (tasksResult.data || []).filter(task => {
                     const status = String(task.status || '').trim().toLowerCase().replace(/[_-]+/g, ' ');
-                    return !['completed', 'approved'].includes(status);
+                    return !['completed', 'approved', 'canceled', 'cancelled'].includes(status);
                 }).length,
                 pendingRequests: (requestsResult.data || []).filter(request => String(request.status || '').toUpperCase().startsWith('PENDING')).length
             };

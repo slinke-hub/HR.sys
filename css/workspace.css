@@ -1,0 +1,109 @@
+/* Keep signed-in controls out of the tab order during startup and login. */
+body.login-screen .app-container :is(.topbar,.sidebar) {display:none!important}
+
+/* Shared HR page rhythm. Dialog and print headings retain their own scale. */
+#viewContainer :is(.people-heading,.shift-heading,.lv-heading,.in-head) .page-title,
+#viewContainer .in-head h1,
+#viewContainer :is(#docCenter,#performanceCenter,#payrollWorkspace,#recruitmentDesk) :is(.pf-head,.dc-head,.rc-head,.pr-head)>div>h2 {
+  font-size:clamp(1.35rem,1.1rem + .7vw,1.75rem);font-weight:700;line-height:1.35;
+  margin:0;color:var(--text-primary);letter-spacing:normal;
+}
+#viewContainer :is(.people-heading,.shift-heading,.lv-heading) .page-subtitle,
+#viewContainer :is(.pf-head,.dc-head,.rc-head,.pr-head)>div>h2+span,.in-head p {
+  display:block;margin:.25rem 0 0;font-size:.9rem;line-height:1.5;color:var(--text-secondary);
+}
+#viewContainer :is(.people-heading,.shift-heading,.lv-heading,.in-head,.pf-head,.dc-head,.rc-head,.pr-head) {
+  row-gap:.9rem;overflow-wrap:anywhere;
+}
+#viewContainer :is(.rc-btn,.pf-btn,.pr-btn,.dc-btn,.lv-actions .btn,.people-tools .btn,.shift-heading .btn) {
+  border-radius:12px;min-height:42px;
+}
+:is(.topbar,#viewContainer) :is(button,a,input,select,[role="button"]):focus-visible {
+  outline:2px solid var(--brand-primary);outline-offset:3px;
+}
+#viewContainer .workspace-loading,.workspace-error {display:grid;justify-items:center;gap:1rem;padding:3rem 1rem;text-align:center}
+#viewContainer .request-row-highlight {outline:2px solid var(--brand-primary);outline-offset:-2px;background:var(--brand-primary-soft)}
+#viewContainer .my-request-status-row {padding-inline:.85rem;border-radius:10px;scroll-margin-block:5rem}
+.topbar .notification-dropdown-wrapper[hidden],#profileNotificationsLink[hidden],.sidebar .sidebar-nav > [data-page-denied] {display:none!important}
+#notificationCenter {max-width:1100px;margin-inline:auto;padding-bottom:calc(5rem + env(safe-area-inset-bottom));color:var(--text-primary)}
+.in-head,.in-head>div:last-child,.in-controls,.in-controls>div,.in-controls label,.in-preview-head,.in-action,.in-meta {
+  display:flex;align-items:center;flex-wrap:wrap;gap:.6rem;
+}
+.in-head,.in-controls,.in-preview-head {justify-content:space-between}
+.in-head {margin-block-end:1.25rem}
+.in-board {background:var(--bg-surface);border:1px solid var(--border-default);border-radius:18px;overflow:clip}
+.in-controls {padding:1rem 1.35rem}
+.in-controls>div {gap:.2rem;background:var(--bg-subtle);border-radius:12px;padding:4px}
+:is(#notificationCenter,#notificationsDropdown) button:is(.in-action,[data-filter]) {
+  border:1px solid transparent;border-radius:10px;background:transparent;min-height:38px;
+  justify-content:center;color:var(--text-secondary);font:inherit;font-weight:600;font-size:.875rem;
+  padding:.5rem .85rem;cursor:pointer;line-height:1.4;
+}
+#notificationCenter .in-head button {min-height:42px;background:var(--bg-surface);border-color:var(--border-default)}
+#notificationCenter #inAll {background:var(--action-primary-bg);border-color:transparent}
+#notificationCenter #inAll,#notificationCenter #inAll svg {color:var(--action-primary-text)!important}
+#notificationCenter button:disabled {opacity:.6;cursor:default}
+#notificationCenter [data-filter][aria-pressed="true"] {
+  background:var(--bg-surface);color:var(--brand-primary);box-shadow:0 1px 4px #0b254222;
+}
+.in-controls label {flex:0 1 340px;min-width:0;gap:10px;flex-wrap:nowrap;background:var(--bg-surface);border:1px solid var(--border-default);
+  border-radius:12px;padding-inline:12px;color:var(--text-secondary);margin:0}
+.in-controls label:focus-within {border-color:var(--brand-primary);box-shadow:0 0 0 2px var(--brand-primary-soft)}
+#notificationCenter #inSearch {background:transparent!important;box-shadow:none!important;border:0!important;outline:none;min-width:0;
+  width:100%;max-width:100%;font:inherit;font-size:1rem;line-height:1.5;padding:.6rem 0;margin:0;color:var(--text-primary)}
+:is(#notificationCenter,#notificationsDropdown) :is(.in-action,.in-glyph,label) svg {width:17px;height:17px;flex:none}
+#inList h2 {font-size:.82rem;margin:0;padding:.58rem 1.35rem;background:var(--bg-subtle);color:var(--text-secondary);font-weight:650}
+.in-row {display:flex;align-items:flex-start;gap:1rem;padding:1.15rem 1.35rem;overflow-wrap:anywhere;line-height:1.5}
+.in-row+.in-row {border-block-start:1px solid var(--border-subtle)}
+.in-glyph {display:grid;place-items:center;flex:none;width:42px;height:42px;border-radius:14px;
+  background:var(--bg-subtle);color:var(--text-secondary)}
+.in-new .in-glyph {background:var(--brand-primary-soft);color:var(--brand-primary)}
+.in-body {flex:1;min-width:0}
+.in-meta {font-size:.81rem;font-weight:550;color:var(--text-secondary);margin-block-end:3px;gap:.7rem}
+.in-meta time {margin-inline-start:auto;font-weight:400;font-variant-numeric:tabular-nums}
+.in-dot {display:inline-flex;align-items:center;gap:5px;color:var(--brand-primary);font-weight:650}
+.in-dot::before {content:"";height:7px;width:7px;background:var(--brand-primary);border-radius:50%}
+#headerNotificationsButton .notification-badge {background:#b42318!important;color:white!important;-webkit-text-fill-color:white}
+:is(#notificationCenter,#notificationsDropdown) .in-row :is(.notification-title-button,.user-generated-content) {
+  display:block;font-weight:520;color:var(--text-primary);font-size:.98rem;line-height:1.5;overflow-wrap:anywhere;max-width:100%;
+  white-space:normal!important;min-width:0;width:fit-content;height:auto;text-align:start;
+}
+:is(#notificationCenter,#notificationsDropdown) .in-new :is(.notification-title-button,.user-generated-content) {font-weight:700}
+:is(#notificationCenter,#notificationsDropdown) .notification-title-button:hover {text-decoration:underline}
+:is(#notificationCenter,#notificationsDropdown) .in-row button[data-in-action="read"] {
+  flex:none;width:38px;padding:0;border-color:var(--border-default);color:var(--brand-primary);
+}
+:is(#notificationCenter,#notificationsDropdown) button.in-action:enabled:hover {background:var(--brand-primary-soft);color:var(--brand-primary)}
+.in-row .notification-details {margin:.45rem 0 0;max-width:44rem;font-size:.87rem}
+.in-row .notification-comment {background:var(--bg-subtle);border:0;border-inline-start:3px solid var(--border-default)}
+.in-row .notification-attachments :is(button,a) {max-width:100%;overflow-wrap:anywhere;white-space:normal}
+.in-empty {padding:2rem 1rem;display:grid;text-align:center;justify-items:center;gap:.65rem;color:var(--text-secondary)}
+#notificationsDropdown {border-radius:16px;overscroll-behavior:contain;scroll-padding-block-start:64px;padding:0}
+.in-preview-head {position:sticky;top:0;z-index:1;padding:.65rem 1rem;border-block-end:1px solid var(--border-default);background:var(--bg-surface)}
+#notificationsDropdown .in-preview-head button {color:var(--brand-primary);padding-inline:.4rem}
+#notificationsDropdown .in-row {gap:.65rem;padding:.9rem}
+#notificationsDropdown .in-glyph {display:none}
+#notificationsDropdown .in-body .notification-title-button,#notificationsDropdown .in-body .user-generated-content {font-size:.89rem}
+#notificationsDropdown .in-meta {font-size:.77rem;gap:.5rem}
+#notificationsDropdown .notification-comment {font-size:.8rem}
+@media(max-width:760px) {
+  .in-controls {padding:.85rem;align-items:stretch}
+  .in-controls label,.in-controls>div {flex:1 1 100%}
+  .in-controls button {flex:1}
+  .in-head>div:last-child {width:100%}
+  .in-head .in-action {padding-inline:.55rem;flex:auto}
+  .in-row {padding:.95rem;gap:.55rem}
+  .in-glyph {display:none}
+  #inList h2 {padding-inline:1rem}
+  #notificationCenter .in-meta {font-size:.78rem;gap:.45rem}
+  #viewContainer :is(#docCenter,#performanceCenter,#payrollWorkspace,#recruitmentDesk,#myRequests,#leaveWorkspace,#attendanceWorkspace,.people-directory) :is(input:not([type="checkbox"]),select,textarea) {font-size:16px}
+}
+@media(max-width:600px) {
+  body .sidebar .sidebar-nav {grid-template-columns:none!important;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr)}
+  body .sidebar .sidebar-nav>.nav-item {padding-inline:2px!important;gap:4px!important;min-width:0}
+  body .sidebar .sidebar-nav>.nav-item[data-short]>span {font-size:0!important;line-height:1!important;display:block;white-space:nowrap!important}
+  body .sidebar .sidebar-nav>.nav-item[data-short]>span::after {content:attr(data-short);font-size:11px;line-height:1.4}
+}
+@media(prefers-reduced-motion:reduce) {
+  .view-container .fade-in-up,.sidebar-nav .nav-item,.notifications-dropdown,.in-action {animation:none!important;transition:none!important}
+}

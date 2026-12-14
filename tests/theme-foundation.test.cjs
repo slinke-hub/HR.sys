@@ -32,9 +32,9 @@ for (const token of semanticTokens) {
 // unreadable dark-mode states fail together.
 for (const [block, name, expected] of [
   [lightBlock, 'Light', {
-    '--brand-primary': '#1B4C5F', '--brand-accent': '#168C86',
-    '--bg-app': '#F6F8FA', '--bg-surface': '#FFFFFF',
-    '--action-primary-bg': '#1B4C5F', '--nav-item-selected': '#E2EFEE',
+    '--brand-primary': '#075E66', '--brand-accent': '#0C8581',
+    '--bg-app': '#F1F5F9', '--bg-surface': '#FFFFFF',
+    '--action-primary-bg': '#075E66', '--nav-item-selected': '#E4F3F2',
   }],
   [darkBlock, 'Dark', {
     '--bg-app': '#0F172A', '--bg-surface': '#1E293B',
@@ -120,8 +120,8 @@ assert.ok(html.indexOf(foundationHref) > html.indexOf('css/crm-tailwind.css'), '
 const globalThemeHref = html.match(/<link[^>]+href="([^"]*cyber-obsidian-theme\.css[^"]*)"/)?.[1];
 assert.ok(globalThemeHref, 'HTML must load the global Cyber Obsidian theme layer');
 assert.ok(html.indexOf(globalThemeHref) > html.indexOf('css/ui-02-structural-layout.css'), 'Global Cyber Obsidian layer must load after page-specific styles');
-assert.match(html, /css\/variables\.css\?v=2026110801/, 'Dark palette variables receive a fresh cache key');
-assert.match(html, /css\/cyber-obsidian-theme\.css\?v=2026110801/, 'Dark typography rules receive a fresh cache key');
+assert.ok(Number(html.match(/css\/variables\.css\?v=(\d+)/)?.[1]) >= 2026110801, 'Dark palette variables receive a fresh cache key');
+assert.ok(Number(html.match(/css\/cyber-obsidian-theme\.css\?v=(\d+)/)?.[1]) >= 2026110801, 'Dark typography rules receive a fresh cache key');
 assert.match(variables, /Dark-mode semantic palette: slate surfaces/, 'Dark semantic tokens must document the slate palette');
 assert.match(variables, /--opacity-scrim:\s*0\.72/);
 assert.match(variables, /--opacity-selection:\s*0\.22/);

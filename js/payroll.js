@@ -1,768 +1,487 @@
-/* global currentUser, currentUserRole, currentUserProfile, showToast, XLSX */
-/* exported renderPayrollModule, openPayrollLogSalesModal, submitPayrollLogSales */
-// payroll.js
-// Holds logic for Payroll Manager
-
-async function renderPayrollModule() {
-    if (!currentUser) return '';
-    const isAdmin = currentUserRole === 'ADMIN' || 
-                    (currentUserProfile && /accountant manager|finance manager/i.test(currentUserProfile.job_title || ''));
-
-    if (!isAdmin) {
-        // Employee View
-        return await renderEmployeePayroll();
-    }
-
-    // Admin / HR Manager View
-    return `
-        <div class="page-header fade-in-up">
-            <div>
-                <h2>${t('nav_payroll') || 'Payroll Manager'} <span class="badge" style="background: var(--color-primary-light); color: var(--color-primary);">BETA</span></h2>
-                <p class="subtitle">Manage commissions, attendance, loans, and generate payslips.</p>
-            </div>
-            <div class="header-actions">
-                <input type="file" id="bulkPayslipUpload" accept=".xlsx, .xls" style="display: none;" onchange="handleBulkPayslipUpload(event)">
-                <button class="btn btn-secondary" onclick="downloadPayrollTemplate()"><i data-lucide="download"></i> Excel Template</button>
-                <button class="btn btn-secondary" onclick="document.getElementById('bulkPayslipUpload').click()"><i data-lucide="upload"></i> Upload Excel</button>
-                <button class="btn btn-secondary" onclick="window.print()"><i data-lucide="printer"></i> Print</button>
-                <button class="btn btn-secondary" onclick="generateAllPayslips()" title="Requires configured commission targets and verified overtime calculations"><i data-lucide="calculator"></i> Automatic generation unavailable</button>
-            </div>
-        </div>
-        
-        <div style="display:flex;gap:.5rem;margin-bottom:2rem;flex-wrap:wrap;">
-            <button class="btn btn-primary" data-payroll-tab="dashboard" onclick="switchPayrollTab('dashboard')"><span data-i18n="btn_payroll_dashboard">${t('btn_payroll_dashboard') || 'Dashboard'}</span></button>
-            <button class="btn btn-secondary" data-payroll-tab="attendance" onclick="switchPayrollTab('attendance')"><span data-i18n="btn_payroll_attendance">${t('btn_payroll_attendance') || 'Attendance & Overtime'}</span></button>
-            <button class="btn btn-secondary" data-payroll-tab="commissions" onclick="switchPayrollTab('commissions')"><span data-i18n="btn_payroll_commissions">${t('btn_payroll_commissions') || 'Sales & Commissions'}</span></button>
-            <button class="btn btn-secondary" data-payroll-tab="loans" onclick="switchPayrollTab('loans')"><span data-i18n="btn_payroll_loans">${t('btn_payroll_loans') || 'Loans & Adjustments'}</span></button>
-            <button class="btn btn-secondary" data-payroll-tab="settings" onclick="switchPayrollTab('settings')"><span data-i18n="btn_payroll_settings">${t('btn_payroll_settings') || 'Settings'}</span></button>
-            <button class="btn btn-secondary" data-payroll-tab="eos" onclick="switchPayrollTab('eos')" style="background-color: #fee2e2; color: #991b1b; border-color: #fca5a5;"><span data-i18n="btn_payroll_eos">${t('btn_payroll_eos') || 'EOS Calculator'}</span></button>
-        </div>
-
-        <div id="payroll-tab-content">
-            <!-- Content loaded dynamically based on tab -->
-            ${await renderPayrollDashboardTab()}
-        </div>
-    `;
-}
-
-window.currentPayrollTab = 'dashboard';
-
-window.switchPayrollTab = async function(tabId) {
-    document.querySelectorAll('[data-payroll-tab]').forEach(btn => {
-        btn.classList.toggle('btn-primary', btn.dataset.payrollTab === tabId);
-        btn.classList.toggle('btn-secondary', btn.dataset.payrollTab !== tabId);
+// A review is held only in memory for the current authenticated view.
+const payroll = (() => {
+    const L = (en, ar) => currentLang === 'ar' ? ar : en;
+    const $ = id => document.getElementById(id);
+    const safe = value => escapeHTML(String(value ?? '—'));
+    const validMonth = value => /^[1-9]\d{3}-(0[1-9]|1[0-2])$/.test(value);
+    const labels = () => ({
+        base_salary: L('Base salary','الراتب الأساسي'),
+        housing_allowance: L('Housing','بدل السكن'),
+        transportation_allowance: L('Transport','بدل النقل'),
+        other_allowances: L('Other allowances','بدلات أخرى'),
+        commission: L('Commission','العمولة'),
+        overtime_pay: L('Overtime pay','أجر العمل الإضافي'),
+        deductions: L('Deductions','الاستقطاعات'),
+        net_pay: L('Net pay','صافي الراتب')
     });
-    
-    window.currentPayrollTab = tabId;
-    const contentDiv = document.getElementById('payroll-tab-content');
-    contentDiv.innerHTML = '<div class="loading"><div class="spinner"></div></div>';
-    
-    let html = '';
-    switch(tabId) {
-        case 'dashboard': html = await renderPayrollDashboardTab(); break;
-        case 'attendance': html = await renderAttendanceTab(); break;
-        case 'commissions': html = await renderCommissionsTab(); break;
-        case 'loans': html = await renderLoansTab(); break;
-        case 'settings': html = await renderPayrollSettingsTab(); break;
-        case 'eos': html = await renderEOSTab(); break;
-    }
-    
-    contentDiv.innerHTML = html;
-    lucide.createIcons();
-};
-
-async function renderPayrollDashboardTab() {
-    // Current Month Year
-    const today = new Date();
-    const currentMonth = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}`;
-    
-    return `
-        <div class="card fade-in-up">
-            <h3>Payroll Overview - ${currentMonth}</h3>
-            <p>Run calculations for all active employees.</p>
-            <div class="data-table-container">
-                <table class="data-table">
-                    <thead>
-                        <tr>
-                            <th>Employee</th>
-                            <th>Base Salary</th>
-                            <th>OT/Commissions</th>
-                            <th>Deductions (Loans/Abs)</th>
-                            <th>Net Pay</th>
-                            <th>Status</th>
-                            <th>Action</th>
-                        </tr>
-                    </thead>
-                    <tbody id="payroll-dashboard-tbody">
-                        <tr><td colspan="7" style="text-align: center;">Click "Generate Payslips" to calculate for this month.</td></tr>
-                    </tbody>
-                </table>
-            </div>
-        </div>
-    `;
-}
-
-window.generateAllPayslips = async function() {
-    showToast('Automatic payslip generation is unavailable because sales targets and verified overtime calculations are not configured. Use the reviewed payroll spreadsheet upload.', 'error');
-};
-
-/* Legacy payroll calculation removed: it used a fixed sample target and zeroed
-   overtime, then reported success despite not checking persistence. */
-
-
-window.printPayslip = function(empName, base, comm, ot, abs, loan, net) {
-    const today = new Date().toLocaleDateString();
-    const printWindow = window.open('', '_blank');
-    printWindow.document.write(`
-        <html>
-        <head>
-            <title>Payslip - ${empName}</title>
-            <style>
-                body { font-family: Arial, sans-serif; padding: 2rem; color: #333; }
-                .header { text-align: center; margin-bottom: 2rem; border-bottom: 2px solid #333; padding-bottom: 1rem; }
-                .details { width: 100%; border-collapse: collapse; margin-bottom: 2rem; }
-                .details th, .details td { border: 1px solid #ddd; padding: 8px; text-align: left; }
-                .details th { background-color: #f4f4f4; }
-                .totals { font-size: 1.2rem; font-weight: bold; text-align: right; }
-            </style>
-        </head>
-        <body>
-            <div class="header">
-                <h2>PAYSLIP</h2>
-                <p>Employee: <strong>${empName}</strong> | Date: ${today}</p>
-            </div>
-            <table class="details">
-                <tr><th>Earnings</th><th>Amount (SAR)</th></tr>
-                <tr><td>Base Salary</td><td>${base.toFixed(2)}</td></tr>
-                <tr><td>Commissions</td><td>${comm.toFixed(2)}</td></tr>
-                <tr><td>Overtime</td><td>${ot.toFixed(2)}</td></tr>
-                <tr><th>Deductions</th><th>Amount (SAR)</th></tr>
-                <tr><td>Absences</td><td>${abs.toFixed(2)}</td></tr>
-                <tr><td>Loans</td><td>${loan.toFixed(2)}</td></tr>
-            </table>
-            <div class="totals">
-                Net Pay: ${net.toFixed(2)} SAR
-            </div>
-            <script>
-                window.onload = function() { window.print(); window.close(); }
-            </script>
-        </body>
-        </html>
-    `);
-    printWindow.document.close();
-};
-
-async function renderAttendanceTab() {
-    const today = new Date();
-    const currentMonth = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}`;
-    const absences = await db.fetchAbsences(currentMonth) || [];
-    
-    return `
-        <div class="card fade-in-up">
-            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1rem;">
-                <h3>Attendance & Absences Ledger</h3>
-                <button class="btn btn-primary" onclick="openPayrollLogAbsenceModal()"><i data-lucide="plus"></i> <span data-i18n="btn_payroll_log_absence">${t('btn_payroll_log_absence') || 'Log Absence'}</span></button>
-            </div>
-            <p>Track unexcused absences for deductions.</p>
-            
-            <table class="data-table">
-                <thead>
-                    <tr>
-                        <th>Employee ID</th>
-                        <th>Date of Absence</th>
-                        <th>Type</th>
-                    </tr>
-                </thead>
-                <tbody>
-                    ${absences.length === 0 ? `<tr><td colspan="3" style="text-align:center;">No absences logged this month.</td></tr>` : absences.map(a => `
-                        <tr>
-                            <td>${a.employee_id}</td>
-                            <td>${a.date_of_absence}</td>
-                            <td>${a.is_excused ? '<span class="status-badge success">Excused</span>' : '<span class="status-badge error">Unexcused</span>'}</td>
-                        </tr>
-                    `).join('')}
-                </tbody>
-            </table>
-        </div>
-    `;
-}
-
-async function renderCommissionsTab() {
-    const tiers = await db.fetchCommissionTiers();
-    const currentMonth = new Date().toISOString().substring(0, 7);
-    const sales = await db.fetchMonthlySales(currentMonth) || [];
-    
-    return `
-        <div class="grid-2">
-            <div class="card fade-in-up">
-                <h3>Commission Tiers</h3>
-                <table class="data-table">
-                    <thead>
-                        <tr>
-                            <th>Min Target %</th>
-                            <th>Max Target %</th>
-                            <th>Commission %</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        ${tiers.map(t => `
-                            <tr>
-                                <td>${t.min_target_percentage}%</td>
-                                <td>${t.max_target_percentage ? t.max_target_percentage + '%' : 'Infinity'}</td>
-                                <td>${t.commission_percentage}%</td>
-                            </tr>
-                        `).join('')}
-                    </tbody>
-                </table>
-            </div>
-            
-            <div class="card fade-in-up">
-                <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1rem;">
-                    <h3>Monthly Sales Tracker (${currentMonth})</h3>
-                    <button class="btn btn-primary" onclick="openPayrollLogSalesModal()"><i data-lucide="plus"></i> <span data-i18n="btn_payroll_log_sales">${t('btn_payroll_log_sales') || 'Log Sales'}</span></button>
-                </div>
-                <table class="data-table">
-                    <thead>
-                        <tr>
-                            <th>Employee</th>
-                            <th>Actual Sales</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        ${sales.length === 0 ? `<tr><td colspan="2" style="text-align:center;">No sales logged.</td></tr>` : sales.map(s => `
-                            <tr>
-                                <td>${s.profiles?.full_name || s.employee_id}</td>
-                                <td>${s.actual_sales_amount} SAR</td>
-                            </tr>
-                        `).join('')}
-                    </tbody>
-                </table>
-            </div>
-        </div>
-    `;
-}
-
-async function renderLoansTab() {
-    const loans = await db.fetchEmployeeLoans() || [];
-    return `
-        <div class="card fade-in-up">
-            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1rem;">
-                <h3>Active Employee Loans</h3>
-                <button class="btn btn-primary" onclick="openPayrollNewLoanModal()"><i data-lucide="plus"></i> <span data-i18n="btn_payroll_new_loan">${t('btn_payroll_new_loan') || 'New Loan'}</span></button>
-            </div>
-            <table class="data-table">
-                <thead>
-                    <tr>
-                        <th>Employee</th>
-                        <th>Requested</th>
-                        <th>Remaining</th>
-                        <th>Monthly Installment</th>
-                        <th>Status</th>
-                    </tr>
-                </thead>
-                <tbody>
-                    ${loans.length === 0 ? `<tr><td colspan="5" style="text-align:center;">No active loans.</td></tr>` : loans.map(l => `
-                        <tr>
-                            <td>${l.profiles?.full_name || l.employee_id}</td>
-                            <td>${l.requested_amount} SAR</td>
-                            <td>${l.remaining_balance} SAR</td>
-                            <td>${l.monthly_installment} SAR</td>
-                            <td><span class="status-badge ${l.status === 'APPROVED' ? 'success' : 'info'}">${l.status}</span></td>
-                        </tr>
-                    `).join('')}
-                </tbody>
-            </table>
-        </div>
-    `;
-}
-
-async function renderPayrollSettingsTab() {
-    const settings = await db.fetchPayrollSettings();
-    if (!settings) return `<div class="card" role="status"><h3>Payroll settings unavailable</h3><p>Settings could not be loaded. Refresh and try again.</p></div>`;
-    return `
-        <div class="card fade-in-up">
-            <h3>HR Payroll Settings</h3>
-            <div class="form-group" style="margin-top: 1.5rem;">
-                <label style="display: flex; align-items: center; gap: 0.5rem; cursor: pointer;">
-                    <input type="checkbox" id="ot-toggle" ${settings.is_overtime_enabled ? 'checked' : ''} onchange="toggleOvertime(this.checked)" style="width: 1.2rem; height: 1.2rem;">
-                    <strong>Enable Overtime Calculations System-wide</strong>
-                </label>
-                <p style="font-size: 0.85rem; color: var(--color-text-secondary); margin-top: 0.5rem;">
-                    If disabled, overtime inputs will be hidden and not calculated in payslips.
-                </p>
-            </div>
-        </div>
-    `;
-}
-
-window.toggleOvertime = async function(isChecked) {
-    if (!await db.fetchPayrollSettings()) {
-        showToast('Payroll settings could not be loaded. The overtime setting was not changed.', 'error');
-        return;
-    }
-    const res = await db.updatePayrollSettings({ is_overtime_enabled: isChecked });
-    if(res.success) {
-        showToast(`Overtime calculations ${isChecked ? 'enabled' : 'disabled'}.`, 'success');
-    } else {
-        showToast('Failed to update settings.', 'error');
-    }
-};
-
-async function renderEOSTab() {
-    return `
-        <div class="card fade-in-up">
-            <h3>End-of-Service (EOS) Calculator</h3>
-            <p style="margin-bottom: 1.5rem; color: var(--color-text-secondary);">Calculates gratuity based on Saudi Labor Law.</p>
-            
-            <div class="grid-2">
-                <div class="form-group">
-                    <label>Hire Date</label>
-                    <input type="date" id="eos-hire-date" class="form-input">
-                </div>
-                <div class="form-group">
-                    <label>Final Date</label>
-                    <input type="date" id="eos-final-date" class="form-input">
-                </div>
-                <div class="form-group">
-                    <label>Base Salary (SAR)</label>
-                    <input type="number" id="eos-base-salary" class="form-input" min="0" step="0.01" placeholder="Enter the employee's actual basic salary">
-                </div>
-                <div class="form-group">
-                    <label>Termination Reason</label>
-                    <select id="eos-reason" class="form-input">
-                        <option value="resignation">Resignation</option>
-                        <option value="termination">Termination (Employer)</option>
-                    </select>
-                </div>
-            </div>
-            <button class="btn btn-primary" onclick="calculateAndShowEOS()" style="margin-top: 1rem;"><span data-i18n="btn_payroll_calculate_eos">${t('btn_payroll_calculate_eos') || 'Calculate EOS'}</span></button>
-            
-            <div id="eos-result" style="margin-top: 2rem; padding: 1.5rem; background: var(--color-bg-alt); border-radius: 8px; display: none;">
-                <!-- Results shown here -->
-            </div>
-        </div>
-    `;
-}
-
-window.calculateAndShowEOS = function() {
-    const hireDateStr = document.getElementById('eos-hire-date').value;
-    const finalDateStr = document.getElementById('eos-final-date').value;
-    const baseSalary = parseFloat(document.getElementById('eos-base-salary').value);
-    const reason = document.getElementById('eos-reason').value;
-    
-    if(!hireDateStr || !finalDateStr || isNaN(baseSalary)) {
-        window.showAppMessageModal("Please fill all fields.");
-        return;
-    }
-    
-    const hireDate = new Date(hireDateStr);
-    const finalDate = new Date(finalDateStr);
-    const diffTime = Math.abs(finalDate - hireDate);
-    const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
-    const yearsOfService = diffDays / 365.25;
-    
-    let eosAmount = 0;
-    
-    // Basic Saudi Labor Law calculation
-    // Half month wage for first 5 years, full month for years beyond 5.
-    let fullAward = 0;
-    if(yearsOfService <= 5) {
-        fullAward = yearsOfService * (baseSalary / 2);
-    } else {
-        fullAward = (5 * (baseSalary / 2)) + ((yearsOfService - 5) * baseSalary);
-    }
-    
-    if (reason === 'resignation') {
-        if (yearsOfService < 2) {
-            eosAmount = 0;
-        } else if (yearsOfService >= 2 && yearsOfService < 5) {
-            eosAmount = fullAward * 0.3333; // One third
-        } else if (yearsOfService >= 5 && yearsOfService < 10) {
-            eosAmount = fullAward * 0.6667; // Two thirds
-        } else {
-            eosAmount = fullAward; // Full
-        }
-    } else {
-        // Employer termination or contract end
-        eosAmount = fullAward;
-    }
-    
-    const resDiv = document.getElementById('eos-result');
-    resDiv.style.display = 'block';
-    resDiv.innerHTML = `
-        <h4 style="margin-bottom: 0.5rem;">EOS Calculation Result</h4>
-        <p><strong>Years of Service:</strong> ${yearsOfService.toFixed(2)} years</p>
-        <p><strong>Calculated Gratuity:</strong> <span style="color: var(--color-primary); font-size: 1.25rem; font-weight: bold;">${eosAmount.toFixed(2)} SAR</span></p>
-        <p style="font-size: 0.85rem; color: var(--color-text-secondary); margin-top: 1rem;">Note: Any outstanding loans should be deducted from this final settlement amount.</p>
-    `;
-};
-
-// Original employee payroll view
-async function renderEmployeePayroll() {
-    const payslips = currentUser?.id ? await db.fetchReleasedPayslips(null, currentUser.id) : null;
-    let rowsHTML;
-    if (payslips === null) {
-        rowsHTML = `<tr><td colspan="4" style="text-align:center;color:var(--color-danger);padding:2rem;">Unable to load your payslips. Please try again later.</td></tr>`;
-    } else if (!payslips.length) {
-        rowsHTML = `<tr><td colspan="4" style="text-align:center;color:var(--color-text-secondary);padding:2rem;">No released payslips are available.</td></tr>`;
-    } else {
-        rowsHTML = payslips.map(payslip => `
-            <tr>
-                <td>${escapeHTML(String(payslip.month_year || '—'))}</td>
-                <td>${Number(payslip.net_pay || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} SAR</td>
-                <td><span class="status-badge success">${escapeHTML(String(payslip.status || 'Released'))}</span></td>
-                <td>${payslip.file_url ? `<a class="btn btn-secondary btn-sm" href="${escapeHTML(payslip.file_url)}" target="_blank" rel="noopener">View</a>` : '—'}</td>
-            </tr>
-        `).join('');
-    }
-    
-    return `
-        <div class="page-header fade-in-up">
-            <div>
-                <h2>${t('nav_payroll') || 'My Payroll'}</h2>
-                <p class="subtitle">View your monthly payslips and history.</p>
-            </div>
-        </div>
-        <div class="card fade-in-up">
-            <div class="data-table-container">
-                <table class="data-table">
-                    <thead>
-                        <tr>
-                            <th>Month</th>
-                            <th>Net Pay</th>
-                            <th>Status</th>
-                            <th>Action</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        ${rowsHTML}
-                    </tbody>
-                </table>
-            </div>
-        </div>
-    `;
-}
-
-
-// -- LOG SALES MODAL FUNCTIONS --
-async function openPayrollLogSalesModal() {
-    const modal = document.getElementById('payrollLogSalesModal');
-    if (!modal) return;
-    
-    // Set default month to currently viewed month
-    const monthInput = document.getElementById('payrollMonth');
-    let currentMonthStr = '';
-    if (monthInput && monthInput.value) {
-        currentMonthStr = monthInput.value;
-    } else {
-        const today = new Date();
-        currentMonthStr = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}`;
-    }
-    document.getElementById('payrollSalesMonthYear').value = currentMonthStr;
-    document.getElementById('payrollSalesAmount').value = '';
-    
-    // Populate employees dropdown
-    const select = document.getElementById('payrollSalesEmployeeId');
-    select.innerHTML = '<option value="">Select Employee...</option>';
-    
-    try {
-        const employees = await db.fetchAllEmployees();
-        employees.forEach(emp => {
-            const opt = document.createElement('option');
-            opt.value = emp.id;
-            opt.textContent = emp.full_name + (emp.display_name_ar ? ` - ${emp.display_name_ar}` : '');
-            select.appendChild(opt);
-        });
-    } catch(e) {
-        console.error(e);
-    }
-    
-    modal.style.display = 'flex';
-    if (window.lucide) {
-        lucide.createIcons();
-    }
-}
-
-function closePayrollLogSalesModal() {
-    const modal = document.getElementById('payrollLogSalesModal');
-    if (modal) modal.style.display = 'none';
-}
-
-async function submitPayrollLogSales(e) {
-    e.preventDefault();
-    const btn = document.getElementById('payrollSalesSubmitBtn');
-    btn.disabled = true;
-    btn.textContent = 'Saving...';
-    
-    try {
-        const payload = {
-            employee_id: document.getElementById('payrollSalesEmployeeId').value,
-            month_year: document.getElementById('payrollSalesMonthYear').value,
-            actual_sales_amount: parseFloat(document.getElementById('payrollSalesAmount').value)
-        };
-        
-        const res = await db.saveMonthlySales(payload);
-        if (res.success) {
-            showToast('Sales logged successfully!', 'success');
-            closePayrollLogSalesModal();
-            // Refresh payroll UI
-            if (window.currentPayrollTab === 'commissions') {
-                window.switchPayrollTab('commissions');
-            } else if (typeof renderView === 'function') {
-                renderView('payroll');
-            }
-        } else {
-            showToast('Error saving sales.', 'error');
-            console.error(res.error);
-        }
-    } catch(err) {
-        showToast('Error: ' + err.message, 'error');
-    } finally {
-        btn.disabled = false;
-        btn.textContent = 'Save Sales';
-    }
-}
-
-
-// -- LOG ABSENCE MODAL FUNCTIONS --
-window.openPayrollLogAbsenceModal = async function() {
-    const modal = document.getElementById('payrollLogAbsenceModal');
-    if (!modal) return;
-    
-    document.getElementById('payrollAbsenceDate').value = new Date().toISOString().split('T')[0];
-    document.getElementById('payrollAbsenceIsExcused').checked = false;
-    
-    const select = document.getElementById('payrollAbsenceEmployeeId');
-    select.innerHTML = '<option value="">Select Employee...</option>';
-    
-    try {
-        const employees = await db.fetchAllEmployees();
-        employees.forEach(emp => {
-            const opt = document.createElement('option');
-            opt.value = emp.id;
-            opt.textContent = emp.full_name + (emp.display_name_ar ? ` - ${emp.display_name_ar}` : '');
-            select.appendChild(opt);
-        });
-    } catch (e) {
-        console.error('Error fetching employees:', e);
-    }
-    
-    modal.classList.add('active', 'show');
-    lucide.createIcons();
-};
-
-window.submitPayrollLogAbsence = async function(e) {
-    e.preventDefault();
-    const btn = e.target.querySelector('button[type="submit"]');
-    const originalText = btn.innerHTML;
-    btn.innerHTML = 'Saving...';
-    btn.disabled = true;
-    
-    const employee_id = document.getElementById('payrollAbsenceEmployeeId').value;
-    const date_of_absence = document.getElementById('payrollAbsenceDate').value;
-    const is_excused = document.getElementById('payrollAbsenceIsExcused').checked;
-    
-    const res = await db.saveAbsence({ employee_id, date_of_absence, is_excused });
-    
-    btn.innerHTML = originalText;
-    btn.disabled = false;
-    
-    if (res.success) {
-        showToast('Absence logged successfully', 'success');
-        document.getElementById('payrollLogAbsenceModal').classList.remove('active', 'show');
-        if (window.currentPayrollTab === 'attendance') {
-            window.switchPayrollTab('attendance');
-        }
-    } else {
-        showToast(res.error?.message || 'Error logging absence', 'danger');
-    }
-};
-
-// -- NEW LOAN MODAL FUNCTIONS --
-window.openPayrollNewLoanModal = async function() {
-    const modal = document.getElementById('payrollNewLoanModal');
-    if (!modal) return;
-    
-    document.getElementById('payrollLoanAmount').value = '';
-    document.getElementById('payrollLoanInstallment').value = '';
-    
-    const select = document.getElementById('payrollLoanEmployeeId');
-    select.innerHTML = '<option value="">Select Employee...</option>';
-    
-    try {
-        const employees = await db.fetchAllEmployees();
-        employees.forEach(emp => {
-            const opt = document.createElement('option');
-            opt.value = emp.id;
-            opt.textContent = emp.full_name + (emp.display_name_ar ? ` - ${emp.display_name_ar}` : '');
-            select.appendChild(opt);
-        });
-    } catch (e) {
-        console.error('Error fetching employees:', e);
-    }
-    
-    modal.classList.add('active', 'show');
-    lucide.createIcons();
-};
-
-window.submitPayrollNewLoan = async function(e) {
-    e.preventDefault();
-    const btn = e.target.querySelector('button[type="submit"]');
-    const originalText = btn.innerHTML;
-    btn.innerHTML = 'Saving...';
-    btn.disabled = true;
-    
-    const employee_id = document.getElementById('payrollLoanEmployeeId').value;
-    const requested_amount = parseFloat(document.getElementById('payrollLoanAmount').value);
-    const monthly_installment = parseFloat(document.getElementById('payrollLoanInstallment').value);
-    
-    const res = await db.saveEmployeeLoan({
-        employee_id,
-        requested_amount,
-        monthly_installment,
-        remaining_balance: requested_amount,
-        status: 'APPROVED'
+    const hoursLabel = () => L('Recorded overtime (h)','ساعات العمل الإضافي المسجلة');
+    const grossLabel = () => L('Gross pay','إجمالي الأجر');
+    const nameLabel = () => L('Employee','الموظف');
+    const periodLabel = () => L('Pay period','شهر الراتب');
+    const tabs = () => ({
+        dashboard: L('Payslips','مسيرات الرواتب'), attendance: L('Absences','الغياب'),
+        commissions: L('Commissions','العمولات'), loans: L('Loans','القروض'),
+        eos: L('End of service','نهاية الخدمة'), settings: L('Settings','الإعدادات')
     });
-    
-    btn.innerHTML = originalText;
-    btn.disabled = false;
-    
-    if (res.success) {
-        showToast('Loan added successfully', 'success');
-        document.getElementById('payrollNewLoanModal').classList.remove('active', 'show');
-        if (window.currentPayrollTab === 'loans') {
-            window.switchPayrollTab('loans');
+    const button = (action, text, primary=false) =>
+        `<button type="button" class="pr-btn${primary?' pr-primary':''}" onclick="payroll.${action}">${text}</button>`;
+    const note = (text, error=false) => `<p class="pr-note${error?' pr-error':''}" role="status">${text}</p>`;
+    const money = new Intl.NumberFormat('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
+    const fmt = value => value == null ? '—' : money.format(value);
+    const cents = value => {
+        if (!['string','number'].includes(typeof value) || !/^\d{1,9}(\.\d{1,2})?$/.test(String(value))) return null;
+        return Math.round(Number(value)*100);
+    };
+    const sum = values => {
+        let total = 0;
+        for (const value of values) {
+            const amount = cents(value);
+            if (amount == null) return null;
+            total += amount;
+            if (!Number.isSafeInteger(total)) return null;
         }
-    } else {
-        showToast(res.error?.message || 'Error adding loan', 'danger');
+        return total/100;
+    };
+    const earnings = ['base_salary','housing_allowance','transportation_allowance','other_allowances','commission','overtime_pay'];
+    const gross = row => sum(earnings.map(key=>row[key]));
+    const mismatch = r => gross(r) == null || cents(r.deductions) == null || cents(r.net_pay) == null ||
+        Math.round(gross(r)*100) - cents(r.deductions) !== cents(r.net_pay);
+    const displayMonth = month => validMonth(month) ? new Date(month+'-01T12:00Z')
+        .toLocaleDateString(L('en-GB','ar-SA-u-ca-gregory'),{month:'long',year:'numeric'}) : '—';
+    let session;
+    function access() {
+        const p = currentUserProfile;
+        if (!currentUser?.id || currentView !== 'payroll' || !p || p.id !== currentUser.id ||
+            p.is_active === false || p.profileUnavailable || window.originalUserRole || !hasExplicitPageGrant('payroll')) return '';
+        return (isAdminRole(currentUserRole) && isAdminRole(p.role)) ||
+            ['FINANCE MANAGER','ACCOUNTANT MANAGER'].includes(normalizeAccessValue(p.job_title_en || p.job_title))
+            ? 'manager' : 'self';
     }
-};
-
-
-window.downloadPayrollTemplate = async function() {
-    const today = new Date();
-    const currentMonth = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}`;
-    if (!supabaseClient) {
-        showToast('Payroll service is unavailable. No template was generated.', 'error');
-        return;
+    function valid(s, manager=false) {
+        return !!s && session === s && s.epoch === viewSessionEpoch && s.user === currentUser?.id &&
+            s.scope === access() && (!manager || s.manager);
     }
-    // Fetch active employees
-    const { data: profiles, error } = await supabaseClient
-        .from('profiles')
-        .select('id, full_name, base_salary')
-        .eq('is_active', true);
-
-    if (error) {
-        showToast(error.message || 'Unable to load employees for the payroll template.', 'error');
-        return;
+    function reset() {
+        session = null;
+        $('payrollSlip')?.remove();
+        $('payrollWorkspace')?.remove();
+        for (const id of ['payrollLogSalesModal','payrollLogAbsenceModal','payrollNewLoanModal']) {
+            const modal = $(id);
+            modal?.classList.remove('active','show');
+            modal?.querySelector('form')?.reset();
+            modal?.querySelector('select')?.replaceChildren();
+        }
     }
-        
-    let data = [];
-    if (profiles && profiles.length > 0) {
-        data = profiles.map(u => ({
-            "Employee ID": u.id,
-            "Employee Name": u.full_name,
-            "Month (YYYY-MM)": currentMonth,
-            "Base Salary": u.base_salary ?? "",
-            "Commission": "",
-            "Overtime Pay": "",
-            "Deductions": ""
-        }));
-    } else {
-        showToast('No active employees were returned. No sample payroll rows were added.', 'info');
-        return;
+    async function render() {
+        reset();
+        const scope = access();
+        if (!scope) return note(L('Payroll access unavailable','لا تتوفر صلاحية الوصول إلى الرواتب'),true);
+        const manager = scope === 'manager';
+        const s = session = {scope,manager,epoch:viewSessionEpoch,user:currentUser.id,
+            month:manager?getRiyadhDateISO().slice(0,7):'', tab:'dashboard', busy:false};
+        const body = await content(s);
+        if (!valid(s)) return '';
+        return `<section id="payrollWorkspace">
+            <div class="pr-head"><div><h2>${manager?L('Payroll','الرواتب'):L('My payslips','قسائم راتبي')}</h2>
+            <span>${manager?L('Monthly register','سجل الرواتب الشهري'):L('Released payslips','قسائم الرواتب الصادرة')} · SAR</span></div>
+            ${manager?`<label>${periodLabel()} <input type="month" id="payrollMonth" value="${s.month}" onchange="payroll.month(this)"></label>`:''}</div>
+            ${manager?`<nav class="pr-tabs">${Object.entries(tabs()).map(([key,text])=>
+                `<button data-tab="${key}" aria-pressed="${s.tab===key}" onclick="payroll.tab('${key}')">${text}</button>`).join('')}</nav>`:''}
+            <div id="prBody">${body}</div></section>`;
     }
-
-    const ws = XLSX.utils.json_to_sheet(data);
-    const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, ws, "Payroll Template");
-    XLSX.writeFile(wb, "Payroll_Template_" + currentMonth + ".xlsx");
-};
-
-window.handleBulkPayslipUpload = async function(event) {
-    const file = event.target.files[0];
-    if (!file) return;
-
-    const modal = document.getElementById('payrollProcessingModal');
-    const msg = document.getElementById('payrollProcessingMessage');
-    if (modal) {
-        if(msg) msg.textContent = "Processing Bulk Excel Upload...";
-        modal.classList.add('active', 'show');
-        modal.style.display = 'flex';
-    }
-
-    const reader = new FileReader();
-    reader.onload = async function(e) {
+    const failed = () => note(L('Unable to load payroll records','تعذر تحميل بيانات الرواتب'),true);
+    async function content(s) {
         try {
-            const data = new Uint8Array(e.target.result);
-            const workbook = XLSX.read(data, { type: 'array' });
-            const firstSheetName = workbook.SheetNames[0];
-            const worksheet = workbook.Sheets[firstSheetName];
-            const json = XLSX.utils.sheet_to_json(worksheet);
+            if (s.tab !== 'dashboard') return await extra(s);
+            const data = s.manager ? await db.fetchReleasedPayslips(s.month) : await db.fetchReleasedPayslips(null, currentUser.id);
+            if (!valid(s)) return '';
+            if (!Array.isArray(data)) throw new Error();
+            s.rows = data.filter(r=>(s.manager?r.month_year===s.month:r.employee_id===s.user) &&
+                (r.status === undefined || ['RELEASED','PAID'].includes(String(r.status).toUpperCase())));
+            const keys = s.rows.map(r=>r.month_year+'/'+r.employee_id);
+            s.duplicates = keys.length!==new Set(keys).size;
+            return register(s);
+        } catch {
+            return (s.manager ? failed() : note(L('Unable to load your payslips','تعذر تحميل قسائم راتبك'),true)) +
+                button('refresh()',L('Retry','إعادة المحاولة'));
+        }
+    }
+    async function refresh(tab=session?.tab,month=session?.month) {
+        if (!valid(session) || session.busy || session.draft || !Object.hasOwn(tabs(),tab) ||
+            (!session.manager && tab!=='dashboard')) return;
+        const s = session = {...session,month,tab,rows:null};
+        $('payrollSlip')?.remove();
+        document.querySelectorAll('.pr-tabs button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.tab===tab));
+        $('prBody').innerHTML = note(L('Loading…','جارٍ التحميل…'));
+        const html = await content(s);
+        if (valid(s)) $('prBody').innerHTML = html;
+    }
+    function month(input) {
+        if (!valid(session,true) || session.busy || session.draft || !validMonth(input.value)) {
+            input.value = session?.month || '';
+            return;
+        }
+        return refresh(session.tab,input.value);
+    }
+    const currentRows = s => s.draft || s.rows;
+    function filtered(s) {
+        const term = $('prFind')?.value?.trim().toLocaleLowerCase() || '';
+        return currentRows(s).filter(r => [r.employee_name,r.month_year,displayMonth(r.month_year),s.manager?r.employee_id:'']
+            .some(v=>String(v||'').toLocaleLowerCase().includes(term)));
+    }
+    function register(s) {
+        const review = !!s.draft;
+        return `<div class="pr-panel">
+            <div class="pr-tools"><input id="prFind" type="search" autocomplete="off" oninput="payroll.filter()"
+                placeholder="${s.manager?L('Search employees','بحث بالاسم'):L('Search months','بحث بالشهر')}"
+                aria-label="${L('Search payslips','البحث في القسائم')}">
+            ${s.manager && !review?`${button('report()',L('Export report','تصدير التقرير'))}
+                ${button('template()',L('Get template','تحميل النموذج'))}
+                <input type="file" id="prFile" hidden accept=".xlsx" onchange="payroll.upload(this)">
+                ${button('choose()',L('Review Excel file','مراجعة ملف إكسل'),true)}`:''}</div>
+            ${s.manager && !review && !s.rows.length?note(instructions()):''}
+            ${s.duplicates && !review?note(L('Multiple payslips found for the same employee and month. Totals include every slip.','توجد عدة قسائم لنفس الموظف والشهر. تشمل الإجماليات جميع القسائم.'),true):''}
+            ${review?`<div class="pr-review"><strong>${L('Review before release','مراجعة قبل الإصدار')} · ${displayMonth(s.month)}</strong>
+                <p>${L('Verify all amounts and overtime against approved records. Release makes the entire batch visible to employees immediately.','راجع المبالغ والساعات مع السجلات المعتمدة. تظهر الدفعة كاملة للموظفين فور إصدارها.')}</p>
+                <label><input id="prApprove" type="checkbox" onchange="document.getElementById('prRelease').disabled=!this.checked">
+                <span>${L('I verified the full batch','راجعت جميع القسائم')} (${s.draft.length}) · ${labels().net_pay} <bdi>${fmt(sum(s.draft.map(r=>r.net_pay)))} SAR</bdi></span></label>
+                <div class="pr-tools">${button('cancel()',L('Discard batch','إلغاء الدفعة'))}
+                <button class="pr-btn pr-primary" id="prRelease" disabled onclick="payroll.release()">${L('Release all','إصدار الكل')}</button></div></div>`:''}
+            <div id="prFeedback" aria-live="polite"></div><div id="prResults">${results(s,currentRows(s))}</div></div>`;
+    }
+    function results(s,rows) {
+        if (!rows.length) return note(currentRows(s).length?L('No matching payslips','لا توجد قسائم مطابقة'):
+            L('No payslips released yet','لم تصدر قسائم بعد'));
+        const fields = labels();
+        const values = [[L('Payslips','القسائم'),rows.length],[grossLabel(),fmt(sum(rows.map(gross)))],
+            [fields.deductions,fmt(sum(rows.map(r=>r.deductions)))],[fields.net_pay,fmt(sum(rows.map(r=>r.net_pay)))]];
+        const indices = new Map(currentRows(s).map((r,i)=>[r,i]));
+        const headers = [s.manager?nameLabel():periodLabel(),grossLabel(),fields.deductions,fields.net_pay,L('Details','التفاصيل')];
+        const warning = rows.some(mismatch) ? note(L('Some breakdowns are incomplete or do not balance. Check marked slips.','بعض القسائم غير مكتملة أو غير متوازنة. راجع القسائم المحددة.'),true) : '';
+        return `${s.manager?`<div class="pr-totals">${values.map(([k,v])=>`<div>${k}<b dir="ltr">${v}</b></div>`).join('')}</div>`:''}
+            ${warning}${table(headers,rows.map(r=>[
+                `<strong>${s.manager?safe(r.employee_name):displayMonth(r.month_year)}</strong>${mismatch(r)?` <small>${L('Check','مراجعة')}</small>`:''}`,
+                fmt(gross(r)),fmt(cents(r.deductions)==null?null:r.deductions),
+                `<strong>${fmt(cents(r.net_pay)==null?null:r.net_pay)}</strong>`,
+                button(`open(${indices.get(r)})`,L('View slip','عرض القسيمة'))
+            ]))}`;
+    }
+    function table(headers,rows) {
+        if (!rows.length) return note(L('No records','لا توجد سجلات'));
+        return `<table class="pr-table"><thead><tr>${headers.map(h=>`<th>${h}</th>`).join('')}</tr></thead>
+            <tbody>${rows.map(row=>`<tr>${row.map((value,i)=>`<td data-label="${headers[i]}"><bdi>${value}</bdi></td>`).join('')}</tr>`).join('')}</tbody></table>`;
+    }
 
-            const payslips = [];
-            for (const row of json) {
-                const empId = row["Employee ID"];
-                const empName = row["Employee Name"] || "Unknown";
-                const monthYear = row["Month (YYYY-MM)"];
-                const baseSalary = parseFloat(row["Base Salary"]) || 0;
-                const commission = parseFloat(row["Commission"]) || 0;
-                const overtimePay = parseFloat(row["Overtime Pay"]) || 0;
-                const deductions = parseFloat(row["Deductions"]) || 0;
+    function open(index) {
+        const s = session;
+        if (!valid(s)) return;
+        const row = currentRows(s)?.[index];
+        if (!row || (!s.manager && row.employee_id !== s.user)) return;
+        $('payrollSlip')?.remove();
+        const dialog = document.createElement('dialog');
+        dialog.id = 'payrollSlip';
+        dialog.setAttribute('aria-labelledby','prSlipTitle');
+        const fields = labels();
+        const line = (label,value) => `<div><dt>${label}</dt><dd dir="ltr">${fmt(value)}</dd></div>`;
+        const item = key => line(fields[key],cents(row[key])==null?null:row[key]);
+        dialog.innerHTML = `<div class="pr-head"><h2 id="prSlipTitle">${s.draft?L('Draft','مسودة'):L('Payslip','قسيمة الراتب')}</h2>
+            <bdi>${displayMonth(row.month_year)}</bdi></div><p><strong>${safe(row.employee_name)}</strong> · SAR</p>
+            ${s.manager?`<small>${L('Employee ID','معرف الموظف')} · <bdi>${safe(row.employee_id)}</bdi></small>`:''}
+            <dl>${earnings.map(item).join('')}${line(hoursLabel(),cents(row.overtime_hours)==null?null:row.overtime_hours)}
+            ${line(grossLabel(),gross(row))}${item('deductions')}${item('net_pay')}</dl>
+            ${mismatch(row)?note(L('Incomplete or inconsistent breakdown. Contact payroll.','تفاصيل غير مكتملة أو مبالغ غير متطابقة. تواصل مع مسؤول الرواتب.'),true):''}
+            <div class="pr-tools">${button('close()',L('Close','إغلاق'))}
+            ${s.draft?'':button('print()',L('Print / Save PDF','طباعة / حفظ PDF'),true)}</div>`;
+        document.body.append(dialog);
+        dialog.onclose = ()=>dialog.remove();
+        dialog.showModal();
+    }
+    function writeBook(data,name) {
+        const sheet = XLSX.utils.json_to_sheet(data);
+        sheet['!cols'] = Object.keys(data[0]).map((k,i)=>({wch:i===0?39:Math.max(k.length+3,22)}));
+        const book = XLSX.utils.book_new();
+        XLSX.utils.book_append_sheet(book,sheet,'Payroll');
+        XLSX.writeFile(book,`SYS-HR-${name}-${session.month}.xlsx`);
+    }
+    function report() {
+        if (!valid(session,true) || session.draft || session.busy) return;
+        const rows = filtered(session);
+        if (!rows.length) return showToast(L('No payslips to export','لا توجد قسائم للتصدير'),'info');
+        const fields = labels();
+        writeBook(rows.map(r=>({
+            [nameLabel()]:String(r.employee_name || ''), [L('Employee ID','معرف الموظف')]:r.employee_id, [periodLabel()]:r.month_year,
+            [hoursLabel()]:r.overtime_hours,
+            ...Object.fromEntries(earnings.map(k=>[fields[k],cents(r[k])==null?null:Number(r[k])])),
+            [grossLabel()]:gross(r), [fields.deductions]:r.deductions, [fields.net_pay]:r.net_pay,
+            [L('Check breakdown','مراجعة التفاصيل')]:mismatch(r)?L('Yes','نعم'):L('No','لا')
+        })),'SAR');
+    }
 
-                if (!empId || !monthYear) continue;
-
-                const netPay = baseSalary + commission + overtimePay - deductions;
-
-                payslips.push({
-                    employee_id: empId,
-                    employee_name: empName,
-                    month_year: monthYear,
-                    base_salary: baseSalary,
-                    commission: commission,
-                    overtime_pay: overtimePay,
-                    deductions: deductions,
-                    net_pay: netPay
-                });
+    const columns = {
+        employee_id:'Employee ID', employee_name:'Employee Name', month_year:'Month (YYYY-MM)',
+        base_salary:'Base Salary', housing_allowance:'Housing', transportation_allowance:'Transport',
+        other_allowances:'Other Allowances', commission:'Commission', overtime_hours:'Recorded OT Hours',
+        overtime_pay:'Overtime Pay', deductions:'Deductions'
+    };
+    const instructions = () => L('Use the current template. Enter all SAR amounts including zeros. Keep IDs, names, months and recorded hours unchanged. Use values only, up to 1,000 rows.',
+        'استخدم النموذج الحالي وأدخل جميع المبالغ بالريال بما فيها الأصفار. لا تعدل الأرقام التعريفية والأسماء والشهر والساعات المسجلة. استخدم قيماً فقط بحد أقصى ١٠٠٠ صف.');
+    function parseBook(buffer,inputs,month) {
+        const book = XLSX.read(buffer,{type:'array',cellFormula:true,cellDates:true});
+        const sheet = book.Sheets[book.SheetNames[0]];
+        if (book.SheetNames.length!==1 || !sheet?.['!ref']) throw new Error();
+        const range = XLSX.utils.decode_range(sheet['!ref']);
+        const keys = Object.keys(columns);
+        if (range.s.r || range.s.c || range.e.r>1000 || range.e.c!==keys.length-1 ||
+            Object.values(sheet).some(cell=>cell?.f || cell?.F || cell?.t==='e')) throw new Error();
+        const [header,...rows] = XLSX.utils.sheet_to_json(sheet,{header:1,raw:true,defval:null,blankrows:true});
+        if (!rows.length || keys.some((k,i)=>header[i]!==columns[k])) throw new Error();
+        const active = new Map(inputs.map(r=>[r.employee_id,r]));
+        const seen = new Set();
+        return rows.map((values,i)=>{
+            const row = Object.fromEntries(keys.map((k,j)=>[k,values[j]]));
+            const emp = active.get(row.employee_id);
+            const fail = message => { throw new RangeError(L('Row ','الصف ')+(i+2)+' · '+message); };
+            if (!emp || !emp.employee_name || emp.employee_name!==row.employee_name || row.month_year!==month)
+                fail(L('Check employee and period','تحقق من الموظف والشهر'));
+            if (emp.released || seen.has(row.employee_id)) fail(L('Duplicate or already released','مكرر أو سبق إصداره'));
+            seen.add(row.employee_id);
+            for (const key of [...earnings,'deductions']) {
+                const amount = cents(row[key]);
+                if (amount==null) fail(labels()[key]);
+                row[key] = amount/100;
             }
-
-            if (payslips.length === 0) {
-                throw new Error("No valid data found in Excel file.");
-            }
-
-            const res = await db.saveReleasedPayslips(payslips);
-            
-            if (modal) {
-                modal.classList.remove('active', 'show');
-                modal.style.display = 'none';
-            }
-
-            if (res.success) {
-                if (document.getElementById('successModal')) {
-                    const titleEl = document.getElementById('successModalTitle');
-                    const msgEl = document.getElementById('successModalMessage');
-                    if (titleEl) titleEl.innerText = (window.t && window.t('success')) || 'Success';
-                    if (msgEl) msgEl.innerText = 'Bulk upload complete. ' + payslips.length + ' payslips generated!';
-                    
-                    document.getElementById('successModal').classList.add('active', 'show');
-                    if (window.lucide) { window.lucide.createIcons(); }
-                } else {
-                    window.showAppMessageModal('Bulk upload complete. ' + payslips.length + ' payslips generated!');
-                }
-                window.switchPayrollTab('released');
+            if (row.overtime_hours !== emp.overtime_hours ||
+                (row.overtime_pay>0 && (!emp.overtime_enabled || !(emp.overtime_hours>0))))
+                fail(L('Verify attendance hours and overtime settings','تحقق من الساعات وإعدادات العمل الإضافي'));
+            const net = Math.round(gross(row)*100)-cents(row.deductions);
+            if (net<0 || cents(gross(row))==null) fail(labels().net_pay);
+            row.net_pay = net/100;
+            return row;
+        });
+    }
+    function lock(s,busy) {
+        s.busy = busy;
+        $('payrollMonth').disabled = busy || !!s.draft;
+        document.querySelectorAll('.pr-tabs button').forEach(b=>b.disabled=busy || !!s.draft);
+        $('prBody').inert = busy;
+    }
+    async function prepare(file) {
+        const s = session;
+        if (!valid(s,true) || s.busy || s.draft || !s.rows) return;
+        lock(s,true);
+        const feedback = (msg,error=false)=>{ $('prFeedback').innerHTML = note(safe(msg),error); };
+        feedback(L('Checking payroll records…','جارٍ التحقق من بيانات الرواتب…'));
+        let reading = false;
+        try {
+            const inputs = await db.fetchPayrollInputs(s.month);
+            if (!valid(s,true)) return;
+            if (!inputs.length) return feedback(L('No active employees were returned. No sample payroll rows were added.',
+                'لم يتم العثور على موظفين نشطين. لم تتم إضافة بيانات تجريبية.'));
+            if (!file) {
+                const data = inputs.filter(r=>!r.released).map(r=>Object.fromEntries(Object.entries(columns)
+                    .map(([key,label])=>[label,key==='month_year'?s.month:r[key]??''])));
+                if (!data.length) return feedback(L('All payslips already released','صدرت جميع القسائم بالفعل'));
+                writeBook(data,'template');
+                feedback(instructions());
             } else {
-                window.showAppMessageModal("Failed to upload payslips.");
+                reading = true;
+                if (!/\.xlsx$/i.test(file.name) || file.size>2*1024*1024) throw new Error();
+                const buffer = await file.arrayBuffer();
+                if (!valid(s,true)) return;
+                s.draft = parseBook(buffer,inputs,s.month);
+                $('prBody').innerHTML = register(s);
             }
         } catch (error) {
-            console.error(error);
-            if (modal) {
-                modal.classList.remove('active', 'show');
-                modal.style.display = 'none';
+            if (valid(s,true)) feedback(reading ? (error instanceof RangeError ? error.message :
+                L('Invalid XLSX file (2 MB maximum). ','ملف إكسل غير صالح (الحد ٢ م ب). '))+instructions()
+                : L('Payroll review unavailable. Check permissions and database setup.','تعذرت المراجعة. تحقق من الصلاحيات وإعدادات قاعدة البيانات.'),true);
+        } finally { if (valid(s,true)) lock(s,false); }
+    }
+    function cancel() {
+        const s = session;
+        if (!valid(s,true) || !s.draft || s.busy) return;
+        s.draft = null;
+        $('prBody').innerHTML = register(s);
+        lock(s,false);
+    }
+    async function release() {
+        const s = session;
+        if (!valid(s,true) || s.busy || !s.draft || !$('prApprove')?.checked) return;
+        lock(s,true);
+        let confirmed = false;
+        try { confirmed = await db.releaseReviewedPayslips(s.month,s.draft); }
+        catch { /* A lost response may still mean a committed transaction. Reload before another review. */ }
+        if (!valid(s,true)) return;
+        s.draft = null;
+        lock(s,false);
+        showToast(confirmed?L('Payslips released','تم إصدار القسائم'):
+            L('Release unconfirmed. Check the register before retrying.','لم يتم تأكيد الإصدار. تحقق من السجل قبل إعادة المحاولة.'),confirmed?'success':'error');
+        await refresh();
+    }
+
+    const forms = {commissions:'payrollLogSales',attendance:'payrollLogAbsence',loans:'payrollNewLoan'};
+    async function extra(s) {
+        const panel = html=>`<div class="pr-panel">${html}</div>`;
+        const add = label=>`<div class="pr-tools">${button('entry()',label,true)}</div>`;
+        const status = L('Status','الحالة');
+        switch (s.tab) {
+            case 'attendance': {
+                const [rows,people] = await Promise.all([db.fetchAbsences(s.month),db.fetchEmployeeDirectory(s.user,'company')]);
+                const names = new Map(people?.map(p=>[p.id,p.full_name]));
+                return panel(add(L('Log absence','تسجيل غياب'))+table([nameLabel(),L('Date','التاريخ'),status],
+                    rows.map(r=>[safe(names.get(r.employee_id)||r.employee_id),safe(r.date_of_absence),
+                        r.is_excused?L('Excused','بعذر'):L('Unexcused','دون عذر')])));
             }
-            window.showAppMessageModal("Error processing Excel file: " + error.message);
+            case 'commissions': {
+                const [rows,tiers] = await Promise.all([db.fetchMonthlySales(s.month),db.fetchCommissionTiers()]);
+                return panel(add(L('Log sales','تسجيل مبيعات'))+table([nameLabel(),L('Sales','المبيعات')],
+                    rows.map(r=>[safe(r.profiles?.full_name||r.employee_id),fmt(r.actual_sales_amount)]))+
+                    `<h3>${L('Commission tiers','شرائح العمولة')}</h3>`+
+                    table([L('Minimum %','الحد الأدنى %'),L('Maximum %','الحد الأعلى %'),L('Commission %','العمولة %')],
+                        tiers.map(r=>[r.min_target_percentage,r.max_target_percentage,r.commission_percentage].map(safe))));
+            }
+            case 'loans': {
+                const rows = await db.fetchEmployeeLoans();
+                return panel(add(L('Record approved loan','تسجيل قرض معتمد'))+table([nameLabel(),L('Amount','المبلغ'),
+                    L('Remaining','المتبقي'),L('Installment','القسط'),status],rows.map(r=>[
+                    safe(r.profiles?.full_name||r.employee_id),fmt(r.requested_amount),fmt(r.remaining_balance),
+                    fmt(r.monthly_installment),safe(r.status)])));
+            }
+            case 'settings': {
+                const settings = await db.fetchPayrollSettings();
+                if (typeof settings?.is_overtime_enabled!=='boolean') throw new Error();
+                return panel(`<label><input type="checkbox" onchange="payroll.overtime(this)" ${settings.is_overtime_enabled?'checked':''}>
+                    ${L('Allow overtime pay on new payslips','السماح بأجر العمل الإضافي في القسائم الجديدة')}</label>`+
+                    note(L('Enter approved pay in the template. Positive amounts require recorded hours from completed shifts.',
+                        'أدخل المبلغ المعتمد في النموذج. يتطلب صرف أجر إضافي ساعات مسجلة لورديات مكتملة.')));
+            }
+            case 'eos':
+                return panel(`<h3>${L('End of service estimate','تقدير نهاية الخدمة')}</h3>
+                    <div class="pr-tools"><label>${L('Hire date','تاريخ التعيين')}<input id="prStart" type="date"></label>
+                    <label>${L('Final date','تاريخ الانتهاء')}<input id="prEnd" type="date"></label>
+                    <label>${labels().base_salary}<input id="prSalary" type="number" min="0" step=".01"></label>
+                    <label>${L('Reason','السبب')}<select id="prReason"><option value="resignation">${L('Resignation','استقالة')}</option>
+                    <option value="termination">${L('Termination','إنهاء الخدمة')}</option></select></label>
+                    ${button('estimate()',L('Estimate','تقدير'),true)}</div><output id="prEstimate"></output>`);
         }
-        
-        event.target.value = ''; // Reset input
+    }
+    function estimate() {
+        if (!valid(session,true) || session.tab!=='eos') return;
+        const diffTime = $('prEnd').valueAsNumber - $('prStart').valueAsNumber;
+        const baseSalary = cents($('prSalary').value)/100;
+        const reason = $('prReason').value;
+        if (!(diffTime>=0) || !baseSalary) {
+            $('prEstimate').textContent = L('Check dates and salary','تحقق من التواريخ والراتب');
+            return;
+        }
+        // Existing estimate only. Never posted to payroll.
+        const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
+        const yearsOfService = diffDays / 365.25;
+
+        let eosAmount = 0;
+
+        // Half month wage for first 5 years, full month for years beyond 5.
+        let fullAward = 0;
+        if(yearsOfService <= 5) {
+            fullAward = yearsOfService * (baseSalary / 2);
+        } else {
+            fullAward = (5 * (baseSalary / 2)) + ((yearsOfService - 5) * baseSalary);
+        }
+
+        if (reason === 'resignation') {
+            if (yearsOfService < 2) {
+                eosAmount = 0;
+            } else if (yearsOfService >= 2 && yearsOfService < 5) {
+                eosAmount = fullAward * 0.3333; // One third
+            } else if (yearsOfService >= 5 && yearsOfService < 10) {
+                eosAmount = fullAward * 0.6667; // Two thirds
+            } else {
+                eosAmount = fullAward; // Full
+            }
+        } else {
+            // Employer termination or contract end
+            eosAmount = fullAward;
+        }
+        $('prEstimate').textContent = L('Estimated amount','المبلغ التقديري')+' · '+fmt(eosAmount)+' SAR';
+    }
+    async function overtime(input) {
+        const s = session;
+        if (!valid(s,true) || s.tab!=='settings' || s.busy) return;
+        lock(s,true);
+        const result = await db.updatePayrollSettings({is_overtime_enabled:input.checked}).catch(()=>null);
+        if (!valid(s,true)) return;
+        if (!result?.success) {
+            input.checked = !input.checked;
+            showToast(L('Settings could not be saved','تعذر حفظ الإعدادات'),'error');
+        }
+        lock(s,false);
+    }
+    async function entry() {
+        const s = session;
+        if (!valid(s,true) || !forms[s.tab] || s.busy) return;
+        const rows = await db.fetchEmployeeDirectory(s.user,'company');
+        if (!valid(s,true)) return;
+        if (!rows?.length) return showToast(L('Employee directory unavailable','دليل الموظفين غير متاح'),'error');
+        const modal = $(forms[s.tab]+'Modal');
+        modal.querySelector('form').reset();
+        modal.querySelector('select').replaceChildren(new Option(L('Choose employee','اختر موظفاً'),''),
+            ...rows.map(p=>new Option(p.full_name,p.id)));
+        $('payrollSalesMonthYear').value = s.month;
+        const today = getRiyadhDateISO();
+        $('payrollAbsenceDate').value = today.startsWith(s.month)?today:s.month+'-01';
+        modal.classList.add('active','show');
+    }
+    async function save(event) {
+        event.preventDefault();
+        const s = session;
+        const form = event.target;
+        if (!valid(s,true) || s.busy || !forms[s.tab] || form.id!==forms[s.tab]+'Form' || !form.reportValidity()) return;
+        const employee_id = form.querySelector('select').value;
+        const amount = id=>cents($(id).value);
+        const invalid = ()=>showToast(L('Check amounts and pay period','تحقق من المبالغ والشهر'),'error');
+        let submit;
+        if (s.tab==='attendance') {
+            const date_of_absence = $('payrollAbsenceDate').value;
+            if (!date_of_absence.startsWith(s.month+'-')) return invalid();
+            submit = ()=>db.saveAbsence({employee_id,date_of_absence,is_excused:$('payrollAbsenceIsExcused').checked});
+        } else if (s.tab==='commissions') {
+            const sales = amount('payrollSalesAmount');
+            if (sales==null || $('payrollSalesMonthYear').value!==s.month) return invalid();
+            submit = ()=>db.saveMonthlySales({employee_id,month_year:s.month,actual_sales_amount:sales/100});
+        } else {
+            const total = amount('payrollLoanAmount'), installment = amount('payrollLoanInstallment');
+            if (!installment || !total || installment>total) return invalid();
+            submit = ()=>db.saveEmployeeLoan({employee_id,requested_amount:total/100,monthly_installment:installment/100,
+                remaining_balance:total/100,status:'APPROVED'});
+        }
+        lock(s,true);
+        const result = await submit().catch(()=>null);
+        if (!valid(s,true)) return;
+        lock(s,false);
+        if (!result?.success) return showToast(L('Unable to save','تعذر الحفظ'),'error');
+        $(forms[s.tab]+'Modal').classList.remove('active','show');
+        await refresh();
+    }
+    return {
+        render,reset,month,tab:refresh,refresh,open,report,release,cancel,entry,save,overtime,estimate,
+        close:()=>$('payrollSlip')?.close(),
+        print:()=>{ if (valid(session) && !session.draft && $('payrollSlip')?.open) window.print(); },
+        filter:()=>{ if (valid(session)) $('prResults').innerHTML = results(session,filtered(session)); },
+        template:()=>prepare(null),
+        choose:()=>{ if (valid(session,true)) $('prFile')?.click(); },
+        upload:input=>{
+            const file = input.files[0];
+            input.value = '';
+            if (file) return prepare(file);
+        }
     };
-    reader.readAsArrayBuffer(file);
-};
+})();
+
+window.renderPayrollModule = payroll.render;
+window.resetPayrollSession = payroll.reset;
+window.submitPayrollLogSales = window.submitPayrollLogAbsence = window.submitPayrollNewLoan = payroll.save;
+window.closePayrollLogSalesModal = ()=>document.getElementById('payrollLogSalesModal').classList.remove('active','show');
+window.generateAllPayslips = () => showToast(currentLang==='ar'?
+    'التوليد التلقائي غير متاح لعدم إعداد أهداف المبيعات وحسابات العمل الإضافي المعتمدة.':
+    'Automatic generation unavailable because sales targets and verified overtime calculations are not configured.', 'info');
+window.printPayslip = payroll.print;

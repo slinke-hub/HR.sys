@@ -6,9 +6,46 @@ let currentView = 'login';
 let loginMode = 'login';
 let currentUser = null;
 let viewSessionEpoch = 0;
+let pageAccessRefreshPromise = null;
 const pristineTaskPanelMarkup = document.getElementById('taskSidePanel')?.innerHTML || '';
 function clearSessionViewState() {
     viewSessionEpoch += 1;
+    pageAccessRefreshPromise = null;
+    window.businessFinancialAccess = { userId: null, allowed: false };
+    window.companyEmployeeNameDirectory = [];
+    window.companyEmployeeNamesById = {};
+    window.allUserPermsData = [];
+    window.adminPageAccessRoleData = [];
+    window.adminPageAccessWorkspaceState = null;
+    window.adminPageAccessFilterState = null;
+    window.originalUserRole = null;
+    document.getElementById('revertRoleBtn')?.remove();
+    window.sidebarDepartmentsCache = null;
+    window.appRolePermissionsCache = [];
+    window.appUserPermissions = [];
+    window.appUserDisabledFeatures = [];
+    window.appUserDisabledPages = [];
+    window.resetAttendanceSession?.();
+    window.resetLeaveSession?.();
+    window.resetPayrollSession?.();
+    window.resetDocumentsSession?.();
+    window.resetPerformanceSession?.();
+    window.resetRecruitmentSession?.();
+    window.hrAssistant?.reset();
+    window.inbox?.reset();
+    window.projectCache = {};
+    window.assignedProjectTodoContext = null;
+    window.projectManagerProfiles = [];
+    window.preAuthorizedProjectDetail = null;
+    window.activeProjectDetailId = null;
+    window.activeTaskDependencies = [];
+    window.taskDependenciesByRecord = new WeakMap();
+    window.closeEmployeeDetailsCard?.();
+    window.currentAdminUsers = [];
+    window.stopEmployeesRadar?.();
+    window.currentTodayAttendance = null;
+    window.closeMobileNavigation?.({ restoreFocus: false });
+    window.toggleHeaderSearch?.(false);
     window.viewHTMLCache = {};
     window.taskCache = {};
     window.visibleTaskIds = [];
@@ -19,6 +56,18 @@ function clearSessionViewState() {
     window.taskV2SelectedProject = 'all';
     window.taskV2HealthFilter = 'all';
     window.MogamCrmDashboard?.unmount?.();
+    document.querySelectorAll?.('.modal').forEach(modal => {
+        modal.classList.remove('show', 'active');
+        modal.style.removeProperty('display');
+        modal.querySelectorAll('form').forEach(form => form.reset());
+        modal.querySelectorAll('#adminPasswordResetUserId').forEach(input => input.value = '');
+        modal.querySelectorAll('#adminPasswordResetUserName').forEach(label => label.textContent = '');
+        modal.querySelectorAll('input[type="password"], input[autocomplete="new-password"]').forEach(input => {
+            input.value = '';
+            input.type = 'password';
+        });
+    });
+    document.getElementById('payslipContent')?.replaceChildren();
     const panel = document.getElementById('taskSidePanel');
     if (panel) {
         panel.innerHTML = pristineTaskPanelMarkup;
@@ -239,10 +288,10 @@ const getLocalizedTaskTitle = task => {
 
 function getProfileDisplayName(profile) {
     const candidates = [
+        profile?.display_name,
         currentLang === 'ar' ? profile?.display_name_ar : null,
         currentLang !== 'ar' ? profile?.full_name_en : null,
         profile?.full_name,
-        profile?.display_name,
         currentUser?.email?.split('@')[0],
         t('role_employee')
     ];
@@ -254,6 +303,10 @@ function getAppHistoryUrl(viewId) {
     const url = new URL(window.location.href);
     if (viewId && viewId !== 'login') url.searchParams.set('view', viewId);
     else url.searchParams.delete('view');
+    if (viewId !== 'documents') {
+        url.searchParams.delete('documentStatus');
+        url.searchParams.delete('documentType');
+    }
     return `${url.pathname}${url.search}${url.hash}`;
 }
 
@@ -334,7 +387,7 @@ let currentUserProfile = null;
 const normalizeAccessValue = value => String(value || '').trim().toUpperCase().replace(/[_-]+/g, ' ').replace(/\s+/g, ' ');
 const isExecutiveAdminProfile = (profile = currentUserProfile) => {
     const executiveTitles = new Set(['GM', 'GENERAL MANAGER', 'CEO', 'CHIEF EXECUTIVE', 'CHIEF EXECUTIVE OFFICER']);
-    return [profile?.job_title, profile?.job_title_ar, profile?.role].some(value => {
+    return [profile?.job_title_en, profile?.job_title, profile?.job_title_ar, profile?.role].some(value => {
         const normalized = normalizeAccessValue(value);
         return executiveTitles.has(normalized)
             || /^(GENERAL MANAGER|CHIEF EXECUTIVE OFFICER) \((GM|CEO)\)$/.test(normalized)
@@ -342,12 +395,14 @@ const isExecutiveAdminProfile = (profile = currentUserProfile) => {
     });
 };
 async function primeExecutiveEmployeeNameDirectory(profile = currentUserProfile) {
+    const epoch = viewSessionEpoch;
     if (!isExecutiveAdminProfile(profile)) {
         window.companyEmployeeNameDirectory = [];
         window.companyEmployeeNamesById = {};
         return [];
     }
     const profiles = await db.fetchAllProfiles(true);
+    if (epoch !== viewSessionEpoch) return [];
     window.companyEmployeeNameDirectory = profiles || [];
     window.companyEmployeeNamesById = Object.fromEntries((profiles || []).map(employee => [String(employee.id), employee]));
     return profiles || [];
@@ -361,7 +416,9 @@ async function ensureBusinessFinancialAccess(force = false) {
     const userId = currentUser?.id || null;
     if (!userId) return false;
     if (!force && window.businessFinancialAccess.userId === userId) return window.businessFinancialAccess.allowed === true;
+    const epoch = viewSessionEpoch;
     const allowed = await db.canViewBusinessFinancials();
+    if (epoch !== viewSessionEpoch || userId !== currentUser?.id) return false;
     window.businessFinancialAccess = { userId, allowed: allowed === true };
     return allowed === true;
 }
@@ -483,7 +540,7 @@ const canManageTaskDependencies = task => {
 };
 
 function taskDependencyContext(task) {
-    const dependencies = Array.isArray(task?._dependencies) ? task._dependencies : [];
+    const dependencies = window.taskDependenciesByRecord?.get(task) || [];
     const predecessorIds = new Set(dependencies.filter(item => item.relationship === 'depends_on').map(item => item.predecessor_task_id));
     const successorIds = new Set(dependencies.filter(item => item.relationship === 'unlocks').map(item => item.successor_task_id));
     const taskId = String(task?.id || '');
@@ -638,7 +695,7 @@ let crmAnalyticsRefreshTimer = null;
 
 window.canCurrentUserEditContracts = function (profile = currentUserProfile) {
     return isTaskAdmin() ||
-        String(profile?.job_title || '').trim().toUpperCase() === 'HR MANAGER';
+        String(profile?.job_title_en || profile?.job_title || '').trim().toUpperCase() === 'HR MANAGER';
 };
 
 async function syncLegacyLocalProfilePhoto(profile) {
@@ -684,7 +741,7 @@ window.showEditUserModal = async (userId) => {
         return;
     }
     document.getElementById('editUserId').value = user.id;
-    document.getElementById('editFullName').value = user.full_name || '';
+    document.getElementById('editFullName').value = user.full_name_en || user.full_name || '';
     document.getElementById('editFullNameAr').value = user.display_name_ar || '';
     document.getElementById('editIqama').value = user.iqama_number || '';
     document.getElementById('editPhone').value = user.phone_number || '';
@@ -696,7 +753,7 @@ window.showEditUserModal = async (userId) => {
     const jobTitleSelect = document.getElementById('editJobTitle');
     jobTitleSelect.disabled = !selectedDepartment;
     jobTitleSelect.innerHTML = selectedDepartment
-        ? companyJobTitleOptions(user.job_title || '', selectedDepartment)
+        ? companyJobTitleOptions(user.job_title_en || user.job_title || '', selectedDepartment)
         : '<option value="">Select Department first</option>';
     const currentAvatar = user.avatar_url || localStorage.getItem('user_avatar_' + user.id) || '';
     const avatarPreview = document.getElementById('editAvatarPreview');
@@ -707,15 +764,19 @@ window.showEditUserModal = async (userId) => {
 
     const mgrSelect = document.getElementById('editManagerId');
     mgrSelect.innerHTML = '<option value="">No Manager</option>';
-    const users = await db.fetchUsers();
+    const users = currentView === 'employees' ? window.currentAdminUsers : await db.fetchUsers();
     users.filter(m => m.role === 'MANAGER' || m.role === 'ADMIN').forEach(m => {
-        mgrSelect.innerHTML += `<option value="${m.id}" ${user.manager_id === m.id ? 'selected' : ''}>${window.formatEmployeeName(m) || 'Mgr'}</option>`;
+        mgrSelect.add(new Option(directoryName(m), m.id, false, user.manager_id === m.id));
     });
 
     document.getElementById('editUserModal').classList.add('active');
 };
 
 window.refreshUserRowInPlace = async function (userId, knownUpdates = null) {
+    if (currentView === 'employees') {
+        await window.renderView('employees', true);
+        return;
+    }
     const cached = (window.currentAdminUsers || []).find(item => item.id === userId);
     const user = knownUpdates ? { ...cached, ...knownUpdates, id: userId } : await db.getUserProfile(userId);
     if (!user) return;
@@ -864,13 +925,16 @@ window.handleAdminPasswordReset = async (event) => {
     }
 
     const submitButton = document.getElementById('adminPasswordResetSubmit');
+    const epoch = viewSessionEpoch;
     submitButton.disabled = true;
     try {
         const result = await db.resetUserPassword(userId, newPassword);
+        if (epoch !== viewSessionEpoch) return;
         if (!result.success) throw result.error || new Error(t('toast_failed_to_reset_password'));
         window.closeAdminPasswordResetModal();
         showToast(t('password_reset_success'), 'success');
     } catch (error) {
+        if (epoch !== viewSessionEpoch) return;
         showToast(error?.message || t('toast_failed_to_reset_password'), 'danger');
     } finally {
         submitButton.disabled = false;
@@ -1015,41 +1079,69 @@ window.renderRequests = async () => {
     `;
 };
 
+window.resetLeaveSession = function () {
+    leavePlanner.reset();
+    window.closeRequestModal();
+    window.employeeRequestEditCache = {};
+    window.requestApprovalHistoryRecords = {};
+    document.getElementById('employeeRequestEditModal')?.remove();
+    document.getElementById('requestApprovalHistoryModal')?.remove();
+};
+
+window.closeRequestModal = function () {
+    const modal = document.getElementById('requestModal');
+    if (!modal) return;
+    modal.classList.remove('active');
+    modal.querySelector('form').reset();
+    modal.querySelector('#requestEmployeeId').replaceChildren();
+    modal.querySelector('#requestLeaveEnd').removeAttribute('min');
+    modal.querySelectorAll('button').forEach(button => button.disabled = false);
+    window.requestModalSelfOnly = false;
+};
+
 window.showNewRequestModal = async (ownRequestOnly = false) => {
-    if (!currentUser?.id) return;
-    const selfOnly = ownRequestOnly === true;
-    window.requestModalSelfOnly = selfOnly;
-    const canEdit = !selfOnly && window.canCurrentUserEditContracts(currentUserProfile);
+    if (!currentUser?.id || !['requests','leave'].includes(currentView) || !hasExplicitPageGrant(currentView) ||
+        !window.requireFeature('request_edit')) return;
+    const epoch = viewSessionEpoch;
+    const source = currentView;
+    const modal = document.getElementById('requestModal');
+    if (modal.classList.contains('active')) return;
+    const isLeave = source === 'leave';
+    const selfOnly = ownRequestOnly === true || isLeave || !window.canCurrentUserEditContracts(currentUserProfile);
     const signedInProfile = currentUserProfile?.id === currentUser.id ? currentUserProfile : currentUser;
-    const users = selfOnly ? [signedInProfile] : await db.fetchUsers();
-    
+    const users = selfOnly ? [signedInProfile] : await db.fetchEmployeeDirectory(currentUser.id, 'company');
+    if (epoch !== viewSessionEpoch || source !== currentView) return;
+    if (!users?.length) return showToast(peopleLabel('Employee directory unavailable.', 'تعذر تحميل دليل الموظفين.'), 'warning');
+    window.requestModalSelfOnly = selfOnly;
     const empSelect = document.getElementById('requestEmployeeId');
-    empSelect.innerHTML = users.map(u => `<option value="${u.id}" ${u.id === currentUser.id ? 'selected' : ''}>${window.formatEmployeeName(u) || u.email}</option>`).join('');
-    
+    empSelect.replaceChildren(...users.map(u => new Option(directoryName(u),u.id,false,u.id===currentUser.id)));
     if (selfOnly) {
         empSelect.value = currentUser.id;
         empSelect.disabled = true;
-    } else if (!canEdit) {
-        empSelect.value = currentUser.id;
-        empSelect.disabled = true;
-    } else {
-        empSelect.disabled = false;
-    }
-
-    document.getElementById('requestType').value = 'Leave Request';
-    document.getElementById('requestLoanAmount').value = '';
-    document.getElementById('requestLoanReason').value = '';
-    document.getElementById('requestNumberOfDays').value = '';
-    document.getElementById('requestLeaveStart').value = '';
-    document.getElementById('requestLeaveEnd').value = '';
-    document.getElementById('requestLeaveType').value = 'Annual/Vacation';
-    document.getElementById('requestShortLeaveReason').value = '';
-    document.getElementById('requestShortLeaveDuration').value = '15';
-    handleNewRequestTypeChange('Leave Request');
-    document.getElementById('requestModal').classList.add('active');
+    } else empSelect.disabled = false;
+    modal.dataset.source = source;
+    modal.querySelector('#requestModalTitle').textContent = isLeave ? peopleLabel('Request leave','طلب إجازة') : peopleLabel('New request','طلب جديد');
+    modal.querySelector('.icon-btn').setAttribute('aria-label', peopleLabel('Close','إغلاق'));
+    const type = document.getElementById('requestType');
+    type.value = 'Leave Request';
+    type.disabled = isLeave;
+    type.closest('.form-group').hidden = isLeave;
+    const leave = document.getElementById('requestLeaveType');
+    for (const option of leave.options) option.disabled = option.hidden = isLeave && ['Bereavement','Maternity/Paternity'].includes(option.value);
+    leave.value = 'Annual/Vacation';
+    const date = isLeave ? leavePlanner.selected : '';
+    document.getElementById('requestLeaveStart').value = date;
+    document.getElementById('requestLeaveEnd').value = date;
+    handleNewRequestTypeChange(type.value);
+    modal.classList.add('active');
+    (isLeave ? leave : type).focus();
 };
 
-function compressProfileImage(file) {
+document.getElementById('requestModal')?.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && !event.currentTarget.querySelector('button[type=submit]').disabled) closeRequestModal();
+});
+
+function compressProfileImage(file, maxDimension = 320) {
     return new Promise((resolve, reject) => {
         if (!file?.type?.startsWith('image/')) return reject(new Error('Please select a valid image file.'));
         const reader = new FileReader();
@@ -1058,7 +1150,6 @@ function compressProfileImage(file) {
             const image = new Image();
             image.onerror = () => reject(new Error('The selected image could not be opened.'));
             image.onload = () => {
-                const maxDimension = 320;
                 const scale = Math.min(1, maxDimension / Math.max(image.width, image.height));
                 const canvas = document.createElement('canvas');
                 canvas.width = Math.max(1, Math.round(image.width * scale));
@@ -1072,14 +1163,21 @@ function compressProfileImage(file) {
     });
 }
 
-window.previewEditUserPhoto = function (input) {
+window.previewEditUserPhoto = async function (input) {
     const file = input?.files?.[0];
     const preview = document.getElementById('editAvatarPreview');
     if (!file || !preview) return;
-    const objectUrl = URL.createObjectURL(file);
-    preview.src = objectUrl;
-    preview.hidden = false;
-    preview.onload = () => URL.revokeObjectURL(objectUrl);
+    const epoch = viewSessionEpoch;
+    try {
+        const jpeg = await compressProfileImage(file);
+        if (epoch !== viewSessionEpoch || input.files?.[0] !== file) return;
+        preview.src = jpeg;
+        preview.hidden = false;
+    } catch (error) {
+        if (epoch !== viewSessionEpoch || input.files?.[0] !== file) return;
+        input.value = '';
+        showToast(error.message, 'warning');
+    }
 };
 
 window.handleNewRequestTypeChange = function (requestType) {
@@ -1117,88 +1215,91 @@ window.handleNewRequestTypeChange = function (requestType) {
 };
 
 window.syncRequestLeaveDatesToDays = function () {
-    const start = document.getElementById('requestLeaveStart')?.value;
-    const end = document.getElementById('requestLeaveEnd')?.value;
-    const daysInput = document.getElementById('requestNumberOfDays');
-    if (!start || !end || !daysInput) return;
-    const startDate = new Date(`${start}T00:00:00`);
-    const endDate = new Date(`${end}T00:00:00`);
-    if (endDate >= startDate) daysInput.value = Math.floor((endDate - startDate) / 86400000) + 1;
+    const start = document.getElementById('requestLeaveStart');
+    const end = document.getElementById('requestLeaveEnd');
+    end.min = start.value;
+    document.getElementById('requestNumberOfDays').value = leavePlanner.days(start.value,end.value) || '';
 };
 
 window.handleRequestLeaveTypeChange = function (leaveType) {
-    const isLeaveRequest = document.getElementById('requestType')?.value === 'Leave Request';
-    const isShortLeave = isLeaveRequest && leaveType === 'Short Leave';
-    const shortFields = document.getElementById('requestShortLeaveFields');
-    const reasonInput = document.getElementById('requestShortLeaveReason');
-    const durationInput = document.getElementById('requestShortLeaveDuration');
-    const daysGroup = document.getElementById('leaveDaysGroup');
-    const daysInput = document.getElementById('requestNumberOfDays');
-    if (shortFields) shortFields.style.display = isShortLeave ? 'block' : 'none';
-    if (reasonInput) reasonInput.required = isShortLeave;
-    if (durationInput) durationInput.required = isShortLeave;
-    if (daysGroup) daysGroup.style.display = isLeaveRequest && !isShortLeave ? 'block' : 'none';
-    if (daysInput) {
-        daysInput.required = isLeaveRequest && !isShortLeave;
-        if (!isLeaveRequest || isShortLeave) daysInput.value = '';
+    const leave = document.getElementById('requestType').value === 'Leave Request';
+    const short = leave && leaveType === 'Short Leave';
+    const dated = leave && !short;
+    const reason = dated && currentView === 'leave';
+    document.getElementById('requestShortLeaveFields').style.display = short ? 'block' : 'none';
+    document.getElementById('requestShortLeaveReason').required = short;
+    document.getElementById('requestShortLeaveDuration').required = short;
+    document.getElementById('leaveReasonGroup').hidden = !reason;
+    document.getElementById('leaveReason').required = reason;
+    document.getElementById('leaveDaysGroup').style.display = dated ? 'block' : 'none';
+    document.getElementById('requestLeaveDatesGroup').style.display = dated ? 'block' : 'none';
+    for (const id of ['requestLeaveStart','requestLeaveEnd']) {
+        const field = document.getElementById(id);
+        field.required = dated;
+        field.disabled = !dated;
     }
+    if (dated) syncRequestLeaveDatesToDays();
+    else document.getElementById('requestNumberOfDays').value = '';
 };
 
 window.handleCreateRequest = async (e) => {
-    if (!window.requireFeature('request_edit', currentLang === 'ar' ? 'إنشاء الطلبات معطل لحسابك.' : 'Creating requests is disabled for your account.')) return;
     e.preventDefault();
-    if (!currentUser) return;
+    const modal = document.getElementById('requestModal');
+    const source = modal.dataset.source;
+    const epoch = viewSessionEpoch;
+    if (!currentUser || !modal.classList.contains('active') || source !== currentView ||
+        !hasExplicitPageGrant(source) || !window.requireFeature('request_edit') || modal.querySelector('[type=submit]').disabled) return;
     const empId = window.requestModalSelfOnly === true
         ? currentUser.id
         : document.getElementById('requestEmployeeId').value;
-    const reqType = document.getElementById('requestType').value;
-    const leaveType = reqType === 'Leave Request' ? document.getElementById('requestLeaveType').value : null;
-    const isShortLeave = reqType === 'Leave Request' && leaveType === 'Short Leave';
+    if (!empId || (empId !== currentUser.id && (source === 'leave' || !window.canCurrentUserEditContracts()))) return;
+    const field = id => document.getElementById(id).value;
+    const reqType = source === 'leave' ? 'Leave Request' : field('requestType');
+    const leaveType = reqType === 'Leave Request' ? field('requestLeaveType') : null;
+    const isShortLeave = leaveType === 'Short Leave';
     const isLoan = reqType === 'Loan Request' || reqType === 'Loan';
-    const loanAmount = isLoan ? Number(document.getElementById('requestLoanAmount').value) : null;
-    const loanReason = isLoan ? document.getElementById('requestLoanReason').value.trim() : null;
-    const numberOfDays = reqType === 'Leave Request' && !isShortLeave ? Number(document.getElementById('requestNumberOfDays').value) : null;
-    const startDate = reqType === 'Leave Request' && !isShortLeave ? document.getElementById('requestLeaveStart').value : (isShortLeave ? new Date().toISOString().slice(0, 10) : null);
-    const endDate = reqType === 'Leave Request' && !isShortLeave ? document.getElementById('requestLeaveEnd').value : (isShortLeave ? startDate : null);
-    if (reqType === 'Leave Request' && (!startDate || !endDate || endDate < startDate)) {
-        showToast('Enter a valid leave start and end date.', 'danger');
-        return;
-    }
-    if (isLoan && (!Number.isFinite(loanAmount) || loanAmount <= 0)) {
-        showToast(window.t('msg_toast_0') || 'Enter a valid loan amount greater than zero.', 'danger');
-        return;
-    }
-    if (isLoan && !loanReason) {
-        showToast(window.t('ui_loan_reason_required') || 'Enter a reason for the loan.', 'danger');
-        document.getElementById('requestLoanReason').focus();
-        return;
-    }
-    if (reqType === 'Leave Request' && !isShortLeave && (!Number.isInteger(numberOfDays) || numberOfDays <= 0)) {
-        showToast(window.t('msg_toast_1') || 'Enter a valid number of leave days.', 'danger');
-        return;
-    }
-
-    let res;
-    if (isShortLeave) {
-        const shortReason = document.getElementById('requestShortLeaveReason').value;
-        const shortDuration = Number(document.getElementById('requestShortLeaveDuration').value);
-        if (!shortReason) return showToast(window.t('msg_toast_2') || 'Select a reason for the short leave.', 'danger');
-        const today = new Date().toISOString().slice(0, 10);
-        res = await db.submitLeaveRequest(empId, {
-            leave_type: 'Short Leave', start_date: today, end_date: today,
-            reason: shortReason, short_leave_reason: shortReason,
-            short_leave_duration_minutes: shortDuration
-        });
-    } else {
-        res = await db.createRequest(empId, reqType, leaveType, loanAmount, numberOfDays, null, startDate, endDate, loanReason);
-    }
-    if (res?.success) {
-        showToast(t('toast_request_submitted_successfully'), "success");
-        document.getElementById('requestModal').classList.remove('active');
-        window.requestModalSelfOnly = false;
-        renderView('requests');
-    } else {
-        showToast(res.error?.message || t('toast_failed_to_submit_request'), "danger");
+    const loanAmount = isLoan ? Number(field('requestLoanAmount')) : null;
+    const loanReason = isLoan ? field('requestLoanReason').trim() : null;
+    const startDate = leaveType && !isShortLeave ? field('requestLeaveStart') : null;
+    const endDate = leaveType && !isShortLeave ? field('requestLeaveEnd') : null;
+    const numberOfDays = startDate ? leavePlanner.days(startDate,endDate) : null;
+    if (reqType === 'Leave Request' && !isShortLeave && (!leaveType || !numberOfDays))
+        return showToast(peopleLabel('Check the leave dates.', 'تحقق من تاريخ الإجازة.'),'warning');
+    if (isLoan && (!Number.isFinite(loanAmount) || loanAmount <= 0)) return showToast(t('msg_toast_0'), 'warning');
+    if (isLoan && !loanReason) return showToast(t('ui_loan_reason_required'), 'warning');
+    const shortReason = field('requestShortLeaveReason');
+    const shortDuration = Number(field('requestShortLeaveDuration'));
+    if (isShortLeave && (!shortReason || ![15,60,120,180,1440].includes(shortDuration))) return showToast(t('msg_toast_2'), 'warning');
+    const reason = field('leaveReason').trim();
+    if (source === 'leave' && !isShortLeave && !reason) return showToast(peopleLabel('Enter a reason.', 'أدخل السبب.'), 'warning');
+    const buttons = modal.querySelectorAll('button');
+    buttons.forEach(b=>b.disabled=true);
+    try {
+        let res;
+        if (isShortLeave) {
+            const today = getRiyadhDateISO();
+            res = await db.submitLeaveRequest(empId, {
+                leave_type: 'Short Leave', start_date: today, end_date: today,
+                reason: shortReason, short_leave_reason: shortReason, short_leave_duration_minutes: shortDuration
+            });
+        } else if (source === 'leave') {
+            res = await db.submitLeaveRequest(empId, {
+                leave_type: leaveType === 'Annual/Vacation' ? 'Annual Leave' : leaveType,
+                start_date: startDate, end_date: endDate, reason
+            });
+        } else {
+            res = await db.createRequest(empId, reqType, leaveType, loanAmount, numberOfDays, null, startDate, endDate, loanReason);
+        }
+        if (epoch !== viewSessionEpoch || currentView !== source) return;
+        if (!res?.success) return showToast(res?.error?.message || t('toast_failed_to_submit_request'), 'danger');
+        showToast(t('toast_request_submitted_successfully'), 'success');
+        closeRequestModal();
+        if (source === 'leave') leavePlanner.afterSubmit(isShortLeave ? getRiyadhDateISO() : startDate);
+        await renderView(source,true);
+    } catch {
+        if (epoch === viewSessionEpoch) showToast(t('toast_failed_to_submit_request'), 'danger');
+    } finally {
+        if (epoch === viewSessionEpoch) buttons.forEach(b=>b.disabled=false);
     }
 };
 
@@ -1399,9 +1500,79 @@ window.closeMobileNavigation = function (options = {}) {
     if (options.restoreFocus !== false && opener?.isConnected) opener.focus();
 };
 
-window.openMobileNavigation = async function (opener = null) {
+// Match either translation, ignoring Arabic vowel marks, elongation and common alef variants.
+function normalizeSearchText(text) {
+    return text.normalize('NFKC').toLowerCase().replace(/[\u0640\u064b-\u065f\u0670]/g, '')
+        .replace(/[أإآٱ]/g, 'ا').replace(/ى/g, 'ي').trim();
+}
+
+function setupNavigationSearch(drawer, sourceItems) {
+    const input = drawer.querySelector('#navigationSearch');
+    const clear = drawer.querySelector('[data-clear-search]');
+    const status = drawer.querySelector('[role="status"]');
+    const list = drawer.querySelector('.navigation-drawer-list');
+    const groups = [...list.querySelectorAll('.navigation-drawer-group')];
+    const labels = new Map(sourceItems.map(item => {
+        const span = item.querySelector('span');
+        const key = span?.dataset.i18n;
+        return [item.dataset.view, normalizeSearchText([span?.textContent, i18n.en[key], i18n.ar[key]].join(' '))];
+    }));
+    const buttons = [...list.querySelectorAll('.navigation-drawer-item')];
+    const visible = () => buttons.filter(button => !button.hidden);
+    function filter() {
+        const query = normalizeSearchText(input.value);
+        const terms = query.split(/\s+/);
+        for (const button of buttons) {
+            const label = labels.get(button.dataset.view);
+            button.hidden = !terms.every(term => label.includes(term));
+        }
+        for (const group of groups) group.hidden = !group.querySelector('button:not([hidden])');
+        clear.hidden = !input.value;
+        drawer.querySelector('kbd').hidden = !clear.hidden;
+        const count = visible().length;
+        status.textContent = !query ? '' : count
+            ? (currentLang === 'ar' ? `عدد النتائج ${count}` : `${count} ${count === 1 ? 'page' : 'pages'}`)
+            : (currentLang === 'ar' ? 'لا توجد صفحات مطابقة' : 'No matching pages');
+        list.scrollTop = 0;
+    }
+    input.addEventListener('input', filter);
+    clear.addEventListener('click', () => {
+        input.value = '';
+        filter();
+        input.focus();
+    });
+    const filterPage = drawer.querySelector('[data-filter-page]');
+    filterPage.hidden = !document.querySelector('#viewContainer .page-filter-excluded') && !getPageFilterItems().length;
+    filterPage.addEventListener('click', () => {
+        window.closeMobileNavigation({ restoreFocus: false });
+        window.toggleHeaderSearch(true, input.value);
+    });
+    drawer.addEventListener('keydown', event => {
+        if (event.isComposing) return;
+        const fromInput = event.target === input;
+        if (!fromInput && !event.target.matches('.navigation-drawer-item')) return;
+        const results = visible();
+        if (fromInput && event.key === 'Enter') {
+            event.preventDefault();
+            if (normalizeSearchText(input.value)) results[0]?.click();
+        } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+            event.preventDefault();
+            const choices = [input, ...results];
+            const step = event.key === 'ArrowDown' ? 1 : -1;
+            choices[(choices.indexOf(event.target) + step + choices.length) % choices.length].focus();
+        }
+    });
+}
+
+window.openMobileNavigation = async function (opener = null, focusSearch = false) {
+    if (!currentUser?.id || currentView === 'login') return;
+    const sessionEpoch = viewSessionEpoch;
     const existingDrawer = document.getElementById('appNavigationDrawerOverlay');
     if (existingDrawer?.classList.contains('is-open')) {
+        if (focusSearch) {
+            existingDrawer.querySelector('#navigationSearch').focus();
+            return;
+        }
         window.closeMobileNavigation();
         return;
     }
@@ -1418,18 +1589,22 @@ window.openMobileNavigation = async function (opener = null) {
     let sourceItems;
     try {
         const accessResults = await Promise.all(candidates.map(item => canCurrentUserAccessView(item.dataset.view)));
-        sourceItems = candidates.filter((item, index) => accessResults[index]);
+        if (sessionEpoch !== viewSessionEpoch || !currentUser?.id || currentView === 'login') return;
+        sourceItems = candidates.filter((item, index) => accessResults[index] && !item.hidden && item.style.display !== 'none');
     } catch (error) {
         console.warn('Navigation access check failed; drawer remains closed.', error?.message || error);
-        window.navigationDrawerOpening = false;
         return;
+    } finally {
+        window.navigationDrawerOpening = false;
     }
 
     const localized = (en, ar) => currentLang === 'ar' ? ar : en;
     const closeLabel = t('ui_close') || localized('Close', 'إغلاق');
     const title = localized('Navigation', 'التنقل');
+    const searchLabel = localized('Search pages', 'البحث في الصفحات');
+    const shortcut = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘ K' : 'Ctrl K';
     const groups = [
-        { key: 'workspace', label: localized('Workspace', 'مساحة العمل'), views: new Set(['dashboard', 'my-day', 'tasks', 'projects', 'archived_tasks']) },
+        { key: 'workspace', label: localized('Workspace', 'مساحة العمل'), views: new Set(['dashboard', 'my-day', 'tasks', 'projects', 'notifications', 'archived_tasks']) },
         { key: 'people-hr', label: localized('People & HR', 'الأفراد والموارد البشرية'), views: new Set(['time', 'requests', 'departments', 'leave', 'leave_calculator']) },
         { key: 'business', label: localized('Business', 'الأعمال'), views: new Set(['employees', 'clients', 'crm', 'documents', 'approvals', 'schedule', 'whatsapp_inbox', 'ats_beta', 'lms_beta', 'appraisals_beta', 'surveys_beta', 'shifts_beta', 'expenses_beta', 'payroll', 'performance', 'custody_handover', 'archived']) },
         { key: 'administration', label: localized('Administration', 'الإدارة'), views: new Set(['admin', 'admin_page_access', 'users', 'translations', 'templates', 'integrations', 'hr_suite_beta']) },
@@ -1472,8 +1647,18 @@ window.openMobileNavigation = async function (opener = null) {
                 </div>
                 <button type="button" class="navigation-drawer-close" data-drawer-close aria-label="${escapeHTML(closeLabel)}" title="${escapeHTML(closeLabel)}"><i data-lucide="x" aria-hidden="true"></i></button>
             </header>
-            <nav class="navigation-drawer-list" aria-label="${escapeHTML(title)}">${sections}</nav>
+            <div class="navigation-search">
+                <i data-lucide="search" aria-hidden="true"></i>
+                <input id="navigationSearch" type="text" dir="auto" autocomplete="off" spellcheck="false" maxlength="120"
+                    aria-label="${searchLabel}" placeholder="${searchLabel}" aria-controls="navigationPages" aria-keyshortcuts="Control+k Meta+k">
+                <kbd dir="ltr" aria-hidden="true">${shortcut}</kbd>
+                <button type="button" data-clear-search aria-label="${localized('Clear search', 'مسح البحث')}" hidden><i data-lucide="x" aria-hidden="true"></i></button>
+            </div>
+            <div class="navigation-search-status" role="status"></div>
+            <nav id="navigationPages" class="navigation-drawer-list" aria-label="${escapeHTML(title)}">${sections}</nav>
+            <button type="button" data-filter-page><i data-lucide="list-filter" aria-hidden="true"></i>${localized('Filter this page', 'تصفية هذه الصفحة')}</button>
         </aside>`;
+    setupNavigationSearch(drawerOverlay, sourceItems);
     drawerOverlay.addEventListener('click', async event => {
         if (event.target.closest('[data-drawer-close]')) {
             window.closeMobileNavigation();
@@ -1488,14 +1673,16 @@ window.openMobileNavigation = async function (opener = null) {
         }
     });
     drawerOverlay.addEventListener('keydown', event => {
+        if (event.isComposing) return;
         if (event.key === 'Escape') {
             event.preventDefault();
+            event.stopPropagation();
             window.closeMobileNavigation();
             return;
         }
         if (event.key !== 'Tab') return;
         const panel = drawerOverlay.querySelector('.app-navigation-drawer');
-        const focusable = [...panel.querySelectorAll('button:not([disabled]), [href], [tabindex]:not([tabindex="-1"])')]
+        const focusable = [...panel.querySelectorAll('input, button:not([disabled]), [href], [tabindex]:not([tabindex="-1"])')]
             .filter(element => element.getClientRects().length);
         if (!focusable.length) {
             event.preventDefault();
@@ -1524,10 +1711,10 @@ window.openMobileNavigation = async function (opener = null) {
     document.getElementById('mobileMoreNav')?.setAttribute('aria-expanded', 'true');
     if (window.lucide) window.lucide.createIcons();
     requestAnimationFrame(() => {
+        if (drawerOverlay.classList.contains('is-closing') || !drawerOverlay.isConnected) return;
         drawerOverlay.classList.add('is-open');
-        drawerOverlay.querySelector('.navigation-drawer-close')?.focus();
+        drawerOverlay.querySelector(focusSearch ? '#navigationSearch' : '.navigation-drawer-close')?.focus();
     });
-    window.navigationDrawerOpening = false;
 };
 
 window.updateNavigationControlLabels = function () {
@@ -1541,6 +1728,15 @@ window.updateNavigationControlLabels = function () {
 window.updateNavigationControlLabels();
 
 function updateTranslations() {
+    const shortNames=currentLang==='ar'
+        ? {dashboard:'الرئيسية',requests:'الطلبات',tasks:'المهام',time:'الحضور'}
+        : {dashboard:'Home',requests:'Requests',tasks:'Tasks',time:'Time'};
+    for (const [view,label] of Object.entries(shortNames)) {
+        const link=document.querySelector('.sidebar-nav [data-view="'+view+'"]');
+        if (!link?.querySelector('span')) continue;
+        link.dataset.short=label;
+        link.querySelector('span').dataset.short=label;
+    }
 
     const roleSpan = document.getElementById('currentUserRole');
     if (roleSpan && typeof currentUserRole !== 'undefined') {
@@ -1611,6 +1807,19 @@ function t(key) {
 // copy and table headings; employee-entered task titles and descriptions are
 // left unchanged.
 const arabicRuntimeUiText = Object.freeze({
+    'Where did the client find us?': 'كيف تعرّف العميل علينا؟',
+    'Create task': 'إنشاء مهمة',
+    'Select a stage to save.': 'اختر مرحلة للحفظ.',
+    'Save stage': 'حفظ المرحلة',
+    'Quote & Proposal': 'عرض السعر والمقترح',
+    'Project (optional)': 'المشروع (اختياري)',
+    'Created Time': 'وقت الإنشاء',
+    'Visible to department': 'مرئية للقسم',
+    'None (Private List)': 'بدون قسم (قائمة خاصة)',
+    'Leave blank for a private list. Otherwise, employees in the selected department can see it.': 'اترك الحقل فارغًا لإنشاء قائمة خاصة، أو اختر قسمًا ليتمكن موظفوه من رؤيتها.',
+    'Bulk import unavailable': 'الاستيراد الجماعي غير متاح',
+    'NOT CONNECTED': 'غير متصل',
+    'WhatsApp Inbox is unavailable until a live provider and persistent message storage are configured.': 'يتطلب صندوق وارد واتساب إعداد مزود الخدمة وتخزين الرسائل بشكل دائم.',
     'Close': 'إغلاق',
     'More': 'المزيد',
     'Confirm': 'تأكيد',
@@ -2415,9 +2624,7 @@ function localizeNotificationMessage(value) {
         const match = source.match(pattern);
         if (match) return formatter(match);
     }
-    const localized = localizeRuntimeText(source);
-    if (localized === source && /[A-Za-z]{2,}/.test(source) && !/[\u0600-\u06FF]/.test(source)) return 'لديك تحديث جديد.';
-    return localized;
+    return localizeRuntimeText(source);
 }
 
 const arabicOriginalText = new WeakMap();
@@ -2712,94 +2919,67 @@ window.handlePostCommunityMessage = async (e) => {
     }
 };
 
-window.handleLogout = async function () {
-    clearSessionViewState();
-    try {
-        await db.logout();
-    } catch (error) {
-        console.error("Logout error:", error);
-    }
-
-    stopRecentLoginsRealtime();
-    stopNotificationsRealtime();
-    // Preserve custom translations and other important local preferences across logins
-    const customI18n = localStorage.getItem('custom_i18n');
-    const pwaPrompt = localStorage.getItem('pwaPromptDismissed');
-    const appLang = localStorage.getItem('app_lang');
-
-    localStorage.clear();
-
-    if (customI18n) localStorage.setItem('custom_i18n', customI18n);
-    if (pwaPrompt) localStorage.setItem('pwaPromptDismissed', pwaPrompt);
-    if (appLang) localStorage.setItem('app_lang', appLang);
-    sessionStorage.clear();
-
-    // Clear Payroll Modals and Forms for security
-    const payrollForms = ['payrollLogSalesForm', 'payrollLogAbsenceForm', 'payrollNewLoanForm'];
-    payrollForms.forEach(id => {
-        const form = document.getElementById(id);
-        if (form) form.reset();
-    });
-    const payslipModal = document.getElementById('payslipModal');
-    if (payslipModal) {
-        const payslipContent = document.getElementById('payslipContent');
-        if (payslipContent) payslipContent.innerHTML = '';
-    }
-
+function resetToLogin() {
     currentUser = null;
     currentUserRole = null;
     currentUserProfile = null;
-    window.businessFinancialAccess = { userId: null, allowed: false };
     currentView = 'login';
     viewHistory = [];
     appHistoryInitialized = false;
     document.querySelector('.sidebar').style.display = 'none';
     document.querySelector('.topbar').style.display = 'none';
-    await renderView('login');
+    document.getElementById('topbarAvatar')?.removeAttribute('src');
+    document.querySelectorAll('#topbarName, .topbar .user-role').forEach(el => el.textContent = '');
+    clearSessionViewState();
+    stopRecentLoginsRealtime();
+    stopNotificationsRealtime();
+    stopTasksRealtime();
+    stopDashboardKpiRealtime();
+    stopProjectPortfolioRealtime();
+    stopCrmAnalyticsRealtime();
+    sessionStorage.clear();
+    return renderView('login');
 }
 
-window.handleLeaveSubmit = async function (e) {
-    e.preventDefault();
-    const type = document.getElementById('leaveType').value;
-    const isShortLeave = type === 'Short Leave';
-    const today = new Date().toISOString().slice(0, 10);
-    const start = isShortLeave ? today : document.getElementById('leaveStart').value;
-    const end = isShortLeave ? today : document.getElementById('leaveEnd').value;
-    const shortReason = isShortLeave ? document.getElementById('leaveShortReason').value : null;
-    const shortDuration = isShortLeave ? Number(document.getElementById('leaveShortDuration').value) : null;
-    const reason = isShortLeave ? shortReason : document.getElementById('leaveReason').value;
-
-    const res = await db.submitLeaveRequest(currentUser.id, {
-        leave_type: type,
-        start_date: start,
-        end_date: end,
-        reason: reason,
-        short_leave_reason: shortReason,
-        short_leave_duration_minutes: shortDuration
-    });
-
-    if (res.success) {
-        showToast(t('toast_leave_applied'), 'success');
-        renderView('leave');
-    } else {
-        showToast(res.error?.message || t('toast_failed_to_submit_leave'), 'danger');
+let lastAuthUserId = null;
+window.handleLogout = async function () {
+    // Remove private content immediately even if sign-out stalls.
+    const previousId = currentUser?.id;
+    const loginView = resetToLogin();
+    try {
+        await db.logout();
+    } catch (error) {
+        console.error("Logout error:", error);
     }
+    // A newer session can already own storage in another tab.
+    if (!currentUser && (!lastAuthUserId || lastAuthUserId === previousId)) {
+        const preferences = ['custom_i18n', 'pwaPromptDismissed', 'app_lang']
+            .map(key => [key, localStorage.getItem(key)]);
+        localStorage.clear();
+        for (const [key, value] of preferences) if (value) localStorage.setItem(key, value);
+    }
+    await loginView;
+};
+
+function acceptsSessionProfile(result, userId) {
+    return Boolean(userId && !result?.error && result?.profile?.id === userId &&
+        (!result.user || result.user.id === userId) && result.profile.is_active !== false);
 }
 
-window.handleLeaveAction = async function (id, status, employeeId) {
-    const { success } = await db.updateLeaveStatus(id, status);
-    if (success) {
-        showToast(`Leave request ${status.toLowerCase()}`, 'success');
-        if (employeeId) await db.createNotification(employeeId, `Your leave request has been ${status}.`);
-        renderView(currentView);
-    }
-}
+// The admin overview uses the same staged decision as Leave and Approvals.
+window.handleLeaveAction = (id, decision) => window.handleRequestAction('leave_requests', id, decision);
+
 
 
 async function getCurrentDepartmentName() {
     const profile = currentUserProfile || currentUser || {};
     if (!profile.department_id) return '';
-    window.sidebarDepartmentsCache ||= await db.fetchDepartments();
+    if (!window.sidebarDepartmentsCache) {
+        const epoch = viewSessionEpoch;
+        const departments = await db.fetchDepartments();
+        if (epoch !== viewSessionEpoch) return '';
+        window.sidebarDepartmentsCache = departments || [];
+    }
     return window.sidebarDepartmentsCache.find(department => department.id === profile.department_id)?.name || '';
 }
 
@@ -2809,6 +2989,8 @@ window.appUserDisabledFeatures = [];
 window.appUserDisabledPages = [];
 
 const APP_FEATURE_CATALOG = [
+    { id: 'hr_assistant', label: 'HR assistant', labelAr: 'مساعد الموارد البشرية', group: 'Shared' },
+    { id: 'assistant_personal', label: 'Assistant · personal summaries', labelAr: 'المساعد · الملخصات الشخصية', group: 'Shared' },
     { id: 'dashboard_kpis', label: 'Dashboard KPI cards', labelAr: 'بطاقات مؤشرات لوحة التحكم', group: 'Dashboard' },
     { id: 'dashboard_announcements', label: 'Dashboard announcements', labelAr: 'إعلانات لوحة التحكم', group: 'Dashboard' },
     { id: 'dashboard_employees_radar', label: 'Employees Radar', labelAr: 'رادار الموظفين', group: 'Dashboard' },
@@ -2830,10 +3012,13 @@ const APP_FEATURE_CATALOG = [
 window.appFeatureCatalog = APP_FEATURE_CATALOG;
 
 window.loadRolePermissions = async function() {
+    const epoch = viewSessionEpoch;
     try {
         const perms = await db.fetchAllRolePermissions();
+        if (epoch !== viewSessionEpoch) return;
         window.appRolePermissionsCache = perms || [];
     } catch (e) {
+        if (epoch !== viewSessionEpoch) return;
         console.error("Failed to load role permissions", e);
         window.appRolePermissionsCache = [];
     }
@@ -2841,8 +3026,10 @@ window.loadRolePermissions = async function() {
 
 window.loadUserPermissions = async function(userId) {
     if (!userId) return;
+    const epoch = viewSessionEpoch;
     try {
         const userPerms = await db.fetchUserPermissions(userId);
+        if (epoch !== viewSessionEpoch || currentUser?.id !== userId) return;
         if (Array.isArray(userPerms)) {
             window.appUserPermissions = userPerms;
             window.appUserDisabledFeatures = [];
@@ -2853,6 +3040,7 @@ window.loadUserPermissions = async function(userId) {
             window.appUserDisabledPages = userPerms?.disabledPages || [];
         }
     } catch (e) {
+        if (epoch !== viewSessionEpoch || currentUser?.id !== userId) return;
         console.error("Failed to load user permissions", e);
         window.appUserPermissions = [];
         window.appUserDisabledFeatures = [];
@@ -2875,6 +3063,7 @@ function canCurrentUserUseFeature(featureId) {
     return !((permission?.disabled_features || []).includes(featureId));
 }
 function hasExplicitPageGrant(viewId) {
+    if (viewId === 'users') return canCurrentUserManageUsers();
     if (!viewId || isAdminRole(currentUserRole || currentUserProfile?.role)) return true;
     if (Array.isArray(window.appUserPermissions) && window.appUserPermissions.includes(viewId)) return true;
     const normalizedRole = normalizeAccessValue(currentUserRole || currentUserProfile?.role || '');
@@ -2903,7 +3092,7 @@ function applyFeatureAccessControls(root = document) {
     const selectors = {
         dashboard_kpis: '#dashboardKpiOverview',
         dashboard_announcements: '.ui02-dashboard-announcements',
-        dashboard_employees_radar: '.employees-radar-widget, .ui02-employees-radar-section',
+        dashboard_employees_radar: '.employees-radar-widget, .ui02-radar-primary',
         dashboard_quick_actions: '.ui02-quick-actions',
         task_pipeline: '#tasks-view-board',
         notifications: '[data-view="notifications"]'
@@ -2914,24 +3103,26 @@ function applyFeatureAccessControls(root = document) {
 }
 window.applyFeatureAccessControls = applyFeatureAccessControls;
 
-let pageAccessRefreshPromise = null;
 async function canCurrentUserAccessView(viewId) {
     if (hasExplicitPageGrant(viewId)) return true;
     if (!currentUser?.id || isAdminRole(currentUserRole || currentUserProfile?.role)) return false;
 
     // Admins may grant access while another employee session is still open.
     // Refresh once on a denied check so the new grant takes effect immediately.
+    const epoch = viewSessionEpoch;
     if (!pageAccessRefreshPromise) {
         pageAccessRefreshPromise = Promise.all([
             window.loadUserPermissions(currentUser.id),
             window.loadRolePermissions()
-        ]).finally(() => { pageAccessRefreshPromise = null; });
+        ]).finally(() => { if (epoch === viewSessionEpoch) pageAccessRefreshPromise = null; });
     }
     await pageAccessRefreshPromise;
-    return hasExplicitPageGrant(viewId);
+    return epoch === viewSessionEpoch && hasExplicitPageGrant(viewId);
 }
 
 window.updateSidebarVisibility = async function () {
+    window.hrAssistant?.sync();
+    window.inbox?.sync();
     const normalizedRole = String(currentUserRole || currentUserProfile?.role || '').toUpperCase();
     const adminNav = document.querySelector('.sidebar-nav .nav-item[data-view=\'admin\']');
     const headerNavAdmin = document.getElementById('headerNavAdmin');
@@ -2950,16 +3141,19 @@ window.updateSidebarVisibility = async function () {
     const hrSuiteBetaNav = document.getElementById('navHrSuiteBeta');
 
     const isAdmin = isAdminRole(normalizedRole);
-    const canShowPage = viewId => hasExplicitPageGrant(viewId);
+    const canManageUsers = canCurrentUserManageUsers();
+    const canShowPage = viewId => viewId==='notifications' ? inbox.allowed() : hasExplicitPageGrant(viewId);
 
     document.querySelectorAll('.sidebar-nav > .nav-item[data-view]').forEach(item => {
         const viewId = item.dataset.view;
-        item.style.display = canShowPage(viewId) ? 'flex' : 'none';
+        const visible=canShowPage(viewId);
+        item.style.display = visible ? 'flex' : 'none';
+        item.toggleAttribute('data-page-denied',!visible);
     });
 
     if (adminNav) adminNav.style.display = canShowPage('admin') ? 'flex' : 'none';
     if (headerNavAdmin) headerNavAdmin.style.display = isAdmin ? 'inline-flex' : 'none';
-    if (usersNav) usersNav.style.display = canShowPage('users') ? 'flex' : 'none';
+    if (usersNav) usersNav.style.display = canManageUsers ? 'flex' : 'none';
     if (analyticsNav) analyticsNav.style.display = 'none';
     if (employeesNav) employeesNav.style.display = canShowPage('employees') ? 'flex' : 'none';
     if (departmentsNav) departmentsNav.style.display = canShowPage('departments') ? 'flex' : 'none';
@@ -2993,10 +3187,12 @@ window.handleLoginSubmit = async function (e) {
     loginBtn.disabled = true;
     lucide.createIcons();
 
+    const attemptEpoch = viewSessionEpoch;
     const { user, error } = await db.login(email, password);
 
     loginBtn.innerHTML = originalBtnText;
     loginBtn.disabled = false;
+    if (attemptEpoch !== viewSessionEpoch) return;
 
     if (error || !user) {
         console.error("Login Error:", error);
@@ -3005,33 +3201,37 @@ window.handleLoginSubmit = async function (e) {
         return;
     }
 
-    await db.resetLoginLockout(email);
-
+    if (lastAuthUserId && lastAuthUserId !== user.id) return resetToLogin();
     clearSessionViewState();
     currentUser = user;
+    const loginEpoch = viewSessionEpoch;
+    await db.resetLoginLockout(email);
+    if (loginEpoch !== viewSessionEpoch) return;
 
     // Update last_login
     await db.updateLastLogin(user.id);
+    if (loginEpoch !== viewSessionEpoch) return;
 
     const profileResult = db.getCurrentUserProfile
         ? await db.getCurrentUserProfile()
         : { profile: await db.getUserProfile(user.id), error: null };
+    if (loginEpoch !== viewSessionEpoch || currentUser?.id !== user.id) return;
     const profile = profileResult?.profile || null;
-    if (profileResult?.error || !profile) {
-        await db.logout();
-        currentUser = null;
-        currentUserProfile = null;
-        currentUserRole = null;
-        const locked = profileResult?.error?.code === 'PROFILE_INACTIVE';
+    if (!acceptsSessionProfile(profileResult, user.id)) {
+        const locked = profile?.is_active === false || profileResult?.error?.code === 'PROFILE_INACTIVE';
+        if (profileResult?.user?.id && profileResult.user.id !== user.id) return resetToLogin();
+        await window.handleLogout();
+        if (currentUser) return;
         showToast(locked ? 'This account is locked. Please contact an administrator.' : 'Your HR.sys profile could not be loaded. Please contact an administrator.', 'danger');
-        await renderView('login');
         return;
     }
     {
         await syncLegacyLocalProfilePhoto(profile);
+        if (loginEpoch !== viewSessionEpoch) return;
         currentUserProfile = profile;
         currentUserRole = isExecutiveAdminProfile(profile) ? 'ADMIN' : profile.role;
         await primeExecutiveEmployeeNameDirectory(profile);
+        if (loginEpoch !== viewSessionEpoch) return;
         applyPreferredTheme(profile);
         updateTopbarProfile(profile);
         // Check for Birthday
@@ -3043,16 +3243,22 @@ window.handleLoginSubmit = async function (e) {
 
                 // Check if we already posted it today to prevent duplicates
                 const chat = await db.fetchCommunityChat();
+                if (loginEpoch !== viewSessionEpoch) return;
                 const alreadyPosted = chat.some(m => m.user_id === user.id && m.is_birthday_alert && new Date(m.created_at).toDateString() === today.toDateString());
 
                 if (!alreadyPosted) {
                     await db.postCommunityMessage(user.id, bdayMessage, true);
+                    if (loginEpoch !== viewSessionEpoch) return;
                     showToast(t('birthday_msg'), 'success');
                 }
             }
         }
     }
 
+    // Load the same page and feature controls on fresh sign-in as on session restore.
+    if (loginEpoch !== viewSessionEpoch || currentUser?.id !== user.id) return;
+    await Promise.all([window.loadRolePermissions(), window.loadUserPermissions(user.id)]);
+    if (loginEpoch !== viewSessionEpoch || currentUser?.id !== user.id) return;
     // Show sidebar and topbar again
     document.querySelector('.sidebar').style.display = '';
     document.querySelector('.topbar').style.display = 'flex';
@@ -3434,6 +3640,19 @@ window.closeHierarchyEmployeeInfo = function () {
 };
 
 async function renderDashboard() {
+    const epoch = viewSessionEpoch;
+    const userId = currentUser?.id;
+    if (!userId) return '';
+    const localize = (en, ar) => currentLang === 'ar' ? ar : en;
+    const canOpenEmployeeDirectory = hasExplicitPageGrant('employees');
+    const canOpenTasks = hasExplicitPageGrant('tasks');
+    const canOpenRequests = hasExplicitPageGrant('requests');
+    const canOpenDocuments = hasExplicitPageGrant('documents');
+    const showAnnouncements = canCurrentUserUseFeature('dashboard_announcements');
+    const showRadar = canViewEmployeesRadar() && canCurrentUserUseFeature('dashboard_employees_radar');
+    const showFocus = canOpenTasks && !isMq20Profile();
+    const unavailable = localize('Unavailable', 'غير متاح');
+    const readOptions = { unavailable: null };
     // Always use one approved Saudi-Arabic feed. UI language may translate its
     // headlines, but must never change the underlying topics, sources or URLs.
     const newsQuery = '"السعودية" (أعمال OR "نظام العمل")';
@@ -3442,75 +3661,55 @@ async function renderDashboard() {
     const newsCeid = 'SA:ar';
     const rssUrl = `https://news.google.com/rss/search?q=${encodeURIComponent(newsQuery)}&hl=${newsHl}&gl=${newsGl}&ceid=${newsCeid}`;
     const newsApiUrl = `https://api.rss2json.com/v1/api.json?rss_url=${encodeURIComponent(rssUrl)}`;
-    const canOpenEmployeeDirectory = await canCurrentUserAccessView('employees');
 
     // Run independent fetches in parallel. News is optional and gets a short
     // timeout so a slow external feed cannot hold up the dashboard.
     const newsController = new AbortController();
     const newsTimeout = setTimeout(() => newsController.abort(), 1800);
     const [todayAttendance, announcements, newsRes, profile, dashboardLeaves, dashboardGenericRequests, dashboardAttendance, dashboardTasks] = await Promise.all([
-        db.fetchTodayAttendance(currentUser?.id),
-        db.fetchAnnouncements(),
+        db.fetchTodayAttendance(userId, { unavailable: false }),
+        showAnnouncements ? db.fetchAnnouncements() : [],
         fetch(newsApiUrl, { signal: newsController.signal }).catch(() => null).finally(() => clearTimeout(newsTimeout)),
-        db.getUserProfile(currentUser?.id),
-        db.fetchLeaveRequests(currentUser?.id),
-        db.fetchGenericRequests(),
-        canViewEmployeesRadar() ? db.fetchEmployeesRadarAttendance() : Promise.resolve([]),
-        currentUserRole === 'ADMIN' ? db.fetchTasks() : Promise.resolve([])
+        db.getUserProfile(userId),
+        db.fetchLeaveRequests(userId, readOptions),
+        db.fetchGenericRequests(currentUserRole === 'ADMIN' ? null : userId, readOptions),
+        showRadar ? db.fetchEmployeesRadarAttendance() : [],
+        showFocus ? db.fetchTasks(userId, readOptions) : []
     ]);
-
-    const isClockedIn = todayAttendance != null && !todayAttendance.clock_out_time;
-    window.currentTodayAttendance = todayAttendance || null;
+    if (epoch !== viewSessionEpoch) return '';
+    const attendanceUnavailable = todayAttendance === false;
+    const isClockedIn = !!todayAttendance?.clock_in_time && !todayAttendance.clock_out_time;
+    const clockedOut = !!todayAttendance?.clock_out_time;
+    const canClock = !attendanceUnavailable && canCurrentUserUseFeature('attendance_clock');
+    if (currentView === 'dashboard') window.currentTodayAttendance = todayAttendance || null;
     const announcementsUnavailable = announcements === null;
     const announcementsList = Array.isArray(announcements) ? announcements : [];
-    const dashboardPendingRequestCount = [...(dashboardLeaves || []), ...(dashboardGenericRequests || [])]
-        .filter(request => String(request.status || '').toUpperCase().startsWith('PENDING')).length;
-    const dashboardAnnouncementCount = announcementsList.length;
-    const dashboardAttendanceLabel = isClockedIn
+    const requestsAvailable = Array.isArray(dashboardLeaves) && Array.isArray(dashboardGenericRequests);
+    const dashboardPendingRequestCount = requestsAvailable ? [...dashboardLeaves, ...dashboardGenericRequests]
+        .filter(request => request.employee_id === userId && String(request.status || '').toUpperCase().startsWith('PENDING')).length : '—';
+    const dashboardAnnouncementCount = announcementsUnavailable ? '—' : announcementsList.length;
+    const dashboardAttendanceLabel = attendanceUnavailable ? unavailable : clockedOut ? localize('Clocked out', 'تم الانصراف') : isClockedIn
         ? (currentLang === 'ar' ? 'على رأس العمل' : 'On shift')
         : (currentLang === 'ar' ? 'لم يبدأ الدوام' : 'Not clocked in');
     const dashboardName = getProfileDisplayName(profile);
-    const currentHour = new Date().getHours();
+    const now = new Date();
+    const today = getRiyadhDateISO(now);
+    const currentHour = Number(new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Riyadh', hour: '2-digit' }).format(now));
     const greetingKey = currentHour < 12 ? 'welcome_morning' : currentHour < 18 ? 'welcome_afternoon' : 'welcome_evening';
     const welcomeMessage = t(greetingKey).replace('{name}', escapeHTML(dashboardName));
-    const currentYear = new Date().getFullYear();
-    const configuredAnnualAllowance = Number(profile?.annual_leave_allowance);
-    const annualAllowance = Number.isFinite(configuredAnnualAllowance) && configuredAnnualAllowance > 0 ? configuredAnnualAllowance : null;
-    const annualLeaveDays = request => {
-        if (!request.start_date || !request.end_date) return 0;
-        const start = new Date(`${request.start_date}T00:00:00`);
-        const end = new Date(`${request.end_date}T00:00:00`);
-        return Math.max(0, Math.floor((end - start) / 86400000) + 1);
-    };
-    const isAnnualLeaveType = value => ['annual leave', 'annual/vacation', 'annual vacation'].includes(String(value || '').trim().toLowerCase());
-    const currentAnnualLeaves = (dashboardLeaves || []).filter(request => {
-        const requestDate = request.start_date || request.created_at;
-        return isAnnualLeaveType(request.leave_type) && requestDate && new Date(requestDate).getFullYear() === currentYear;
-    }).map(request => ({
-        status: String(request.status || 'PENDING').toUpperCase(),
-        days: annualLeaveDays(request)
-    }));
-    const currentGenericAnnualLeaves = (dashboardGenericRequests || []).filter(request =>
-        request.employee_id === currentUser?.id &&
-        request.request_type === 'Leave Request' &&
-        isAnnualLeaveType(request.leave_type) &&
-        request.created_at && new Date(request.created_at).getFullYear() === currentYear
-    ).map(request => ({
-        status: String(request.status || 'PENDING').toUpperCase(),
-        days: Math.max(0, Number(request.number_of_days) || 0)
-    }));
-    const annualRequests = [...currentAnnualLeaves, ...currentGenericAnnualLeaves];
-    const annualRequested = annualRequests.filter(request => request.status.startsWith('PENDING')).reduce((sum, request) => sum + request.days, 0);
-    const annualUtilized = annualRequests.filter(request => request.status.startsWith('APPROVED')).reduce((sum, request) => sum + request.days, 0);
-    const now = new Date();
-    const yearStart = new Date(currentYear, 0, 1);
-    const nextYearStart = new Date(currentYear + 1, 0, 1);
+    const currentYear = Number(today.slice(0, 4));
+    const annualAllowance = leavePlanner.allowance(profile?.annual_leave_allowance);
+    const personalLeave = leavePlanner.combine(dashboardLeaves || [], dashboardGenericRequests || [])
+        .filter(item => item.employee === userId);
+    const {approved: annualUtilized, pending: annualRequested} = leavePlanner.totals(personalLeave, currentYear).annual;
+    const yearStart = Date.UTC(currentYear, 0, 1);
+    const nextYearStart = Date.UTC(currentYear + 1, 0, 1);
     const daysInYear = Math.round((nextYearStart - yearStart) / 86400000);
-    const elapsedDays = Math.min(daysInYear, Math.max(1, Math.floor((now - yearStart) / 86400000) + 1));
-    const accruedAnnualLeave = annualAllowance === null ? null : annualAllowance * (elapsedDays / daysInYear);
+    const elapsedDays = (Date.parse(today) - yearStart) / 86400000 + 1;
+    const accruedAnnualLeave = annualAllowance === null || !requestsAvailable ? null : annualAllowance * (elapsedDays / daysInYear);
     const annualAvailable = accruedAnnualLeave === null ? null : Math.max(0, accruedAnnualLeave - annualUtilized - annualRequested);
-    const annualAvailableByYearEnd = annualAllowance === null ? null : Math.max(0, annualAllowance - annualUtilized - annualRequested);
-    const annualBalanceAsOf = now.toLocaleDateString(undefined, { day: '2-digit', month: 'short', year: 'numeric' });
+    const annualAvailableByYearEnd = accruedAnnualLeave === null ? null : Math.max(0, annualAllowance - annualUtilized - annualRequested);
+    const annualBalanceAsOf = now.toLocaleDateString(localize('en-GB', 'ar-SA-u-ca-gregory'), { timeZone: 'Asia/Riyadh', day: '2-digit', month: 'short', year: 'numeric' });
     const canUsePersonalLeaveWidgets = ['EMPLOYEE', 'MANAGER', 'SUPERVISOR'].includes(String(currentUserRole || '').toUpperCase());
 
     let announcementsHTML = announcementsList.map(a => `
@@ -3555,28 +3754,38 @@ async function renderDashboard() {
     // Expiration Alerts
     let expirationAlerts = '';
 
-    // Fetch docs and contracts in parallel
     try {
+        if (canOpenDocuments) expirationAlerts = await loadExpirationAlerts();
+    } catch {
+        expirationAlerts = `<p class="ui02-empty-state" role="status">${localize('Document dates could not be loaded.', 'تعذر تحميل تواريخ المستندات.')}</p>`;
+    }
+    async function loadExpirationAlerts() {
+        let alerts = '';
         let dashboardDocumentsQuery = window.supabaseClient
             .from('employee_documents')
             .select('id, employee_id, doc_name, expiration_date');
         if (currentUserRole !== 'ADMIN') {
-            dashboardDocumentsQuery = dashboardDocumentsQuery.eq('employee_id', currentUser.id);
+            dashboardDocumentsQuery = dashboardDocumentsQuery.eq('employee_id', userId);
         }
 
         const fetchPromises = [dashboardDocumentsQuery];
 
         if (currentUserRole === 'ADMIN') {
-            fetchPromises.push(window.supabaseClient.from('contracts').select('*'));
+            fetchPromises.push((async()=>{
+                const result=await window.supabaseClient.from('contracts').select('end_date,is_archived');
+                return ['42703','PGRST204'].includes(result.error?.code)
+                    ? window.supabaseClient.from('contracts').select('end_date') : result;
+            })());
         }
 
         const results = await Promise.all(fetchPromises);
-        const docs = results[0].data || [];
+        if (results.some(result => result.error || !Array.isArray(result.data))) throw new Error('Document summary unavailable');
+        const docs = results[0].data;
 
         const documentExpiryStates = docs.map(documentRecord => ({
             documentRecord,
             expiryInfo: getDocumentExpiryInfo(documentRecord.expiration_date)
-        }));
+        })).sort((a, b) => a.expiryInfo.daysLeft - b.expiryInfo.daysLeft);
         const expiredDocs = documentExpiryStates.filter(({ expiryInfo }) => expiryInfo.daysLeft !== null && expiryInfo.daysLeft <= 0);
         const expiringDocs = documentExpiryStates.filter(({ expiryInfo }) => expiryInfo.daysLeft > 0 && expiryInfo.daysLeft <= 30);
         if (expiredDocs.length > 0 || expiringDocs.length > 0) {
@@ -3591,7 +3800,7 @@ async function renderDashboard() {
                 `;
             }).join('');
 
-            expirationAlerts += `
+            alerts += `
                 <section class="document-expiry-dashboard" aria-labelledby="documentExpiryDashboardTitle">
                     <h3 id="documentExpiryDashboardTitle" class="sr-only">${t('doc_expiry_overview')}</h3>
                     <div class="document-expiry-summary-grid">
@@ -3606,39 +3815,49 @@ async function renderDashboard() {
                             <i data-lucide="arrow-up-right" aria-hidden="true"></i>
                         </a>
                     </div>
+                    <details class="dashboard-document-list">
+                    <summary>${localize('View document names', 'عرض أسماء المستندات')}</summary>
                     <div class="table-responsive document-expiry-name-table-wrap">
                         <table class="data-table document-expiry-name-table">
                             <thead><tr><th>${t('docs_expired')}</th><th>${t('docs_expiring')}</th></tr></thead>
                             <tbody>${expiryRows}</tbody>
                         </table>
                     </div>
+                    </details>
                 </section>
             `;
         }
 
         if (currentUserRole === 'ADMIN' && results[1]) {
             const contracts = results[1].data || [];
-            const expiringContracts = contracts.filter(c => c.end_date && (new Date(c.end_date) - new Date()) / (1000 * 60 * 60 * 24) < 30);
+            const expiringContracts = contracts.filter(c => {
+                const days = getDocumentExpiryInfo(c.end_date).daysLeft;
+                return !c.is_archived && days !== null && days > 0 && days <= 30;
+            });
             if (expiringContracts.length > 0) {
-                expirationAlerts += `
+                alerts += `
                     <div class="dashboard-alert dashboard-alert-warning">
-                        <strong>${t('contract_expiring')}:</strong> ${expiringContracts.length}
+                        <a href="?view=documents&documentStatus=expiring&documentType=contract" onclick="event.preventDefault(); openDocumentsByExpiryStatus('expiring','contract')">
+                            <strong>${t('contract_expiring')}</strong> · ${expiringContracts.length}
+                        </a>
                     </div>
                 `;
             }
         }
-    } catch (e) { }
-
+        return alerts;
+    }
+    if (epoch !== viewSessionEpoch) return '';
     let employeesRadarWidgetHTML = '';
     let dashboardKpiWidgetHTML = '';
     let lastLoginWidgetHTML = '';
-    if (canViewEmployeesRadar()) {
+    if (showRadar) {
         const allProfiles = currentUserRole === 'ADMIN' ? ((await db.fetchAllProfiles()) || []) : [];
+        if (epoch !== viewSessionEpoch) return '';
         const lastLoginsHTML = renderRecentLoginsHTML(allProfiles);
         const clockedInEmployees = (dashboardAttendance || []).filter(record => record.clock_in_time && !record.clock_out_time);
         const clockedOutEmployees = (dashboardAttendance || []).filter(record => record.clock_in_time && record.clock_out_time);
-        const openTasks = (dashboardTasks || []).filter(isOpenDashboardTask).length;
-        const pendingRequests = (dashboardGenericRequests || []).filter(request => String(request.status || '').toUpperCase().startsWith('PENDING')).length;
+        const openTasks = dashboardTasks?.filter(isOpenDashboardTask).length ?? '—';
+        const pendingRequests = dashboardGenericRequests?.filter(request => String(request.status || '').toUpperCase().startsWith('PENDING')).length ?? '—';
         const radarGroups = renderEmployeesRadarGroups(dashboardAttendance || []);
 
         employeesRadarWidgetHTML = `
@@ -3652,65 +3871,55 @@ async function renderDashboard() {
                 <div class="card-title">${t('last_login')}</div>
                 <div id="recentLoginsList" aria-live="polite">${lastLoginsHTML}</div>
             </section>` : '';
-        window.initializeEmployeesRadar?.(dashboardAttendance || []);
     }
 
     const recentUpdatesHTML = `
         <section class="card ui02-activity-panel">
-            <div class="ui02-panel-heading"><div class="card-title">${currentLang === 'ar' ? 'آخر التحديثات' : 'Recent updates'}</div><span class="ui02-panel-note">${currentLang === 'ar' ? 'اليوم' : 'Today'}</span></div>
+            <div class="ui02-panel-heading"><div class="card-title">${localize('My activity', 'نشاطي')}</div></div>
             <div class="ui02-activity-list">
-                <div><i data-lucide="megaphone"></i><span>${dashboardAnnouncementCount ? (currentLang === 'ar' ? 'تم نشر إعلان جديد للفريق' : 'A new team announcement is available') : (currentLang === 'ar' ? 'لا توجد إعلانات جديدة' : 'No new announcements')}</span></div>
-                <div><i data-lucide="calendar-check-2"></i><span>${isClockedIn ? (currentLang === 'ar' ? 'تم تسجيل حضورك اليوم' : 'Your attendance is active today') : (currentLang === 'ar' ? 'لم يتم تسجيل حضور اليوم' : 'Attendance has not started today')}</span></div>
-                <div><i data-lucide="clipboard-list"></i><span>${dashboardPendingRequestCount ? `${dashboardPendingRequestCount} ${currentLang === 'ar' ? 'طلبات تحتاج للمراجعة' : 'request(s) need review'}` : (currentLang === 'ar' ? 'لا توجد طلبات معلقة' : 'No pending requests')}</span></div>
+                ${showAnnouncements ? `<div><i data-lucide="megaphone"></i><span>${announcementsUnavailable ? localize('Announcements unavailable', 'الإعلانات غير متاحة') : announcementsList.length ? escapeHTML(announcementsList[0].title) : t('dash_no_announcements')}</span></div>` : ''}
+                <div><i data-lucide="calendar-check-2"></i><span data-attendance-status>${dashboardAttendanceLabel}</span></div>
+                ${canOpenRequests ? `<div><i data-lucide="clipboard-list"></i><span>${localize('My pending requests', 'طلباتي المعلقة')} · ${dashboardPendingRequestCount}</span></div>` : ''}
             </div>
         </section>`;
-
-    const dashboardOpenTaskRecords = (dashboardTasks || []).filter(isOpenDashboardTask);
-    const dashboardDueSoonTaskRecords = dashboardOpenTaskRecords.filter(task => {
-        if (!task.due_date) return false;
-        const daysUntilDue = (new Date(`${task.due_date}T23:59:59`) - now) / 86400000;
-        return daysUntilDue >= 0 && daysUntilDue <= 7;
-    });
-    const dashboardAttentionTaskRecords = dashboardOpenTaskRecords
-        .filter(task => {
-            const daysUntilDue = task.due_date ? (new Date(`${task.due_date}T23:59:59`) - now) / 86400000 : null;
-            return ['urgent', 'critical'].includes(String(task.priority || '').toLowerCase())
-                || task.status === 'late'
-                || (daysUntilDue !== null && daysUntilDue <= 7);
-        })
-        .sort((a, b) => {
-            const aUrgency = ['urgent', 'critical'].includes(String(a.priority || '').toLowerCase()) ? 0 : 1;
-            const bUrgency = ['urgent', 'critical'].includes(String(b.priority || '').toLowerCase()) ? 0 : 1;
-            return aUrgency - bUrgency || String(a.due_date || '9999-12-31').localeCompare(String(b.due_date || '9999-12-31'));
-        })
-        .slice(0, 4);
-    const dashboardTaskQueueHTML = dashboardAttentionTaskRecords.length
-        ? dashboardAttentionTaskRecords.map(task => {
-            const taskTitle = getLocalizedTaskTitle(task) || task.title || (currentLang === 'ar' ? 'مهمة بدون عنوان' : 'Untitled task');
-            const assigneeName = task.assignee ? (window.formatEmployeeName(task.assignee) || task.assignee.full_name) : '';
-            const dueLabel = task.due_date ? new Intl.DateTimeFormat(currentLang === 'ar' ? 'ar-SA' : 'en', { month: 'short', day: 'numeric' }).format(new Date(`${task.due_date}T12:00:00`)) : (currentLang === 'ar' ? 'بدون موعد' : 'No due date');
-            const urgencyLabel = task.status === 'late' ? (currentLang === 'ar' ? 'متأخرة' : 'Overdue') : (task.priority || (currentLang === 'ar' ? 'عادية' : 'Normal'));
-            return `<button type="button" class="ui02-focus-task" onclick="openTaskDetailsModal('${task.id}')"><span class="ui02-focus-task-index">${escapeHTML(String(task.priority || '•').slice(0, 1).toUpperCase())}</span><span class="ui02-focus-task-body"><strong>${escapeHTML(taskTitle)}</strong><small>${assigneeName ? `${currentLang === 'ar' ? 'مُعيّنة إلى' : 'Assigned to'} ${escapeHTML(assigneeName)} · ` : ''}${escapeHTML(dueLabel)}</small></span><span class="ui02-focus-task-state">${escapeHTML(urgencyLabel)}</span></button>`;
-        }).join('')
-        : `<div class="ui02-focus-empty"><i data-lucide="check-circle-2"></i><span>${currentLang === 'ar' ? 'لا توجد مهام تحتاج إلى متابعة.' : 'No tasks need immediate attention.'}</span></div>`;
 
     const dashboardWorkFocusHTML = `
-        <section class="card ui02-operating-overview ui02-dashboard-work-focus" aria-label="${currentLang === 'ar' ? 'قائمة المهام المهمة' : 'Work focus'}">
-            <div class="ui02-operating-heading"><div><span class="ui02-section-kicker">${currentLang === 'ar' ? 'متابعة العمل' : 'WORK FOCUS'}</span><h2>${currentLang === 'ar' ? 'المهام التي تحتاج قراراً' : 'Work that needs a decision'}</h2><p>${currentLang === 'ar' ? 'أبرز المهام المفتوحة مرتبة حسب الأولوية والموعد.' : 'The most relevant open work, ranked by urgency and due date.'}</p></div><button type="button" class="btn btn-secondary ui02-inline-link" onclick="renderView('tasks')">${currentLang === 'ar' ? 'فتح إدارة المهام' : 'Open task manager'} <i data-lucide="arrow-up-right"></i></button></div>
-            <div class="ui02-operating-metrics"><div><strong>${dashboardOpenTaskRecords.length}</strong><span>${currentLang === 'ar' ? 'مهام مفتوحة' : 'Open tasks'}</span></div><div><strong>${dashboardAttentionTaskRecords.length}</strong><span>${currentLang === 'ar' ? 'تحتاج متابعة' : 'Need attention'}</span></div><div><strong>${dashboardDueSoonTaskRecords.length}</strong><span>${currentLang === 'ar' ? 'مستحقة هذا الأسبوع' : 'Due this week'}</span></div></div>
-            <div class="ui02-focus-queue" aria-label="${currentLang === 'ar' ? 'قائمة المهام المهمة' : 'Focus queue'}"><div class="ui02-focus-queue-heading"><strong>${currentLang === 'ar' ? 'قائمة التركيز' : 'Focus queue'}</strong><span>${dashboardAttentionTaskRecords.length} ${currentLang === 'ar' ? 'عناصر' : 'items'}</span></div>${dashboardTaskQueueHTML}</div>
+        <section class="card ui02-operating-overview ui02-dashboard-work-focus" aria-label="${localize('Work focus', 'تركيز العمل')}">
+            <div class="ui02-operating-heading">
+                <div><span class="ui02-section-kicker">${localize('WORK FOCUS', 'متابعة العمل')}</span>
+                    <h2>${currentUserRole === 'ADMIN' ? localize('Team tasks', 'مهام الفريق') : localize('Assigned to me', 'المهام المسندة إليّ')}</h2>
+                </div>
+                <button type="button" class="btn btn-secondary ui02-inline-link" onclick="renderView('tasks')">${localize('Task manager', 'إدارة المهام')} <i data-lucide="arrow-up-right"></i></button>
+            </div>
+            ${showFocus ? renderDashboardFocus(dashboardTasks, today, localize) : ''}
         </section>`;
 
+    const shortLeaveEnabled = canUsePersonalLeaveWidgets && canOpenRequests && canCurrentUserUseFeature('request_edit');
+    const quickActions = [
+        canOpenTasks && ['tasks', 'list-checks', localize('Task manager', 'إدارة المهام')],
+        canOpenRequests && ['requests', 'inbox', localize('My requests', 'طلباتي')],
+        canOpenEmployeeDirectory && ['employees', 'users-round', localize('Employee directory', 'دليل الموظفين')],
+        currentUserRole === 'ADMIN' && ['announce', 'megaphone', localize('Post announcement', 'إضافة إعلان')]
+    ].filter(Boolean);
+    const showQuickActions = canCurrentUserUseFeature('dashboard_quick_actions') && quickActions.length > 0;
+    const teamHierarchy = await renderTeamHierarchyWidget();
+    if (epoch !== viewSessionEpoch) return '';
+    if (showRadar && currentView === 'dashboard') window.initializeEmployeesRadar?.(dashboardAttendance || []);
+
     return `
-        <div class="page-header">
+        <div class="page-header ui02-dashboard-header">
             <div>
                 <h1 class="page-title">${welcomeMessage}</h1>
-                <p class="page-subtitle">${t('welcome_sub')}</p>
+                <p class="page-subtitle"><i data-lucide="calendar-days" aria-hidden="true"></i>${annualBalanceAsOf}</p>
             </div>
+            <button type="button" class="btn btn-secondary dashboard-refresh" onclick="renderView('dashboard', true)">
+                <i data-lucide="refresh-cw" aria-hidden="true"></i>${localize('Refresh', 'تحديث')}
+            </button>
         </div>
 
         <div class="ui02-dashboard-shell" data-ui-layout="dashboard">
             <main class="ui02-dashboard-primary" aria-label="${currentLang === 'ar' ? 'نظرة عامة على الموارد البشرية' : 'HR overview'}">
+            ${currentUserRole === 'ADMIN' || canOpenDocuments || showQuickActions ? `
             <section class="ui02-dashboard-section ui02-admin-control-section" aria-label="${currentLang === 'ar' ? 'مركز التحكم وأدوات لوحة المعلومات' : 'Admin Control and dashboard tools'}">
             ${currentUserRole === 'ADMIN' ? `
             <section class="card ui02-admin-banner fade-in-up dashboard-admin-card">
@@ -3731,38 +3940,64 @@ async function renderDashboard() {
             </section>
             ` : ''}
             <section class="ui02-dashboard-top-grid ui02-admin-tools-grid" aria-label="${currentLang === 'ar' ? 'صحة المستندات والإجراءات السريعة' : 'Documents health and work shortcuts'}">
-                <section class="card ui02-expiry-card"><div class="ui02-panel-heading"><div><span class="ui02-section-kicker">${currentLang === 'ar' ? 'صحة المستندات' : 'DOCUMENT HEALTH'}</span><div class="card-title">${currentLang === 'ar' ? 'المستندات المنتهية أو القريبة من الانتهاء' : 'Expired documents / expiring soon'}</div></div></div>${expirationAlerts || `<p class="ui02-empty-state">${currentLang === 'ar' ? 'لا توجد مستندات تحتاج إلى متابعة.' : 'No document expirations require attention.'}</p>`}</section>
-                <section class="card ui02-quick-actions"><div class="ui02-panel-heading"><div><span class="ui02-section-kicker">${currentLang === 'ar' ? 'اختصارات العمل' : 'WORK SHORTCUTS'}</span><div class="card-title">${currentLang === 'ar' ? 'إجراءات سريعة' : 'Quick actions'}</div></div><span class="ui02-panel-note">${currentLang === 'ar' ? 'اختصارات' : 'Shortcuts'}</span></div><div class="ui02-action-grid"><button type="button" class="ui02-action-tile" onclick="renderView('tasks')"><i data-lucide="list-checks"></i><span>${currentLang === 'ar' ? 'إدارة المهام' : 'Task manager'}</span></button><button type="button" class="ui02-action-tile" onclick="renderView('requests')"><i data-lucide="inbox"></i><span>${currentLang === 'ar' ? 'عرض الطلبات' : 'Review requests'}</span></button>${canOpenEmployeeDirectory ? `<button type="button" class="ui02-action-tile" onclick="renderView('employees')"><i data-lucide="users-round"></i><span>${currentLang === 'ar' ? 'دليل الموظفين' : 'Employee directory'}</span></button>` : ''}${currentUserRole === 'ADMIN' ? `<button type="button" class="ui02-action-tile" onclick="showAnnouncementModal()"><i data-lucide="megaphone"></i><span>${currentLang === 'ar' ? 'إضافة إعلان' : 'Post announcement'}</span></button>` : ''}</div></section>
+                ${canOpenDocuments ? `<section class="card ui02-expiry-card">
+                    <div class="ui02-panel-heading">
+                        <div class="card-title">${localize('Document health', 'حالة المستندات')}</div>
+                        <button type="button" class="dashboard-jump" onclick="renderView('documents')">${localize('Documents', 'المستندات')} <i data-lucide="arrow-up-right"></i></button>
+                    </div>
+                    ${expirationAlerts || `<p class="ui02-empty-state dashboard-documents-clear"><i data-lucide="circle-check" aria-hidden="true"></i>${localize('No expired documents or renewals due in 30 days.', 'لا توجد مستندات منتهية أو تستحق التجديد خلال ٣٠ يومًا.')}</p>`}
+                </section>` : ''}
+                ${showQuickActions ? `<section class="card ui02-quick-actions">
+                    <div class="ui02-panel-heading"><div class="card-title">${localize('Quick actions', 'إجراءات سريعة')}</div></div>
+                    <div class="ui02-action-grid">${quickActions.map(([view, icon, label]) =>
+                        `<button type="button" class="ui02-action-tile" onclick="${view === 'announce' ? 'showAnnouncementModal()' : `renderView('${view}')`}"><i data-lucide="${icon}" aria-hidden="true"></i><span>${label}</span></button>`
+                    ).join('')}</div>
+                </section>` : ''}
             </section>
-            </section>
+            </section>` : ''}
 
-            <section class="ui02-dashboard-section ui02-dashboard-snapshot-section" aria-label="${currentLang === 'ar' ? 'الحضور والإعلانات والطلبات' : 'Attendance, announcements, and requests'}">
-                <div class="ui02-section-heading"><div><span class="ui02-section-kicker">${currentLang === 'ar' ? 'ملخص اليوم' : 'TODAY AT A GLANCE'}</span><h2>${currentLang === 'ar' ? 'الحضور والإعلانات والطلبات' : 'Attendance, announcements, and requests'}</h2></div></div>
+            <section class="ui02-dashboard-section ui02-dashboard-snapshot-section" aria-label="${localize('Today at a glance', 'ملخص اليوم')}">
                 <div class="ui02-command-grid">
-                    <article class="card ui02-command-card ui02-command-card--blue ui02-command-card--attendance"><span>${currentLang === 'ar' ? 'الحضور اليوم' : 'Attendance today'}</span><strong>${escapeHTML(dashboardAttendanceLabel)}</strong><small>${isClockedIn ? (currentLang === 'ar' ? 'تسجيل الانصراف عند المغادرة' : 'Clock out when you leave') : (currentLang === 'ar' ? 'ابدأ دوامك لتحديث الحالة' : 'Clock in to update status')}</small>${isClockedIn
+                    <article class="card ui02-command-card ui02-command-card--blue ui02-command-card--attendance">
+                        <span><i data-lucide="clock" aria-hidden="true"></i>${localize('Attendance today', 'الحضور اليوم')}</span>
+                        <strong data-attendance-status aria-live="polite">${escapeHTML(dashboardAttendanceLabel)}</strong>
+                        <small>${attendanceUnavailable ? localize('Refresh to check attendance', 'حدّث الصفحة للتحقق من الحضور') : escapeHTML(dashboardPunchSummary(todayAttendance))}</small>
+                        ${!canClock ? '' : isClockedIn
                         ? `<button id="attendanceClockButton" class="employees-radar-clockout dashboard-attendance-clockout" onclick="handleClockOutPrompt('${todayAttendance.id}')" aria-label="${escapeHTML(t('attendance_clock_out'))}">${currentLang === 'ar' ? `<span class="dashboard-clock-button-label">${escapeHTML(t('attendance_clock_out'))}</span><i data-lucide="log-out" aria-hidden="true"></i>` : `<i data-lucide="log-out" aria-hidden="true"></i><span class="dashboard-clock-button-label">${escapeHTML(t('attendance_clock_out'))}</span>`}</button>`
                         : `<button id="attendanceClockButton" class="btn-primary dashboard-attendance-clockin" onclick="handleClockIn()">${t('attendance_clock_in')}</button>`
-                    }</article>
-                    <article class="card ui02-command-card ui02-command-card--teal"><span>${currentLang === 'ar' ? 'الإعلانات' : 'Announcements'}</span><strong>${dashboardAnnouncementCount}</strong><small>${currentLang === 'ar' ? 'تحديثات للفريق' : 'Updates for your team'}</small></article>
-                    <article class="card ui02-command-card ui02-command-card--amber"><span>${currentLang === 'ar' ? 'طلبات قيد المراجعة' : 'Requests to review'}</span><strong>${dashboardPendingRequestCount}</strong><small>${currentLang === 'ar' ? 'تحتاج إلى متابعتك' : 'Waiting for your attention'}</small></article>
+                    }
+                    </article>
+                    ${showAnnouncements ? `<article class="card ui02-command-card ui02-command-card--teal">
+                        <span><i data-lucide="megaphone" aria-hidden="true"></i>${localize('Announcements', 'الإعلانات')}</span>
+                        <strong>${dashboardAnnouncementCount}</strong>
+                        <small>${announcementsUnavailable ? unavailable : localize('Team announcements', 'إعلانات الفريق')}</small>
+                        <button type="button" class="dashboard-jump" onclick="document.getElementById('dashboardAnnouncements').focus()">${localize('Read announcements', 'قراءة الإعلانات')} <i data-lucide="arrow-down"></i></button>
+                    </article>` : ''}
+                    ${canOpenRequests ? `<article class="card ui02-command-card ui02-command-card--amber">
+                        <span><i data-lucide="inbox" aria-hidden="true"></i>${localize('My pending requests', 'طلباتي المعلقة')}</span>
+                        <strong>${dashboardPendingRequestCount}</strong>
+                        <small>${requestsAvailable ? localize('Awaiting approval', 'بانتظار الموافقة') : unavailable}</small>
+                        <button type="button" class="dashboard-jump" onclick="renderView('requests')">${localize('View requests', 'عرض الطلبات')} <i data-lucide="arrow-up-right"></i></button>
+                    </article>` : ''}
                 </div>
             </section>
 
+            ${showFocus || showRadar ? `
             <section class="ui02-dashboard-section ui02-dashboard-operating-section ui02-employees-radar-section" aria-label="${employeesRadarWidgetHTML ? (currentLang === 'ar' ? 'رادار الموظفين وتركيز العمل' : 'Employees Radar and work focus') : (currentLang === 'ar' ? 'تركيز العمل' : 'Work focus')}">
                 ${employeesRadarWidgetHTML ? `<div class="ui02-radar-primary">${employeesRadarWidgetHTML}</div>` : ''}
-                <div class="ui02-radar-followup-row">
-                    <div class="ui02-dashboard-work-focus-slot">${dashboardWorkFocusHTML}</div>
+                ${showFocus || lastLoginWidgetHTML ? `<div class="ui02-radar-followup-row">
+                    ${showFocus ? `<div class="ui02-dashboard-work-focus-slot">${dashboardWorkFocusHTML}</div>` : ''}
                     ${lastLoginWidgetHTML ? `<div class="ui02-dashboard-last-login-slot">${lastLoginWidgetHTML}</div>` : ''}
-                </div>
-            </section>
+                </div>` : ''}
+            </section>` : ''}
 
-            <section class="card ui02-announcement-panel ui02-dashboard-announcements">
+            ${showAnnouncements ? `<section class="card ui02-announcement-panel ui02-dashboard-announcements" id="dashboardAnnouncements" tabindex="-1">
                 <div class="ui02-panel-heading"><div class="card-title" style="margin:0;">${t('announcements')}</div>${currentUserRole === 'ADMIN' ? `<button class="btn-primary btn-sm" onclick="showAnnouncementModal()">${t('post_announcement')}</button>` : ''}</div>
                 <div class="announcement-list ui02-scroll-region">${announcementsHTML}</div>
-            </section>
+            </section>` : ''}
 
             <section class="ui02-dashboard-section ui02-dashboard-kpi-section" aria-label="${currentLang === 'ar' ? 'مؤشرات الأداء وآخر التحديثات' : 'KPI overview and recent updates'}">
-                <div class="ui02-section-heading"><div><span class="ui02-section-kicker">${currentLang === 'ar' ? 'نبض القوى العاملة' : 'WORKFORCE PULSE'}</span><h2>${currentLang === 'ar' ? 'المؤشرات وآخر التحديثات' : 'KPI overview and recent updates'}</h2></div></div>
+                ${dashboardKpiWidgetHTML ? `<div class="ui02-section-heading"><div><span class="ui02-section-kicker">${currentLang === 'ar' ? 'نبض القوى العاملة' : 'WORKFORCE PULSE'}</span><h2>${currentLang === 'ar' ? 'المؤشرات وآخر التحديثات' : 'KPI overview and recent updates'}</h2></div></div>` : ''}
                 <div class="ui02-kpi-announcement-grid ui02-dashboard-kpi-updates${dashboardKpiWidgetHTML ? '' : ' ui02-dashboard-pair--single'}"><div class="ui02-dashboard-kpi-slot">${dashboardKpiWidgetHTML}</div>${recentUpdatesHTML}</div>
             </section>
 
@@ -3774,11 +4009,11 @@ async function renderDashboard() {
                 </div>
             </section>
 
-            <section class="ui02-dashboard-section ui02-dashboard-team-section" aria-label="${currentLang === 'ar' ? 'التسلسل الهرمي للفريق' : 'Team hierarchy'}"><div class="ui02-team-widgets">${await renderTeamHierarchyWidget()}</div></section>
+            <section class="ui02-dashboard-section ui02-dashboard-team-section" aria-label="${currentLang === 'ar' ? 'التسلسل الهرمي للفريق' : 'Team hierarchy'}"><div class="ui02-team-widgets">${teamHierarchy}</div></section>
 
             ${canUsePersonalLeaveWidgets ? `<section class="ui02-dashboard-section ui02-personal-widgets" aria-label="${currentLang === 'ar' ? 'مزايا الإجازات الشخصية' : 'Personal leave widgets'}">
-                <section class="card ui02-leave-card annual-leave-widget"><div class="annual-leave-widget-title"><i data-lucide="plane-takeoff"></i><span>${t('dashboard_annual_leave')}</span></div><div class="annual-leave-widget-balance"><i data-lucide="luggage"></i><strong>${annualAvailable.toFixed(2)}</strong></div><div class="annual-leave-widget-date">${t('dashboard_days_available_as_of')} ${annualBalanceAsOf}</div><div class="annual-leave-widget-breakdown"><span>${annualRequested.toFixed(2)} ${t('dashboard_days_requested')}</span><span>${annualUtilized.toFixed(2)} ${t('dashboard_days_utilized')}</span><span>${annualAvailableByYearEnd.toFixed(2)} ${t('dashboard_days_available_year_end')}</span></div></section>
-                <section class="card ui02-short-leave-card short-leave-card"><div class="short-leave-title"><i data-lucide="person-standing"></i><span>${t('dashboard_short_leave')}</span></div><div class="short-leave-reasons"><label><input type="radio" name="dashboardShortLeaveReason" value="I am running late to the office."> ${t('dashboard_short_late')}</label><label><input type="radio" name="dashboardShortLeaveReason" value="I will be out for a meeting."> ${t('dashboard_short_meeting')}</label><label><input type="radio" name="dashboardShortLeaveReason" value="I need to attend an urgent family matter."> ${t('dashboard_short_family')}</label><label><input type="radio" name="dashboardShortLeaveReason" value="I have an important outing to run."> ${t('dashboard_short_outing')}</label></div><div class="short-leave-durations"><button type="button" class="short-leave-duration-button" onclick="submitDashboardShortLeave(15)">${t('dashboard_15_minutes')}</button><button type="button" class="short-leave-duration-button" onclick="submitDashboardShortLeave(60)">${t('dashboard_1_hour')}</button><button type="button" class="short-leave-duration-button" onclick="submitDashboardShortLeave(120)">${t('dashboard_2_hours')}</button><button type="button" class="short-leave-duration-button" onclick="submitDashboardShortLeave(180)">${t('dashboard_3_hours')}</button><button type="button" class="short-leave-duration-button" onclick="submitDashboardShortLeave(1440)">${t('dashboard_1_day')}</button></div></section>
+                <section class="card ui02-leave-card annual-leave-widget"><div class="annual-leave-widget-title"><i data-lucide="plane-takeoff"></i><span>${t('dashboard_annual_leave')}</span></div><div class="annual-leave-widget-balance"><i data-lucide="luggage"></i><strong>${annualAvailable === null ? '—' : annualAvailable.toFixed(2)}</strong></div><div class="annual-leave-widget-date">${t('dashboard_days_available_as_of')} ${annualBalanceAsOf}${annualAvailable === null ? ` · ${localize('Balance unavailable', 'الرصيد غير متاح')}` : ''}</div><div class="annual-leave-widget-breakdown"><span>${requestsAvailable ? annualRequested.toFixed(2) : '—'} ${t('dashboard_days_requested')}</span><span>${requestsAvailable ? annualUtilized.toFixed(2) : '—'} ${t('dashboard_days_utilized')}</span><span>${annualAvailableByYearEnd === null ? '—' : annualAvailableByYearEnd.toFixed(2)} ${t('dashboard_days_available_year_end')}</span></div></section>
+                ${shortLeaveEnabled ? `<section class="card ui02-short-leave-card short-leave-card"><div class="short-leave-title"><i data-lucide="person-standing"></i><span>${t('dashboard_short_leave')}</span></div><div class="short-leave-reasons"><label><input type="radio" name="dashboardShortLeaveReason" value="I am running late to the office."> ${t('dashboard_short_late')}</label><label><input type="radio" name="dashboardShortLeaveReason" value="I will be out for a meeting."> ${t('dashboard_short_meeting')}</label><label><input type="radio" name="dashboardShortLeaveReason" value="I need to attend an urgent family matter."> ${t('dashboard_short_family')}</label><label><input type="radio" name="dashboardShortLeaveReason" value="I have an important outing to run."> ${t('dashboard_short_outing')}</label></div><div class="short-leave-durations"><button type="button" class="short-leave-duration-button" onclick="submitDashboardShortLeave(15)">${t('dashboard_15_minutes')}</button><button type="button" class="short-leave-duration-button" onclick="submitDashboardShortLeave(60)">${t('dashboard_1_hour')}</button><button type="button" class="short-leave-duration-button" onclick="submitDashboardShortLeave(120)">${t('dashboard_2_hours')}</button><button type="button" class="short-leave-duration-button" onclick="submitDashboardShortLeave(180)">${t('dashboard_3_hours')}</button><button type="button" class="short-leave-duration-button" onclick="submitDashboardShortLeave(1440)">${t('dashboard_1_day')}</button></div></section>` : ''}
             </section>` : ''}
 
             <section class="card ui02-rail-note"><i data-lucide="shield-check"></i><div><strong>${currentLang === 'ar' ? 'مساحة آمنة' : 'Secure workspace'}</strong><p>${currentLang === 'ar' ? 'تظهر الإجراءات حسب صلاحيات حسابك.' : 'Actions are shown according to your account permissions.'}</p></div></section>
@@ -3808,14 +4043,21 @@ async function renderDashboard() {
             </div>
         </div>
 
+        ${renderClockOutModals()}
+    `;
+}
+
+function renderClockOutModals() {
+    const label = attendanceLog.label;
+    return `
         <!-- Clock Out Modal -->
-        <div class="modal" id="clockOutModal">
+        <div class="modal" id="clockOutModal" role="dialog" aria-modal="true" aria-labelledby="clockOutHeading">
             <div class="modal-content" style="max-width: 400px; text-align:center;">
                 <div class="modal-header">
-                    <h3>${t('attendance_clock_out')}</h3>
-                    <button class="close-modal" onclick="closeClockOutModal()"><i data-lucide="x" aria-hidden="true"></i></button>
+                    <h3 id="clockOutHeading">${t('attendance_clock_out')}</h3>
+                    <button class="close-modal" aria-label="${label('Close', 'إغلاق')}" onclick="closeClockOutModal()"><i data-lucide="x" aria-hidden="true"></i></button>
                 </div>
-                <p style="margin-bottom: 1.5rem; color:var(--color-text-secondary);">Please select your logout location:</p>
+                <p style="margin-bottom: 1.5rem; color:var(--color-text-secondary);">${label('Choose where you’re clocking out. An order location requires a photo.', 'اختر موقع الانصراف. يتطلب الانصراف من موقع الطلب صورة.')}</p>
                 <div style="display: flex; flex-direction:column; gap: 1rem;">
                     <button id="officeLocationClockOutButton" class="btn-primary" onclick="executeClockOut('OFFICE')">${t('attendance_location_office')}</button>
                     <button id="orderLocationClockOutButton" class="btn-primary" style="background:var(--color-warning);" onclick="executeClockOut('ORDER')">${t('attendance_location_order')}</button>
@@ -3826,22 +4068,22 @@ async function renderDashboard() {
         <div class="modal" id="orderClockOutCameraModal" role="dialog" aria-modal="true" aria-labelledby="orderClockOutCameraTitle">
             <div class="modal-content order-clockout-camera-modal">
                 <div class="modal-header">
-                    <h3 id="orderClockOutCameraTitle">Order location photo</h3>
-                    <button type="button" class="close-modal" onclick="cancelOrderClockOutPhoto()" aria-label="Cancel photo capture" title="Cancel photo capture"><i data-lucide="x" aria-hidden="true"></i></button>
+                    <h3 id="orderClockOutCameraTitle">${label('Order location photo', 'صورة موقع الطلب')}</h3>
+                    <button type="button" class="close-modal" onclick="cancelOrderClockOutPhoto()" aria-label="${label('Cancel photo capture', 'إلغاء التصوير')}" title="${label('Cancel photo capture', 'إلغاء التصوير')}"><i data-lucide="x" aria-hidden="true"></i></button>
                 </div>
-                <p class="order-clockout-camera-help">Take a current photo at the order location to complete clock out.</p>
+                <p class="order-clockout-camera-help">${label('Take a current photo at the order location to complete clock out.', 'التقط صورة حديثة في موقع الطلب لإتمام الانصراف.')}</p>
                 <div class="order-clockout-camera-stage">
                     <video id="orderClockOutCameraVideo" autoplay playsinline muted></video>
-                    <img id="orderClockOutCameraPreview" alt="Captured order location photo" hidden>
+                    <img id="orderClockOutCameraPreview" alt="${label('Captured order location photo', 'الصورة الملتقطة لموقع الطلب')}" hidden>
                     <canvas id="orderClockOutCameraCanvas" hidden></canvas>
                 </div>
-                <p id="orderClockOutCameraStatus" class="text-muted" aria-live="polite">Requesting camera access…</p>
+                <p id="orderClockOutCameraStatus" class="text-muted" aria-live="polite">${label('Requesting camera access…', 'جارٍ طلب إذن الكاميرا…')}</p>
                 <input id="orderClockOutCameraInput" type="file" accept="image/*" capture="environment" hidden onchange="useOrderClockOutPhotoFile(this.files?.[0])">
                 <div class="order-clockout-camera-actions">
-                    <button id="orderClockOutCaptureButton" type="button" class="btn-primary" onclick="captureOrderClockOutPhoto()">Take photo</button>
-                    <button id="orderClockOutDeviceCameraButton" type="button" class="btn btn-secondary" onclick="document.getElementById('orderClockOutCameraInput').click()">Use device camera</button>
-                    <button id="orderClockOutRetakeButton" type="button" class="btn btn-secondary" onclick="retakeOrderClockOutPhoto()" hidden>Retake</button>
-                    <button id="orderClockOutConfirmPhotoButton" type="button" class="btn-primary" onclick="confirmOrderClockOutPhoto()" hidden>Use photo</button>
+                    <button id="orderClockOutCaptureButton" type="button" class="btn-primary" onclick="captureOrderClockOutPhoto()">${label('Take photo', 'التقاط صورة')}</button>
+                    <button id="orderClockOutDeviceCameraButton" type="button" class="btn btn-secondary" onclick="document.getElementById('orderClockOutCameraInput').click()">${label('Use device camera', 'استخدام كاميرا الجهاز')}</button>
+                    <button id="orderClockOutRetakeButton" type="button" class="btn btn-secondary" onclick="retakeOrderClockOutPhoto()" hidden>${label('Retake', 'إعادة التصوير')}</button>
+                    <button id="orderClockOutConfirmPhotoButton" type="button" class="btn-primary" onclick="confirmOrderClockOutPhoto()" hidden>${label('Use photo', 'استخدام الصورة')}</button>
                 </div>
             </div>
         </div>
@@ -3880,8 +4122,19 @@ function renderEmployeesRadarGroups(records) {
         + group('ClockedOut', currentLang === 'ar' ? 'انصرفوا اليوم' : 'Clocked Out', clockedOut.length, renderEmployeesRadarRows(clockedOut, 'out'), 'out');
 }
 
+window.stopEmployeesRadar = function () {
+    if (employeesRadarTimer) clearInterval(employeesRadarTimer);
+    if (employeesRadarChannel) window.supabaseClient?.removeChannel?.(employeesRadarChannel);
+    employeesRadarTimer = null;
+    employeesRadarChannel = null;
+    window.refreshEmployeesRadar = null;
+    window.employeesRadarAttendanceCache = {};
+};
+
 window.initializeEmployeesRadar = function (attendance) {
+    window.stopEmployeesRadar();
     const refresh = async (records = attendance) => {
+        if (currentView !== 'dashboard' || window.refreshEmployeesRadar !== refresh) return;
         const active = (records || []).filter(record => record.clock_in_time && !record.clock_out_time);
         const clockedOut = (records || []).filter(record => record.clock_in_time && record.clock_out_time);
         const count = document.getElementById('employeesRadarCount');
@@ -3900,10 +4153,8 @@ window.initializeEmployeesRadar = function (attendance) {
     };
     window.refreshEmployeesRadar = refresh;
     setTimeout(() => refresh(), 0);
-    if (employeesRadarTimer) clearInterval(employeesRadarTimer);
     employeesRadarTimer = setInterval(async () => refresh(await db.fetchEmployeesRadarAttendance()), 10000);
-    if (employeesRadarChannel && window.supabaseClient) window.supabaseClient.removeChannel(employeesRadarChannel);
-    if (window.supabaseClient) {
+    if (window.supabaseClient?.channel) {
         employeesRadarChannel = window.supabaseClient.channel('employees-radar-live')
             .on('postgres_changes', { event: '*', schema: 'public', table: 'attendance' }, async () => refresh(await db.fetchEmployeesRadarAttendance()))
             .subscribe();
@@ -3997,9 +4248,64 @@ window.handleEmployeesRadarClockOut = async function (event) {
     await window.refreshEmployeesRadar?.(freshRecords);
 };
 
+function renderDashboardFocus(tasks, today, localize) {
+    if (!Array.isArray(tasks)) return `<p role="status">${localize('Tasks could not be loaded. Refresh to try again.', 'تعذر تحميل المهام. حدّث الصفحة للمحاولة مرة أخرى.')}</p>`;
+    const dateFormat = new Intl.DateTimeFormat(localize('en-GB', 'ar-SA-u-ca-gregory'), {
+        timeZone: 'UTC', month: 'short', day: 'numeric'
+    });
+    const open = tasks.filter(task => isOpenDashboardTask(task) && canOpenTaskDetails(task) &&
+        (currentUserRole === 'ADMIN' || task.assignee_id === currentUser.id || task.assignee_ids?.includes(currentUser.id)))
+        .map(task => {
+            const date = String(task.due_date || '').slice(0, 10);
+            const stamp = Date.parse(date);
+            const valid = Number.isFinite(stamp) && new Date(stamp).toISOString().slice(0, 10) === date;
+            const days = valid ? (stamp - Date.parse(today)) / 86400000 : null;
+            const late = taskStatusClass(task.status) === 'late' || (days !== null && days < 0);
+            const urgent = ['urgent', 'critical'].includes(String(task.priority || '').toLowerCase());
+            const soon = days !== null && days >= 0 && days < 7;
+            return { task, days, stamp, late, urgent, soon };
+        })
+        .sort((a, b) => Number(b.late) - Number(a.late) || Number(b.urgent) - Number(a.urgent)
+            || (a.days ?? Infinity) - (b.days ?? Infinity));
+    const groups = [
+        { id: 'all', label: localize('Open tasks', 'المهام المفتوحة'), items: open },
+        { id: 'attention', label: localize('Need attention', 'تحتاج متابعة'), items: open.filter(item => item.late || item.urgent || item.soon) },
+        { id: 'soon', label: localize('Next 7 days', 'خلال ٧ أيام'), items: open.filter(item => item.soon) }
+    ];
+    const selected = groups[1].items.length ? 'attention' : 'all';
+    const row = ({ task, days, stamp, late, urgent }) => {
+        const title = getLocalizedTaskTitle(task) || localize('Untitled task', 'مهمة بدون عنوان');
+        const due = days === null ? localize('No due date', 'بدون موعد') : days === 0 ? localize('Today', 'اليوم') : dateFormat.format(stamp);
+        const priority = String(task.priority || 'medium');
+        const state = late ? localize('Overdue', 'متأخرة') : urgent ? localize('Urgent', 'عاجلة') : taskDetailValue(priority[0].toUpperCase() + priority.slice(1), 'priority');
+        const name = task.assignee && window.formatEmployeeName(task.assignee);
+        return `<button type="button" class="ui02-focus-task" data-task-id="${escapeHTML(String(task.id))}" onclick="openTaskDetailsModal(this.dataset.taskId)">
+            <span class="ui02-focus-task-index"><i data-lucide="${late ? 'clock-alert' : urgent ? 'flag' : 'calendar'}" aria-hidden="true"></i></span>
+            <span class="ui02-focus-task-body"><strong dir="auto">${escapeHTML(title)}</strong><small>${name ? escapeHTML(name) + ' · ' : ''}${escapeHTML(due)}</small></span>
+            <span class="ui02-focus-task-state${late ? ' is-late' : ''}">${escapeHTML(state)}</span></button>`;
+    };
+    return `<div class="ui02-operating-metrics" role="group" aria-label="${localize('Filter tasks', 'تصفية المهام')}">
+        ${groups.map(({ id, label, items }) => `<button type="button" aria-pressed="${id === selected}" aria-controls="focus-${id}" onclick="selectDashboardFocus(this)"><strong>${items.length}</strong><span>${label}</span></button>`).join('')}
+    </div>
+    <div class="ui02-focus-queue" aria-live="polite">
+        ${groups.map(({ id, label, items }) => `<div id="focus-${id}" ${id === selected ? '' : 'hidden'}>
+            <div class="ui02-focus-queue-heading"><strong>${label}</strong><span>${items.length > 4 ? localize(`Showing 4 of ${items.length}`, `عرض ٤ من ${items.length}`) : ''}</span></div>
+            ${items.length ? items.slice(0, 4).map(row).join('') : `<div class="ui02-focus-empty"><i data-lucide="circle-check"></i>${localize('No matching tasks', 'لا توجد مهام مطابقة')}</div>`}
+        </div>`).join('')}
+    </div>`;
+}
+
+window.selectDashboardFocus = button => {
+    const root = button.closest('.ui02-dashboard-work-focus');
+    for (const control of root.querySelectorAll('button[aria-controls]')) {
+        control.setAttribute('aria-pressed', String(control === button));
+        document.getElementById(control.getAttribute('aria-controls')).hidden = control !== button;
+    }
+};
+
 function isOpenDashboardTask(task) {
     const status = String(task?.status || '').trim().toLowerCase().replace(/[_-]+/g, ' ');
-    return !['completed', 'approved'].includes(status);
+    return !!task && !task.archived_at && !['completed', 'approved', 'canceled', 'cancelled'].includes(status);
 }
 
 function updateDashboardKpiOverview(values) {
@@ -4127,29 +4433,30 @@ async function startOrderClockOutCamera() {
     const status = document.getElementById('orderClockOutCameraStatus');
     const capture = document.getElementById('orderClockOutCaptureButton');
     if (!navigator.mediaDevices?.getUserMedia) {
-        if (status) status.textContent = 'Live camera preview is unavailable. Tap “Use device camera” instead.';
+        if (status) status.textContent = attendanceLog.label('Live preview unavailable. Choose “Use device camera”.', 'المعاينة غير متاحة. اختر استخدام كاميرا الجهاز.');
         if (capture) capture.hidden = true;
         return;
     }
     try {
-        if (status) status.textContent = 'Please allow camera access.';
-        orderClockOutMediaStream = await navigator.mediaDevices.getUserMedia({
+        if (status) status.textContent = attendanceLog.label('Please allow camera access.', 'يرجى السماح بالوصول إلى الكاميرا.');
+        const stream = await navigator.mediaDevices.getUserMedia({
             video: { facingMode: { ideal: 'environment' } },
             audio: false
         });
-        if (!document.getElementById('orderClockOutCameraModal')?.classList.contains('show')) {
-            stopOrderClockOutCamera();
+        if (!status?.isConnected || !document.getElementById('orderClockOutCameraModal')?.classList.contains('show')) {
+            stream.getTracks().forEach(track => track.stop());
             return;
         }
+        orderClockOutMediaStream = stream;
         const video = document.getElementById('orderClockOutCameraVideo');
         if (video) {
             video.srcObject = orderClockOutMediaStream;
             await video.play();
         }
-        if (status) status.textContent = 'Position the order location in the frame, then take the photo.';
+        if (status) status.textContent = attendanceLog.label('Frame the order location and take the photo.', 'وجّه الكاميرا نحو موقع الطلب والتقط الصورة.');
     } catch (error) {
         console.warn('Camera access failed:', error);
-        if (status) status.textContent = 'Camera permission was not granted. Enable it in browser settings or tap “Use device camera”.';
+        if (status) status.textContent = attendanceLog.label('Allow camera access or choose “Use device camera”.', 'اسمح بالوصول إلى الكاميرا أو اختر استخدام كاميرا الجهاز.');
         if (capture) capture.hidden = true;
     }
 }
@@ -4177,6 +4484,7 @@ window.captureOrderClockOutPhoto = function () {
     canvas.height = Math.round(video.videoHeight * scale);
     canvas.getContext('2d').drawImage(video, 0, 0, canvas.width, canvas.height);
     canvas.toBlob(blob => {
+        if (!canvas.isConnected || !orderClockOutPhotoResolve) return;
         if (!blob) return showToast(window.t('msg_toast_6') || 'Unable to capture the photo. Please try again.', 'danger');
         showOrderClockOutPhotoPreview(blob);
     }, 'image/jpeg', 0.82);
@@ -4195,7 +4503,7 @@ function showOrderClockOutPhotoPreview(blob) {
     document.getElementById('orderClockOutDeviceCameraButton').hidden = true;
     document.getElementById('orderClockOutRetakeButton').hidden = false;
     document.getElementById('orderClockOutConfirmPhotoButton').hidden = false;
-    document.getElementById('orderClockOutCameraStatus').textContent = 'Review the photo before continuing.';
+    document.getElementById('orderClockOutCameraStatus').textContent = attendanceLog.label('Review the photo before continuing.', 'راجع الصورة قبل المتابعة.');
 }
 
 window.useOrderClockOutPhotoFile = function (file) {
@@ -4217,6 +4525,7 @@ window.confirmOrderClockOutPhoto = function () {
     if (!orderClockOutPhotoBlob) return showToast(window.t('msg_toast_8') || 'Take a photo before continuing.', 'warning');
     const blob = orderClockOutPhotoBlob;
     stopOrderClockOutCamera();
+    resetOrderClockOutPhotoUI();
     document.getElementById('orderClockOutCameraModal')?.classList.remove('show');
     const resolve = orderClockOutPhotoResolve;
     orderClockOutPhotoResolve = null;
@@ -4285,6 +4594,24 @@ const setDashboardClockButtonLabel = (button, label) => {
     else button.textContent = label;
 };
 
+function dashboardPunchSummary(attendance) {
+    const punch = attendance?.clock_out_time || attendance?.clock_in_time;
+    if (!punch || !Number.isFinite(Date.parse(punch))) return currentLang === 'ar' ? 'لا يوجد تسجيل اليوم' : 'No punches today';
+    const time = new Date(punch).toLocaleTimeString(currentLang === 'ar' ? 'ar-SA' : 'en-GB', {
+        hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Riyadh'
+    });
+    const label = attendance.clock_out_time ? t('attendance_clock_out') : t('attendance_clock_in');
+    return `${label} · ${time}`;
+}
+
+function updateDashboardAttendance(record) {
+    const card = document.querySelector('.ui02-command-card--attendance');
+    if (!card || !record || currentView !== 'dashboard') return;
+    const label = record.clock_out_time ? taskDetailText('Clocked out', 'تم الانصراف') : taskDetailText('On shift', 'على رأس العمل');
+    document.querySelectorAll('[data-attendance-status]').forEach(element => { element.textContent = label; });
+    card.querySelector('small').textContent = dashboardPunchSummary(record);
+}
+
 const setDashboardClockOutAction = (button, attendanceId) => {
     if (!button) return;
     button.classList.remove('btn-primary', 'btn', 'btn-danger');
@@ -4308,241 +4635,307 @@ const setDashboardClockInAction = (button) => {
     button.setAttribute('aria-label', t('attendance_clock_in'));
 };
 
-window.handleClockIn = async () => {
-    if (!window.requireFeature('attendance_clock', currentLang === 'ar' ? 'تسجيل الحضور والانصراف معطل لحسابك.' : 'Clock in and clock out are disabled for your account.')) return;
+let pendingPunch = null;
+
+window.resetAttendanceSession = () => {
+    pendingPunch = null;
+    currentAttendanceId = null;
+    window.cancelOrderClockOutPhoto();
+    attendanceLog.clear();
+};
+
+function startPunch() {
     const button = document.getElementById('attendanceClockButton');
-    if (button?.disabled) return;
-    if (button) {
-        button.disabled = true;
-        button.dataset.originalText = button.textContent;
-        setDashboardClockButtonLabel(button, currentLang === 'ar' ? 'بانتظار إذن الموقع...' : 'Waiting for location permission...');
+    if (pendingPunch || !button || button.disabled || !currentUser?.id ||
+        !window.requireFeature('attendance_clock', attendanceLog.label('Attendance is disabled.', 'تسجيل الحضور معطل.'))) return;
+    const epoch = viewSessionEpoch;
+    const employeeId = currentUser.id;
+    const session = () => epoch === viewSessionEpoch && currentUser?.id === employeeId;
+    button.disabled = true;
+    button.setAttribute('aria-busy', 'true');
+    const original = button.textContent.trim();
+    const action = {
+        button, employeeId, session,
+        active: () => session() && button.isConnected && pendingPunch === action && canCurrentUserUseFeature('attendance_clock'),
+        finish: () => {
+            if (pendingPunch !== action) return;
+            pendingPunch = null;
+            button.disabled = false;
+            button.removeAttribute('aria-busy');
+            setDashboardClockButtonLabel(button, original);
+        }
+    };
+    pendingPunch = action;
+    return action;
+}
+
+async function showSavedPunch(action, record) {
+    if (!action.session()) return;
+    window.currentTodayAttendance = record;
+    currentAttendanceId = record.clock_out_time ? null : record.id;
+    action.finish();
+    if (currentView === 'time' || (currentView === 'dashboard' && !action.button.isConnected)) {
+        return renderView(currentView, true);
     }
+    if (currentView !== 'dashboard') return;
+    updateDashboardAttendance(record);
+    if (record.clock_out_time) setDashboardClockInAction(action.button);
+    else setDashboardClockOutAction(action.button, record.id);
+}
+
+window.handleClockIn = async () => {
+    const action = startPunch();
+    if (!action) return;
+    const label = attendanceLog.label;
+    let saving = false;
     try {
-        const location = await requestRequiredAttendanceLocation(currentLang === 'ar' ? 'تسجيل الحضور' : 'clock in');
-        if (button) setDashboardClockButtonLabel(button, currentLang === 'ar' ? 'جارٍ تسجيل الحضور...' : 'Clocking in...');
+        setDashboardClockButtonLabel(action.button, label('Locating…', 'جارٍ تحديد الموقع…'));
+        const location = await requestRequiredAttendanceLocation(label('clock in', 'تسجيل الحضور'));
+        if (!action.active()) return;
+        saving = true;
+        setDashboardClockButtonLabel(action.button, label('Clocking in…', 'جارٍ تسجيل الحضور…'));
         const result = await db.clockIn(currentUser.id, location.label);
-        if (!result.success || !result.data) throw result.error || new Error('Clock in was not saved.');
+        if (!action.session()) return;
+        if (!result.success || !result.data) {
+            if (result.error?.code === '23505') {
+                showToast(label('Already clocked in. Refreshing attendance.', 'تم تسجيل حضورك مسبقًا. جارٍ التحديث.'), 'info');
+                if (action.active()) await renderView(currentView, true);
+                return;
+            }
+            throw new Error('Clock-in failed');
+        }
         showToast(t('toast_clocked_in_successfully'), 'success');
-        currentAttendanceId = result.data.id;
-        window.currentTodayAttendance = result.data;
-        if (button) {
-            button.disabled = false;
-            setDashboardClockOutAction(button, result.data.id);
-        }
+        await showSavedPunch(action, result.data);
     } catch (error) {
-        console.warn('Clock-in location verification failed:', error);
-        showToast(getAttendanceLocationErrorMessage(error, currentLang === 'ar' ? 'تسجيل الحضور' : 'clock in'), 'danger');
-        if (button) {
-            button.disabled = false;
-            setDashboardClockButtonLabel(button, button.dataset.originalText || t('attendance_clock_in'));
-        }
+        if (action.active()) showToast(saving ? label('Clock-in could not be confirmed. Refresh before retrying.', 'تعذر تأكيد الحضور. حدّث الصفحة قبل إعادة المحاولة.') :
+            getAttendanceLocationErrorMessage(error, label('clock in', 'تسجيل الحضور')), 'danger');
+    } finally {
+        action.finish();
     }
 };
 
 window.handleClockOutPrompt = (attendanceId) => {
-    if (!window.requireFeature('attendance_clock', currentLang === 'ar' ? 'تسجيل الحضور والانصراف معطل لحسابك.' : 'Clock in and clock out are disabled for your account.')) return;
+    if (pendingPunch || !attendanceId || attendanceId !== window.currentTodayAttendance?.id || !window.requireFeature('attendance_clock',
+        attendanceLog.label('Attendance is disabled.', 'تسجيل الحضور معطل.'))) return;
     currentAttendanceId = attendanceId;
     document.getElementById('clockOutModal').classList.add('show');
+    document.getElementById('officeLocationClockOutButton').focus();
 };
-window.closeClockOutModal = () => document.getElementById('clockOutModal')?.classList.remove('show');
+window.closeClockOutModal = () => {
+    if (pendingPunch) return;
+    document.getElementById('clockOutModal')?.classList.remove('show');
+    document.getElementById('attendanceClockButton')?.focus();
+};
 
 window.executeClockOut = async (type) => {
     const attendance = window.currentTodayAttendance;
-    const attendanceId = currentAttendanceId || attendance?.id;
-    if (!attendanceId || !attendance?.clock_in_time) {
+    const attendanceId = currentAttendanceId;
+    const modal = document.getElementById('clockOutModal');
+    if (!['OFFICE', 'ORDER'].includes(type) || !modal?.classList.contains('show')) return;
+    if (!attendanceId || attendance?.id !== attendanceId || !attendance.clock_in_time || attendance.clock_out_time ||
+        attendance.employee_id !== currentUser?.id || (attendance.date && attendance.date !== getRiyadhDateISO())) {
         showToast(t('toast_no_active_clock_in_found_for_today'), 'danger');
         closeClockOutModal();
+        if (!pendingPunch) await renderView(currentView, true);
         return;
     }
-
-    let locationDetails = null;
-    let orderPhotoPath = null;
-    let locationLabel = '';
-    const clockOutButtons = [document.getElementById('officeLocationClockOutButton'), document.getElementById('orderLocationClockOutButton')].filter(Boolean);
+    const action = startPunch();
+    if (!action) return;
+    const label = attendanceLog.label;
     const locationButton = document.getElementById(type === 'ORDER' ? 'orderLocationClockOutButton' : 'officeLocationClockOutButton');
-    const restoreClockOutButtons = () => clockOutButtons.forEach(button => {
-        button.disabled = false;
-        button.textContent = button.dataset.originalText || (button.id === 'orderLocationClockOutButton' ? t('attendance_location_order') : t('attendance_location_office'));
-    });
-    clockOutButtons.forEach(button => {
-        button.disabled = true;
-        button.dataset.originalText = button.dataset.originalText || button.textContent;
-    });
-    if (locationButton) {
-        locationButton.textContent = currentLang === 'ar' ? 'بانتظار إذن الموقع...' : 'Waiting for location permission...';
-    }
+    const original = locationButton.textContent;
+    const buttons = [...modal.querySelectorAll('button')];
+    buttons.forEach(button => { button.disabled = true; });
+    let stage = 'location';
+    let orderPhotoPath = null;
     try {
-        locationDetails = await requestRequiredAttendanceLocation(currentLang === 'ar' ? 'تسجيل الانصراف' : 'clock out');
-        locationLabel = locationDetails.label;
-    } catch (error) {
-        restoreClockOutButtons();
-        console.warn('Clock-out location verification failed:', error);
-        showToast(getAttendanceLocationErrorMessage(error, currentLang === 'ar' ? 'تسجيل الانصراف' : 'clock out'), 'danger');
-        return;
-    }
-    if (type === 'ORDER') {
-        try {
-            if (locationButton) locationButton.textContent = 'Location received — opening camera...';
+        locationButton.textContent = label('Locating…', 'جارٍ تحديد الموقع…');
+        const locationDetails = await requestRequiredAttendanceLocation(label('clock out', 'تسجيل الانصراف'));
+        if (!action.active()) return;
+        const locationLabel = locationDetails.label;
+        locationDetails.employeeId = action.employeeId;
+        locationDetails.clockInTime = attendance.clock_in_time;
+        if (type === 'ORDER') {
+            stage = 'photo';
+            locationButton.textContent = label('Waiting for photo…', 'بانتظار الصورة…');
             const photoBlob = await requestOrderClockOutPhoto();
-            if (locationButton) locationButton.textContent = 'Uploading photo…';
-            const uploadResult = await db.uploadAttendanceClockOutPhoto(attendanceId, currentUser.id, photoBlob);
-            if (!uploadResult.success || !uploadResult.path) throw uploadResult.error || new Error('The order location photo could not be uploaded.');
+            if (!action.active()) return;
+            locationButton.textContent = label('Uploading photo…', 'جارٍ رفع الصورة…');
+            const uploadResult = await db.uploadAttendanceClockOutPhoto(attendanceId, action.employeeId, photoBlob);
+            if (!uploadResult.success || !uploadResult.path) throw new Error('Upload failed');
             orderPhotoPath = uploadResult.path;
+            if (!action.active()) {
+                if (action.session()) await db.deleteAttendanceClockOutPhoto(orderPhotoPath);
+                return;
+            }
             locationDetails.photoPath = orderPhotoPath;
-            if (locationButton) locationButton.textContent = 'Photo received — clocking out…';
-        } catch (error) {
-            restoreClockOutButtons();
-            const message = error?.message === 'Photo capture cancelled'
-                ? 'A current photo is required to clock out from an order location.'
-                : error?.code === 1
-                    ? 'Location permission is required to clock out from an order location.'
-                    : error?.message || 'Unable to get your current location or photo. Please check permissions and try again.';
-            showToast(message, 'danger');
-            return;
         }
-    }
-    restoreClockOutButtons();
-    const overtime = Math.max(0, (Date.now() - new Date(attendance.clock_in_time).getTime()) / 3600000 - 8).toFixed(2);
-    const button = document.getElementById('attendanceClockButton');
-
-    // Optimistic UI: the selected action is reflected immediately while the
-    // database request completes in the background.
-    closeClockOutModal();
-    if (button) {
-        button.disabled = false;
-        setDashboardClockInAction(button);
-    }
-    currentAttendanceId = null;
-    window.currentTodayAttendance = {
-        ...attendance, clock_out_time: new Date().toISOString(), clock_out_location: locationLabel, clock_out_type: type, ...(locationDetails ? {
-            order_location_latitude: locationDetails.latitude,
-            order_location_longitude: locationDetails.longitude,
-            order_location_accuracy: locationDetails.accuracy,
-            order_location_shared_at: locationDetails.capturedAt,
-            order_location_photo_path: orderPhotoPath
-        } : {})
-    };
-
-    const result = await db.clockOut(attendanceId, locationLabel, type, overtime, locationDetails);
-    if (result.success) {
+        stage = 'save';
+        locationButton.textContent = label('Clocking out…', 'جارٍ تسجيل الانصراف…');
+        const overtime = Math.max(0, (Date.now() - Date.parse(attendance.clock_in_time)) / 3600000 - 8).toFixed(2);
+        const result = await db.clockOut(attendanceId, locationLabel, type, overtime, locationDetails);
+        if (!action.session()) return;
+        if (!result.success || !result.data?.clock_out_time) {
+            // A lost response may still mean a committed update. Only remove
+            // an upload when the database definitively declined the write.
+            if (orderPhotoPath && (result.stale || result.error?.code?.match?.(/^[0-9A-Z]{5}$/))) {
+                await db.deleteAttendanceClockOutPhoto(orderPhotoPath);
+            }
+            if (!action.session()) return;
+            if (result.stale) {
+                showToast(label('The shift changed. Refreshing attendance.', 'تغير سجل الدوام. جارٍ تحديث الحضور.'), 'info');
+                if (action.active()) await renderView(currentView, true);
+                return;
+            }
+            throw new Error('Clock-out failed');
+        }
+        modal.classList.remove('show');
         showToast(t('toast_clocked_out_successfully'), 'success');
-        return;
+        await showSavedPunch(action, result.data);
+    } catch (error) {
+        if (!action.active()) return;
+        if (stage === 'location') {
+            console.warn('Clock-out location verification failed');
+            showToast(getAttendanceLocationErrorMessage(error, label('clock out', 'تسجيل الانصراف')), 'danger');
+        } else if (stage === 'photo') {
+            showToast(label('A current photo is required. Please retake the photo and try again.', 'يتطلب الانصراف صورة حديثة. أعد التقاط الصورة وحاول مجددًا.'), 'warning');
+        } else {
+            showToast(label('Clock-out could not be confirmed. Refresh before retrying.', 'تعذر تأكيد الانصراف. حدّث الصفحة قبل إعادة المحاولة.'), 'danger');
+        }
+    } finally {
+        buttons.forEach(button => { button.disabled = false; });
+        locationButton.textContent = original;
+        action.finish();
     }
-
-    if (orderPhotoPath) await db.deleteAttendanceClockOutPhoto(orderPhotoPath);
-
-    // Restore the Clock Out state if the database rejects the update.
-    window.currentTodayAttendance = attendance;
-    currentAttendanceId = attendanceId;
-    if (button) {
-        setDashboardClockOutAction(button, attendanceId);
-    }
-    showToast(result.error?.message || t('toast_error_clocking_out'), 'danger');
 };
 
 // Render Time & Attendance
+function renderAttendanceRow(record, company, canEditAttendance) {
+    const { label, duration, status, date, time, dayKey } = attendanceLog;
+    const { employee, start, end, state, day } = record;
+    const unknown = label('Unknown employee', 'موظف غير معروف');
+    const employeeName = employee ? directoryName(employee) : unknown;
+    const editorTitle = currentLang === 'ar' ? 'تم التعديل بواسطة' : 'Edited by';
+    const cell = (p, title) => {
+        if (!p) return `<td data-caption="${title}">—</td>`;
+        const editor = window.attendanceEmployeeCache[p.edited_by];
+        const map = p.clock_out_type === 'AUTO' ? '' : attendanceLocationToMapsUrl(p.location);
+        const mapTitle = label('Open map', 'فتح الخريطة') + ' · ' + title;
+        const editTitle = label('Edit', 'تعديل') + ' · ' + title + ' · ' + employeeName;
+        const details = `<div class="shift-punch">
+            <bdi dir="ltr">${time(p.punch_time)}</bdi>
+            ${map ? `<a href="${escapeHTML(map)}" target="_blank" rel="noopener noreferrer" aria-label="${mapTitle}" title="${mapTitle}"><i data-lucide="map-pin"></i></a>` : ''}
+            </div>
+            ${dayKey(p.punch_time) && dayKey(p.punch_time) !== day ? `<small>${date(dayKey(p.punch_time))}</small>` : ''}
+            ${p.clock_out_type === 'ORDER' ? `<small>${label('Order location', 'موقع الطلب')}</small>` : ''}
+            ${company && p.edited_by ? `<small>${editorTitle} · <bdi>${escapeHTML(editor ? directoryName(editor) : label('Administrator', 'مسؤول'))}</bdi></small>` : ''}`;
+        return canEditAttendance ? `<td><button type="button" class="shift-edit" data-punch="${escapeHTML(p.id)}" onclick="openAttendanceEditModal(this.dataset.punch)" aria-label="${escapeHTML(editTitle)}" title="${escapeHTML(editTitle)}"><i data-lucide="pencil"></i></button><span class="shift-caption">${title}</span>${details}</td>`
+            : `<td data-caption="${title}">${details}</td>`;
+    };
+    return `<tr class="attendance-record-row">
+        <td class="shift-date">${date(day)}</td>
+        ${company ? `<td class="shift-person"><bdi>${escapeHTML(employeeName)}</bdi><small dir="ltr">${employee ? escapeHTML(directoryId(employee)) : '—'}</small></td>` : ''}
+        ${cell(start, label('Clock in', 'الحضور'))}
+        ${cell(end, label('Clock out', 'الانصراف'))}
+        <td data-caption="${label('Hours', 'الساعات')}">${record.elapsed === null ? '—' : duration(record.elapsed)}</td>
+        <td data-caption="${label('Overtime', 'الإضافي')}">${record.overtime ? duration(record.overtime) : '—'}</td>
+        <td class="shift-state"><span data-shift="${state}">${status(state)}</span></td>
+    </tr>`;
+}
+
 async function renderTime() {
-    const viewerProfile = currentUserProfile || await db.getUserProfile(currentUser?.id);
-    const normalizedRole = String(currentUserRole || viewerProfile?.role || '').toUpperCase();
-    const jobTitle = String(viewerProfile?.job_title || '').trim().toUpperCase();
-    const isSystemAdmin = isAdminRole(normalizedRole) || isExecutiveAdminProfile(viewerProfile);
-    const canEditAttendance = isSystemAdmin;
+    const epoch = viewSessionEpoch;
+    const viewerId = currentUser?.id;
+    if (!viewerId || !hasExplicitPageGrant('time')) return '';
+    const viewerProfile = currentUserProfile || await db.getUserProfile(viewerId);
+    if (epoch !== viewSessionEpoch || currentView !== 'time') return '';
+    const normalizedRole = normalizeAccessValue(currentUserRole || viewerProfile?.role);
+    const jobTitle = normalizeAccessValue(viewerProfile?.job_title_en || viewerProfile?.job_title);
+    const canEditAttendance = isAdminRole(normalizedRole) || isExecutiveAdminProfile(viewerProfile);
     const canViewAllAttendance = isAdminRole(normalizedRole) || isExecutiveAdminProfile(viewerProfile) ||
         ['HR MANAGER', 'FINANCE MANAGER', 'ACCOUNTANT MANAGER'].includes(jobTitle);
-    const [punches, employees] = await Promise.all([
+    const [punches, employees, attendance] = await Promise.all([
         db.fetchTimePunches(canViewAllAttendance ? null : currentUser?.id),
-        canViewAllAttendance ? db.fetchUsers() : Promise.resolve([viewerProfile || currentUser])
+        canViewAllAttendance ? db.fetchEmployeeDirectory(viewerId, 'company') : [viewerProfile],
+        db.fetchTodayAttendance(viewerId, { unavailable: false })
     ]);
-    const employeeMap = Object.fromEntries((employees || []).filter(Boolean).map(employee => [employee.id, employee]));
-    window.attendanceEmployeeCache = employeeMap;
-    window.attendancePunchCache = Object.fromEntries((punches || []).map(punch => [punch.id, punch]));
-    const dateKey = value => {
-        const parts = new Intl.DateTimeFormat('en-CA', {
-            timeZone: 'Asia/Riyadh', year: 'numeric', month: '2-digit', day: '2-digit'
-        }).formatToParts(new Date(value));
-        const dateParts = Object.fromEntries(parts.map(part => [part.type, part.value]));
-        return `${dateParts.year}-${dateParts.month}-${dateParts.day}`;
-    };
-    const formatAttendanceSessionDate = value => {
-        if (!value || !/^\d{4}-\d{2}-\d{2}$/.test(String(value))) return '';
-        return new Date(`${value}T12:00:00+03:00`).toLocaleDateString(currentLang === 'ar' ? 'ar-SA' : undefined, { timeZone: 'Asia/Riyadh' });
-    };
-    const initialVisibleCount = punches.length;
-    const mapLink = location => {
-        const value = String(location || '').trim();
-        const match = value.match(/^(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)$/);
-        const href = match
-            ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${match[1]},${match[2]}`)}`
-            : (window.isGoogleMapsLocationLink?.(value) ? value : '');
-        if (!href) return '<span class="text-muted">—</span>';
-        return `<a class="attendance-location-link" href="${escapeHTML(href)}" target="_blank" rel="noopener noreferrer" title="${escapeHTML(localizeRuntimeText('Open map'))}"><i data-lucide="map-pin"></i><span>${escapeHTML(localizeRuntimeText('Open map'))}</span></a>`;
-    };
-
-    let tableRows = punches.map(p => `
-        <tr class="attendance-record-row" data-attendance-date="${dateKey(p.punch_time)}" data-employee-name="${escapeHTML(String(window.formatEmployeeName(employeeMap[p.employee_id]) || '').toLowerCase())}" data-employee-id="${escapeHTML(String(employeeMap[p.employee_id]?.iqama_number || p.employee_id || '').toLowerCase())}">
-            <td>${new Date(p.punch_time).toLocaleDateString(currentLang === 'ar' ? 'ar-SA' : undefined, { timeZone: 'Asia/Riyadh' })}</td>
-            <td>${new Date(p.punch_time).toLocaleTimeString(currentLang === 'ar' ? 'ar-SA' : undefined, { timeZone: 'Asia/Riyadh' })}</td>
-            ${canViewAllAttendance ? `<td><strong>${escapeHTML(window.formatEmployeeName(employeeMap[p.employee_id]) || 'Unknown employee')}</strong></td><td>${escapeHTML(employeeMap[p.employee_id]?.iqama_number || p.employee_id)}</td>` : ''}
-            <td>${p.punch_type}</td>
-            <td><span class="status-badge ${p.punch_type === 'IN' ? 'success' : 'info'}">${p.punch_type}</span></td>
-            <td>${p.clock_out_type === 'AUTO'
-                ? `<span class="status-badge info">${currentLang === 'ar' ? 'انصراف تلقائي' : 'Automatic clock-out'}</span>${p.attendance_date ? `<small class="attendance-auto-session-date">${escapeHTML(t('attendance_auto_session_date'))}: ${escapeHTML(formatAttendanceSessionDate(p.attendance_date))}</small>` : ''}`
-                : mapLink(p.location)}</td>
-            ${canViewAllAttendance ? `<td>${p.edited_by ? `<strong>${escapeHTML(window.formatEmployeeName(employeeMap[p.edited_by]) || (currentLang === 'ar' ? 'مسؤول' : 'Administrator'))}</strong>` : '<span class="text-muted">—</span>'}</td>` : ''}
-            ${canEditAttendance ? `<td><button type="button" class="icon-btn attendance-edit-button" onclick="openAttendanceEditModal('${escapeHTML(p.id)}')" aria-label="${currentLang === 'ar' ? 'تعديل سجل الحضور' : 'Edit attendance record'}" title="${currentLang === 'ar' ? 'تعديل' : 'Edit'}"><i data-lucide="pencil"></i></button></td>` : ''}
-        </tr>
-    `).join('');
-
-    if (punches.length === 0) {
-        tableRows = `<tr><td colspan="${canViewAllAttendance ? (canEditAttendance ? 9 : 8) : 5}" style="text-align: center; color: var(--color-text-secondary); padding: 2rem;">${t('time_no_punches')}</td></tr>`;
-    }
-
-    const empName = window.formatEmployeeName(viewerProfile) || window.formatEmployeeName(currentUser?.user_metadata) || 'Employee';
-    const pageTitle = isSystemAdmin ? t('nav_time') : `${t('nav_time')} - ${escapeHTML(empName)}`;
-    return `
-        <div class="page-header">
-            <div>
-                <h1 class="page-title">${pageTitle}</h1>
-                <p class="page-subtitle">${t('timesheet_sub')}</p>
+    if (epoch !== viewSessionEpoch || currentView !== 'time' || viewerId !== currentUser?.id) return '';
+    const { label, date, time, status } = attendanceLog;
+    const today = getRiyadhDateISO();
+    const unavailable = attendance === false || (attendance && (attendance.employee_id !== viewerId ||
+        !attendance.id || !Number.isFinite(Date.parse(attendance.clock_in_time)) || attendance.date !== today));
+    const active = !unavailable && attendance?.clock_in_time && !attendance.clock_out_time;
+    window.currentTodayAttendance = unavailable ? null : attendance;
+    const allowed = (punches || []).filter(p => canViewAllAttendance || p.employee_id === viewerId);
+    window.attendanceEmployeeCache = Object.fromEntries((employees || []).filter(Boolean).map(u => [u.id, {
+        emp_index: u.emp_index, full_name: u.full_name, full_name_en: u.full_name_en, display_name_ar: u.display_name_ar
+    }]));
+    window.attendancePunchCache = Object.fromEntries(allowed.map(p => [p.id, p]));
+    const shifts = attendanceLog.group(allowed, today, window.attendanceEmployeeCache);
+    attendanceLog.load(shifts);
+    const scope = canViewAllAttendance ? label('Employee shifts', 'سجلات الموظفين') : label('My shifts', 'سجلاتي');
+    const retry = `<button class="btn btn-secondary" type="button" onclick="renderView('time', true)"><i data-lucide="refresh-cw"></i>${label('Refresh', 'تحديث')}</button>`;
+    const inLabel = label('Clock in', 'الحضور');
+    const outLabel = label('Clock out', 'الانصراف');
+    const hours = label('Hours', 'الساعات');
+    const overtime = label('Overtime', 'الساعات الإضافية');
+    const review = label('Needs review', 'بحاجة للمراجعة');
+    const state = unavailable ? label('Status unavailable', 'الحالة غير متاحة') : active ? status('active') :
+        attendance?.clock_out_time ? label('Clocked out', 'تم الانصراف') : label('Not clocked in', 'لم تسجل حضورك');
+    const limit = canViewAllAttendance ? 1000 : 250;
+    const search = label('Name or employee ID', 'الاسم أو الرقم الوظيفي');
+    return `<section id="attendanceWorkspace" data-company="${canViewAllAttendance}" data-edit="${canEditAttendance}">
+        <header class="shift-heading"><div><h1 class="page-title">${t('nav_time')}</h1>
+            <p class="page-subtitle">${date(today)} · ${label('Riyadh time', 'توقيت الرياض')}</p></div>${retry}</header>
+        <div class="card shift-today">
+            <div class="shift-identity"><span class="shift-icon"><i data-lucide="clock-3"></i></span>
+                <div><small>${label('My attendance today', 'حضوري اليوم')}</small><strong role="status">${state}</strong></div>
             </div>
+            ${!unavailable && attendance?.clock_in_time ? `<div class="shift-times"><span>${inLabel} <bdi dir="ltr">${time(attendance.clock_in_time)}</bdi></span>
+                ${attendance.clock_out_time ? `<span>${outLabel} <bdi dir="ltr">${time(attendance.clock_out_time)}</bdi></span>` : ''}</div>` : ''}
+            ${unavailable ? `<small>${label('Refresh before recording attendance.', 'حدّث الصفحة قبل تسجيل الحضور.')}</small>` :
+                !canCurrentUserUseFeature('attendance_clock') ? '' : active ?
+                `<button id="attendanceClockButton" class="btn shift-out" type="button" onclick="handleClockOutPrompt(window.currentTodayAttendance?.id)"><i data-lucide="log-out"></i><span class="dashboard-clock-button-label">${t('attendance_clock_out')}</span></button>` :
+                `<button id="attendanceClockButton" class="btn btn-primary" type="button" onclick="handleClockIn()"><i data-lucide="log-in"></i><span class="dashboard-clock-button-label">${t('attendance_clock_in')}</span></button>`}
         </div>
-        <div class="card">
-            <div class="card-title">${t('timesheet')}</div>
-            ${canViewAllAttendance ? `<div class="attendance-filters" aria-label="Attendance filters">
-                <div class="form-group"><label class="form-label" for="attendanceFilterDate">Date</label><input type="date" id="attendanceFilterDate" class="form-control" value="" onchange="applyAttendanceFilters()"></div>
-                <div class="form-group"><label class="form-label" for="attendanceFilterName">Employee Name</label><input type="search" id="attendanceFilterName" class="form-control" placeholder="Search employee name" oninput="applyAttendanceFilters()"></div>
-                <div class="form-group"><label class="form-label" for="attendanceFilterId">ID Number</label><input type="search" id="attendanceFilterId" class="form-control" placeholder="Search Iqama / ID" oninput="applyAttendanceFilters()"></div>
-                <button type="button" class="btn btn-secondary attendance-filter-clear" onclick="clearAttendanceFilters()"><i data-lucide="rotate-ccw"></i> Clear</button>
-            </div>` : ''}
-            <div class="table-responsive">
-                <table class="data-table">
-                    <thead>
-                        <tr>
-                            <th>${t('date')}</th>
-                            <th>${t('time_time')}</th>
-                            ${canViewAllAttendance ? '<th>Employee Name</th><th>ID Number</th>' : ''}
-                            <th>${t('time_punch_type')}</th>
-                            <th>${t('status')}</th>
-                            <th>Location</th>
-                            ${canViewAllAttendance ? `<th>${currentLang === 'ar' ? 'تم التعديل بواسطة' : 'Edited by'}</th>` : ''}
-                            ${canEditAttendance ? `<th>${currentLang === 'ar' ? 'الإجراءات' : 'Actions'}</th>` : ''}
-                        </tr>
-                    </thead>
-                    <tbody>
-                        ${tableRows}
-                        ${punches.length ? `<tr id="attendanceNoFilterResults" ${initialVisibleCount ? 'hidden' : ''}><td colspan="${canViewAllAttendance ? (canEditAttendance ? 9 : 8) : 5}" style="text-align:center;padding:2rem;color:var(--color-text-secondary);">No attendance records match these filters.</td></tr>` : ''}
-                    </tbody>
-                </table>
+        <div class="card shift-log">
+            <h2>${scope}</h2>
+            ${!Array.isArray(punches) ? `<p role="alert">${label('Could not load attendance. Refresh to try again.', 'تعذر تحميل سجلات الحضور. حدّث الصفحة للمحاولة مجددًا.')}</p>` : `
+            <p class="shift-note">${label('Totals reflect filtered shifts. Hours include completed shifts and automatic clock-outs.', 'الإجماليات حسب التصفية. تشمل الساعات فترات العمل المكتملة والانصراف التلقائي.')}
+            ${shifts.length >= limit ? label(`Latest ${limit} shifts only.`, `آخر ${limit} سجل فقط.`) : ''}</p>
+            ${!employees ? `<p role="alert">${label('Employee names are unavailable.', 'أسماء الموظفين غير متاحة.')}</p>` : ''}
+            <div class="shift-metrics" aria-live="polite">
+                <div><span>${label('Shifts', 'فترات العمل')}</span><strong data-log-count></strong></div>
+                <div><span>${label('Recorded hours', 'الساعات المسجلة')}</span><strong data-log-hours></strong></div>
+                <div><span>${overtime}</span><strong data-log-extra></strong></div>
+                <button type="button" onclick="attendanceLog.apply('review')"><span>${review}<i data-lucide="filter"></i></span><strong data-log-review></strong></button>
             </div>
-        </div>
-    `;
+            <form class="shift-filters" onsubmit="event.preventDefault()" aria-label="${scope}">
+                ${canViewAllAttendance ? `<label>${search}<input type="search" id="attendanceFilterName" name="person" class="form-control" autocomplete="off" placeholder="${label('Search employees', 'بحث عن موظف')}" oninput="applyAttendanceFilters()"></label>` : ''}
+                <label>${label('Shift date', 'تاريخ الحضور')}<input type="date" name="day" id="attendanceFilterDate" class="form-control" value="" onchange="applyAttendanceFilters()"></label>
+                <label>${label('Status', 'الحالة')}<select name="state" id="attendanceFilterState" class="form-control" onchange="applyAttendanceFilters()">
+                    <option value="">${label('All shifts', 'كل السجلات')}</option>
+                    <option value="review">${review}</option>
+                    ${['active', 'closed', 'auto', 'missing', 'invalid'].map(key => `<option value="${key}">${status(key)}</option>`).join('')}
+                    <option value="overtime">${overtime}</option>
+                </select></label>
+                <button type="button" class="btn btn-secondary" onclick="clearAttendanceFilters()"><i data-lucide="rotate-ccw"></i>${label('Reset', 'إعادة ضبط')}</button>
+            </form>
+            <table id="shiftTable" class="data-table"><thead><tr>
+                <th scope="col">${t('date')}</th>${canViewAllAttendance ? `<th scope="col">${label('Employee', 'الموظف')}</th>` : ''}
+                <th scope="col">${inLabel}</th><th scope="col">${outLabel}</th><th scope="col">${hours}</th>
+                <th scope="col">${overtime}</th><th scope="col">${label('Status', 'الحالة')}</th>
+            </tr></thead><tbody></tbody></table>
+            <p id="attendanceNoFilterResults" role="status" hidden>${shifts.length ? label('No matching shifts. Try clearing the filters.', 'لا توجد سجلات مطابقة. جرّب إعادة ضبط التصفية.') : t('time_no_punches')}</p>
+            <div data-log-pages hidden><button type="button" data-log-prev class="btn btn-secondary" onclick="attendanceLog.apply('prev')">${label('Previous', 'السابق')}</button>
+                <span id="attendanceRange" role="status"></span><button type="button" data-log-next class="btn btn-secondary" onclick="attendanceLog.apply('next')">${label('Next', 'التالي')}</button></div>`}
+        </div></section>
+        ${renderClockOutModals()}`;
 }
 
 function toAttendanceDateTimeLocal(value) {
-    const date = new Date(value);
-    if (Number.isNaN(date.getTime())) return '';
-    const pad = number => String(number).padStart(2, '0');
-    return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+    const day = attendanceLog.dayKey(value);
+    return day ? day + 'T' + attendanceLog.time(value) : '';
 }
 
 function attendanceLocationToMapsUrl(value) {
@@ -4558,6 +4951,7 @@ window.closeAttendanceEditModal = function () {
 };
 
 window.openAttendanceEditModal = function (punchId) {
+    if (currentView !== 'time' || !hasExplicitPageGrant('time')) return;
     const canEdit = isAdminRole(currentUserRole) || isExecutiveAdminProfile();
     if (!canEdit) {
         showToast(currentLang === 'ar' ? 'هذه الخاصية متاحة للمسؤول فقط.' : 'Only administrators can edit attendance.', 'danger');
@@ -4601,12 +4995,17 @@ window.openAttendanceEditModal = function (punchId) {
     document.getElementById('attendanceEditPunchType').value = punch.punch_type;
     document.getElementById('attendanceEditTime').value = toAttendanceDateTimeLocal(punch.punch_time);
     document.getElementById('attendanceEditLocation').value = attendanceLocationToMapsUrl(punch.location);
-    document.getElementById('attendanceEditClockOutType').value = punch.clock_out_type || 'OFFICE';
+    const typeSelect = document.getElementById('attendanceEditClockOutType');
+    typeSelect.options[0].text = attendanceLog.label('Office', 'المكتب');
+    typeSelect.options[1].text = attendanceLog.label('Order location', 'موقع الطلب');
+    typeSelect.querySelector('[value="AUTO"]')?.remove();
+    if (punch.clock_out_type === 'AUTO') typeSelect.add(new Option(attendanceLog.status('auto'), 'AUTO'));
+    typeSelect.value = punch.clock_out_type || 'OFFICE';
     document.getElementById('attendanceEditOvertime').value = String(Math.max(0, Number(punch.overtime_hours) || 0));
     modal.querySelectorAll('.attendance-edit-out-field').forEach(field => { field.hidden = punch.punch_type !== 'OUT'; });
     document.getElementById('attendanceEditTitle').textContent = currentLang === 'ar' ? 'تعديل سجل الحضور' : `Edit ${punch.punch_type === 'IN' ? 'clock-in' : 'clock-out'}`;
     document.getElementById('attendanceEditEmployee').textContent = window.formatEmployeeName(employee) || punch.employee_id;
-    document.getElementById('attendanceEditTimeLabel').textContent = currentLang === 'ar' ? 'التاريخ والوقت' : 'Date and time';
+    document.getElementById('attendanceEditTimeLabel').textContent = attendanceLog.label('Date and time (Riyadh)', 'التاريخ والوقت (الرياض)');
     document.getElementById('attendanceEditLocationLabel').textContent = currentLang === 'ar' ? 'رابط الموقع على خرائط Google' : 'Google Maps location link';
     document.getElementById('attendanceEditLocationHint').textContent = currentLang === 'ar' ? 'ألصق رابط موقع صالحًا من خرائط Google.' : 'Paste a valid Google Maps location link.';
     document.getElementById('attendanceEditTypeLabel').textContent = currentLang === 'ar' ? 'نوع موقع تسجيل الانصراف' : 'Clock-out location type';
@@ -4614,11 +5013,14 @@ window.openAttendanceEditModal = function (punchId) {
     document.getElementById('attendanceEditCancel').textContent = currentLang === 'ar' ? 'إلغاء' : 'Cancel';
     document.querySelector('#attendanceEditSave span').textContent = currentLang === 'ar' ? 'حفظ التغييرات' : 'Save changes';
     modal.classList.add('show');
+    document.getElementById('attendanceEditTime').focus();
     if (window.lucide) window.lucide.createIcons();
 };
 
 window.handleAttendanceEditSubmit = async function (event) {
     event.preventDefault();
+    const epoch = viewSessionEpoch;
+    if (currentView !== 'time' || !hasExplicitPageGrant('time')) return;
     if (!(isAdminRole(currentUserRole) || isExecutiveAdminProfile())) {
         showToast(currentLang === 'ar' ? 'هذه الخاصية متاحة للمسؤول فقط.' : 'Only administrators can edit attendance.', 'danger');
         return;
@@ -4627,21 +5029,44 @@ window.handleAttendanceEditSubmit = async function (event) {
     const attendanceId = document.getElementById('attendanceEditRecordId').value;
     const punchType = document.getElementById('attendanceEditPunchType').value;
     const localTime = document.getElementById('attendanceEditTime').value;
+    const original = window.attendancePunchCache?.[punchId];
+    if (!original || original.attendance_id !== attendanceId || original.punch_type !== punchType) return;
+    const paired = window.attendancePunchCache[attendanceId + (punchType === 'IN' ? '-out' : '-in')];
+    // A location-only correction must retain the seconds of the recorded punch.
+    const punchTime = localTime === toAttendanceDateTimeLocal(original.punch_time) ? original.punch_time : localTime + '+03:00';
+    const at = Date.parse(punchTime);
+    const other = Date.parse(paired?.punch_time);
+    const reversed = punchType === 'IN' ? at > other : other > at;
+    if (!Number.isFinite(at) || at > Date.now() || reversed) {
+        showToast(attendanceLog.label('Check the shift times. Clock-out must follow clock-in and neither can be in the future.',
+            'تحقق من التوقيت. يجب أن يلي الانصراف الحضور وألا يكون أي منهما في المستقبل.'), 'warning');
+        return;
+    }
     const location = document.getElementById('attendanceEditLocation').value.trim();
     if (!location || !window.isGoogleMapsLocationLink?.(location)) {
         showToast(currentLang === 'ar' ? 'أدخل رابط موقع صالحًا من خرائط Google.' : 'Enter a valid Google Maps location link.', 'warning');
         return;
     }
     const saveButton = document.getElementById('attendanceEditSave');
+    if (saveButton?.disabled) return;
     if (saveButton) saveButton.disabled = true;
     const result = await db.updateAttendancePunch(attendanceId, punchType, {
-        punchTime: localTime,
+        punchTime,
+        originalTime: original.punch_time,
+        editedAt: original.edited_at,
+        pairedTime: paired?.punch_time,
         localDate: localTime.slice(0, 10),
         location,
         clockOutType: document.getElementById('attendanceEditClockOutType').value,
         overtimeHours: document.getElementById('attendanceEditOvertime').value
     });
     if (saveButton) saveButton.disabled = false;
+    if (epoch !== viewSessionEpoch || currentView !== 'time' || !saveButton?.isConnected) return;
+    if (result.stale) {
+        showToast(attendanceLog.label('Shift changed. Review the latest times before editing.', 'تغير السجل. راجع آخر توقيت قبل التعديل.'), 'warning');
+        await renderView('time', true);
+        return;
+    }
     if (!result.success) {
         showToast(result.error?.message || (currentLang === 'ar' ? 'تعذر تحديث سجل الحضور.' : 'Attendance could not be updated.'), 'danger');
         return;
@@ -4649,7 +5074,7 @@ window.handleAttendanceEditSubmit = async function (event) {
     delete window.attendancePunchCache?.[punchId];
     window.closeAttendanceEditModal();
     showToast(currentLang === 'ar' ? 'تم تحديث سجل الحضور.' : 'Attendance updated successfully.', 'success');
-    await renderView('time');
+    await renderView('time', true);
 };
 
 function formatTaskCommentAttachmentSize(value) {
@@ -4901,10 +5326,13 @@ async function prepareTeamworkTaskDetail(task) {
             db.fetchTaskDependencies ? db.fetchTaskDependencies(task.id) : Promise.resolve([])
         ]);
         if (taskSessionEpoch !== viewSessionEpoch) return;
-        task._dependencies = taskDependencies || [];
-        window.activeTaskDependencies = task._dependencies;
+        if (window.activeTaskDetail !== task) return;
+        const dependencies = Array.isArray(taskDependencies) ? taskDependencies : [];
+        window.taskDependenciesByRecord ||= new WeakMap();
+        window.taskDependenciesByRecord.set(task, dependencies);
+        window.activeTaskDependencies = dependencies;
         const canManageDependencies = !task.archived_at && canManageTaskDependencies(task);
-        const successorDependencies = task._dependencies.filter(item => item.relationship === 'unlocks');
+        const successorDependencies = dependencies.filter(item => item.relationship === 'unlocks');
         const taskActions = header?.querySelector('.task-detail-actions');
         if (taskActions) {
             taskActions.querySelector('.task-handoff-context')?.remove();
@@ -5100,29 +5528,8 @@ window.closeTaskDetailsModal = function () {
     window.clearTaskCommentAttachments?.();
 };
 
-window.applyAttendanceFilters = function () {
-    const date = document.getElementById('attendanceFilterDate')?.value || '';
-    const name = document.getElementById('attendanceFilterName')?.value.trim().toLowerCase() || '';
-    const id = document.getElementById('attendanceFilterId')?.value.trim().toLowerCase() || '';
-    let visible = 0;
-    document.querySelectorAll('.attendance-record-row').forEach(row => {
-        const matches = (!date || row.dataset.attendanceDate === date) &&
-            (!name || row.dataset.employeeName.includes(name)) &&
-            (!id || row.dataset.employeeId.includes(id));
-        row.hidden = !matches;
-        if (matches) visible += 1;
-    });
-    const empty = document.getElementById('attendanceNoFilterResults');
-    if (empty) empty.hidden = visible !== 0;
-};
-
-window.clearAttendanceFilters = function () {
-    ['attendanceFilterDate', 'attendanceFilterName', 'attendanceFilterId'].forEach(id => {
-        const field = document.getElementById(id);
-        if (field) field.value = '';
-    });
-    window.applyAttendanceFilters();
-};
+window.applyAttendanceFilters = () => attendanceLog.apply();
+window.clearAttendanceFilters = () => attendanceLog.apply('reset');
 
 window.uploadTaskAttachment = async function (input) {
     const files = Array.from(input?.files || []);
@@ -5219,20 +5626,10 @@ function startRecentLoginsRealtime() {
     recentLoginsPollInterval = setInterval(refreshRecentLoginsWidget, 15000);
 }
 
-window.handleLeaveTypeChange = function (type) {
-    const isShortLeave = type === 'Short Leave';
-    document.getElementById('leaveStartGroup').style.display = isShortLeave ? 'none' : 'block';
-    document.getElementById('leaveEndGroup').style.display = isShortLeave ? 'none' : 'block';
-    document.getElementById('leaveReasonGroup').style.display = isShortLeave ? 'none' : 'block';
-    document.getElementById('leaveShortFields').style.display = isShortLeave ? 'block' : 'none';
-    document.getElementById('leaveStart').required = !isShortLeave;
-    document.getElementById('leaveEnd').required = !isShortLeave;
-    document.getElementById('leaveReason').required = !isShortLeave;
-    document.getElementById('leaveShortReason').required = isShortLeave;
-    document.getElementById('leaveShortDuration').required = isShortLeave;
-};
+// Dashboard shortcut for a same-day absence.
 
 window.submitDashboardShortLeave = async function (durationMinutes) {
+    if (!currentUser?.id || !hasExplicitPageGrant('requests') || !window.requireFeature('request_edit')) return;
     const selectedReason = document.querySelector('input[name="dashboardShortLeaveReason"]:checked');
     if (!selectedReason) {
         showToast(window.t('msg_toast_2') || 'Select a reason for the short leave.', 'danger');
@@ -5240,7 +5637,7 @@ window.submitDashboardShortLeave = async function (durationMinutes) {
     }
     const buttons = document.querySelectorAll('.short-leave-duration-button');
     buttons.forEach(button => button.disabled = true);
-    const today = new Date().toISOString().slice(0, 10);
+    const today = getRiyadhDateISO();
     const res = await db.submitLeaveRequest(currentUser.id, {
         leave_type: 'Short Leave', start_date: today, end_date: today,
         reason: selectedReason.value, short_leave_reason: selectedReason.value,
@@ -5515,213 +5912,16 @@ window.handleCreateSubTaskClick = function () {
 };
 
 async function renderLeaveCalculator() {
-    const role = String(currentUserRole || '').toUpperCase();
-    const allowed = ['ADMIN', 'ROLE_SYSTEM_ADMIN', 'SYSTEM_ADMIN', 'HR_MANAGER'].includes(role) || /HR\s*MANAGER/i.test(String(currentUserProfile?.job_title || ''));
-    if (!allowed) return `<div class="card"><h2>${escapeHTML(t('ui_access_denied') || 'Access denied')}</h2></div>`;
-    const [profiles, requests, departments] = await Promise.all([db.fetchAllProfiles(true), db.fetchLeaveRequests(null), db.fetchDepartments()]);
-    const departmentMap = Object.fromEntries((departments || []).map(d => [d.id, d.name || d.name_en || '—']));
-    const year = new Date().getFullYear();
-    const days = (start, end) => start && end ? Math.max(0, Math.ceil((new Date(end) - new Date(start)) / 86400000) + 1) : 0;
-    const rows = (profiles || []).map(profile => {
-        const mine = (requests || []).filter(r => r.employee_id === profile.id && new Date(r.start_date || r.created_at).getFullYear() === year);
-        const sum = (type, status) => mine.filter(r => String(r.leave_type || '').toLowerCase() === type && (!status || String(r.status || '').toUpperCase().startsWith(status))).reduce((n, r) => n + days(r.start_date, r.end_date), 0);
-        const allowanceValue = Number(profile.annual_leave_allowance);
-        const allowance = Number.isFinite(allowanceValue) && allowanceValue > 0 ? allowanceValue : null;
-        const requested = mine.filter(r => String(r.status || '').toUpperCase().startsWith('PENDING')).reduce((n, r) => n + days(r.start_date, r.end_date), 0);
-        const approved = mine.filter(r => String(r.status || '').toUpperCase().startsWith('APPROVED')).reduce((n, r) => n + days(r.start_date, r.end_date), 0);
-        return { name: window.formatEmployeeName(profile) || '—', department: departmentMap[profile.department_id] || '—', allowance, requested, approved, remaining: allowance === null ? null : Math.max(0, allowance - approved), annual: sum('annual leave'), sick: sum('sick leave') };
-    });
-    window.leaveCalculatorRows = rows;
-    const e = value => escapeHTML(String(value ?? ''));
-    return `<section class="page-section leave-calculator-page"><div class="page-header"><div><span class="eyebrow">${e(t('nav_leave_calculator'))}</span><h1 class="page-title">${e(t('leave_report_title') || 'Leave calculator')}</h1><p class="page-subtitle">${e(t('leave_report_subtitle') || 'Detailed leave report for all employees')}</p></div><button class="btn btn-secondary" type="button" onclick="window.downloadLeaveReport()"><i data-lucide="download"></i> ${e(t('download_report') || 'Download report')}</button></div><div class="card leave-calculator-summary"><div><strong>${rows.length}</strong><span>${e(t('employees') || 'Employees')}</span></div><div><strong>${rows.reduce((n,r)=>n+r.approved,0)}</strong><span>${e(t('leave_days_used') || 'Approved days')}</span></div><div><strong>${rows.reduce((n,r)=>n+r.requested,0)}</strong><span>${e(t('leave_days_requested') || 'Requested days')}</span></div></div><div class="card leave-report-card"><div class="table-responsive"><table class="data-table leave-report-table"><thead><tr><th>${e(t('employee_name') || 'Employee')}</th><th>${e(t('department') || 'Department')}</th><th>${e(t('annual_leave') || 'Annual leave')}</th><th>${e(t('leave_days_requested') || 'Requested')}</th><th>${e(t('leave_days_used') || 'Approved')}</th><th>${e(t('leave_remaining') || 'Remaining')}</th><th>${e(t('sick_leave') || 'Sick leave')}</th></tr></thead><tbody>${rows.map(r=>`<tr><td>${e(r.name)}</td><td>${e(r.department)}</td><td>${r.allowance === null ? '—' : r.allowance}</td><td>${r.requested}</td><td>${r.approved}</td><td><span class="leave-remaining-badge">${r.remaining === null ? '—' : r.remaining}</span></td><td>${r.sick}</td></tr>`).join('') || `<tr><td colspan="7">${e(t('no_data') || 'No data available')}</td></tr>`}</tbody></table></div></div></section>`;
+    return leavePlanner.calculator();
 }
 
-window.downloadLeaveReport = function () {
-    const rows = window.leaveCalculatorRows || [];
-    const csv = [['Employee','Department','Annual allowance','Requested','Approved','Remaining','Sick leave'], ...rows.map(r => [r.name,r.department,r.allowance ?? '',r.requested,r.approved,r.remaining ?? '',r.sick])].map(row => row.map(v => `"${String(v).replace(/"/g, '""')}"`).join(',')).join('\n');
-    const url = URL.createObjectURL(new Blob([`\ufeff${csv}`], {type:'text/csv;charset=utf-8'})); const a = document.createElement('a'); a.href = url; a.download = `leave-report-${new Date().getFullYear()}.csv`; a.click(); URL.revokeObjectURL(url);
-};
+window.downloadLeaveReport = () => leavePlanner.download();
 
 async function renderLeave() {
-    const isManagerOrAdmin = currentUserRole === 'ADMIN' || ((currentUserRole === 'MANAGER' || currentUserRole === 'SUPERVISOR') || currentUserRole === 'SUPERVISOR');
-    const profile = await db.getUserProfile(currentUser?.id);
-    let requests = await db.fetchLeaveRequests(isManagerOrAdmin ? null : currentUser?.id);
-
-    let profilesMap = {};
-    if (isManagerOrAdmin) {
-        const allProfiles = await db.fetchAllProfiles();
-        let teamIds = [currentUser.id];
-        allProfiles.forEach(p => {
-            profilesMap[p.id] = window.formatEmployeeName(p) || 'Unknown User';
-            if (p.manager_id === currentUser.id) teamIds.push(p.id);
-        });
-        if (currentUserRole !== 'ADMIN') {
-            requests = requests.filter(r => teamIds.includes(r.employee_id));
-        }
-    }
-
-    const approvedLeaves = requests.filter(r => r.status.startsWith('APPROVED'));
-    let annualTaken = 0, sickTaken = 0, unpaidTaken = 0;
-
-    // Only calculate allowance balances for the current user's OWN approved leaves
-    const myApprovedLeaves = approvedLeaves.filter(r => r.employee_id === currentUser?.id);
-    myApprovedLeaves.forEach(r => {
-        const start = new Date(r.start_date);
-        const end = new Date(r.end_date);
-        const days = Math.ceil((end - start) / (1000 * 60 * 60 * 24)) + 1;
-        if (r.leave_type === 'Annual Leave') annualTaken += days;
-        else if (r.leave_type === 'Sick Leave') sickTaken += days;
-        else if (r.leave_type === 'Unpaid Leave') unpaidTaken += days;
-    });
-
-    const annualAllowance = Number(profile?.annual_leave_allowance) > 0 ? Number(profile.annual_leave_allowance) : null;
-    const sickAllowance = Number(profile?.sick_leave_allowance) > 0 ? Number(profile.sick_leave_allowance) : null;
-
-    let rowsHTML = requests.map(r => {
-        let badgeClass = 'info';
-        if (r.status.startsWith('APPROVED')) badgeClass = 'success';
-        if (r.status.startsWith('REJECTED')) badgeClass = 'danger';
-
-        const employeeNameCell = isManagerOrAdmin ? `<td>${profilesMap[r.employee_id] || 'Unknown'}</td>` : '';
-
-        let actionsCell = '';
-        if (isManagerOrAdmin) {
-            if (r.status === 'PENDING') {
-                actionsCell = `
-                    <td>
-                        <button class="btn-primary" style="padding: 0.25rem 0.5rem; font-size: 0.75rem;" onclick="handleLeaveAction('${r.id}', 'APPROVED', '${r.employee_id}')">${t('leave_approve')}</button>
-                        <button class="btn-primary" style="padding: 0.25rem 0.5rem; font-size: 0.75rem; background: var(--color-danger);" onclick="handleLeaveAction('${r.id}', 'REJECTED', '${r.employee_id}')">${t('leave_reject')}</button>
-                    </td>
-                `;
-            } else {
-                actionsCell = `<td>-</td>`;
-            }
-        }
-
-        return `
-            <tr>
-                ${employeeNameCell}
-                <td><strong>${r.leave_type}</strong></td>
-                <td>${new Date(r.start_date).toLocaleDateString()} to ${new Date(r.end_date).toLocaleDateString()}</td>
-                <td><span class="status-badge ${badgeClass}">${r.status.replace('_ARCHIVED', '')}</span></td>
-                ${actionsCell}
-            </tr>
-        `;
-    }).join('');
-
-    if (requests.length === 0) {
-        const colSpan = isManagerOrAdmin ? 5 : 3;
-        rowsHTML = `<tr><td colspan="${colSpan}" style="text-align: center; color: var(--color-text-secondary); padding: 2rem;">${t('leave_no_reqs')}</td></tr>`;
-    }
-
-    const employeeHeader = isManagerOrAdmin ? `<th>${t('leave_employee')}</th>` : '';
-    const actionsHeader = isManagerOrAdmin ? `<th>${t('leave_actions')}</th>` : '';
-
-    return `
-        <div class="page-header fade-in-up">
-            <div>
-                <h1 class="page-title">${t('nav_leave')}</h1>
-                <p class="page-subtitle">${t('leave_req_sub')}</p>
-            </div>
-        </div>
-        
-        <!-- SAP-like Summary Cards -->
-        <div class="dashboard-grid fade-in-up" style="margin-bottom: 2rem;">
-            <div class="card col-span-4" style="border-top: 4px solid var(--color-primary);">
-                <div style="font-size: 0.875rem; color: var(--color-text-secondary); margin-bottom: 0.5rem;">${t('leave_annual_bal')}</div>
-                <div style="display: flex; justify-content: space-between; align-items: baseline;">
-                    <h2 style="font-size: 2.5rem; margin: 0;">${annualAllowance === null ? '—' : `${Math.max(0, annualAllowance - annualTaken)} <span style="font-size: 1rem; color: var(--color-text-secondary);">/ ${annualAllowance} ${t('leave_days')}</span>`}</h2>
-                </div>
-            </div>
-            <div class="card col-span-4" style="border-top: 4px solid var(--color-success);">
-                <div style="font-size: 0.875rem; color: var(--color-text-secondary); margin-bottom: 0.5rem;">${t('leave_sick_bal')}</div>
-                <div style="display: flex; justify-content: space-between; align-items: baseline;">
-                    <h2 style="font-size: 2.5rem; margin: 0;">${sickAllowance === null ? '—' : `${Math.max(0, sickAllowance - sickTaken)} <span style="font-size: 1rem; color: var(--color-text-secondary);">/ ${sickAllowance} ${t('leave_days')}</span>`}</h2>
-                </div>
-            </div>
-            <div class="card col-span-4" style="border-top: 4px solid var(--color-warning);">
-                <div style="font-size: 0.875rem; color: var(--color-text-secondary); margin-bottom: 0.5rem;">${t('leave_unpaid_bal')}</div>
-                <div style="display: flex; justify-content: space-between; align-items: baseline;">
-                    <h2 style="font-size: 2.5rem; margin: 0;">${unpaidTaken} <span style="font-size: 1rem; color: var(--color-text-secondary);">${t('leave_days')}</span></h2>
-                </div>
-            </div>
-        </div>
-
-        <div class="dashboard-grid fade-in-up">
-            <div class="card col-span-4">
-                <div class="card-title">${t('leave_new_req')}</div>
-                <form autocomplete="off" onsubmit="handleLeaveSubmit(event)">
-                    <div class="form-group">
-                        <label class="form-label">${t('leave_type')}</label>
-                        <select id="leaveType" class="form-control" required onchange="handleLeaveTypeChange(this.value)">
-                            <option value="Annual Leave">${t('annual_leave')}</option>
-                            <option value="Sick Leave">${t('sick_leave')}</option>
-                            <option value="Unpaid Leave">${t('unpaid_leave')}</option>
-                            <option value="Short Leave">Short Leave</option>
-                        </select>
-                    </div>
-                    <div class="form-group" id="leaveStartGroup">
-                        <label class="form-label">${t('start_date')}</label>
-                        <input id="leaveStart" type="date" class="form-control" required>
-                    </div>
-                    <div class="form-group" id="leaveEndGroup">
-                        <label class="form-label">${t('end_date')}</label>
-                        <input id="leaveEnd" type="date" class="form-control" required>
-                    </div>
-                    <div class="form-group" id="leaveReasonGroup">
-                        <label class="form-label">${t('reason')}</label>
-                        <textarea id="leaveReason" class="form-control" required></textarea>
-                    </div>
-                    <div id="leaveShortFields" style="display:none;">
-                        <div class="form-group">
-                            <label class="form-label">Short Leave Reason</label>
-                            <select id="leaveShortReason" class="form-control">
-                                <option value="">Select reason</option>
-                                <option value="I am running late to the office.">I am running late to the office.</option>
-                                <option value="I will be out for a meeting.">I will be out for a meeting.</option>
-                                <option value="I need to attend an urgent family matter.">I need to attend an urgent family matter.</option>
-                                <option value="I have an important outing to run.">I have an important outing to run.</option>
-                            </select>
-                        </div>
-                        <div class="form-group">
-                            <label class="form-label">Duration</label>
-                            <select id="leaveShortDuration" class="form-control">
-                                <option value="15">15 Minutes</option><option value="60">1 Hour</option>
-                                <option value="120">2 Hours</option><option value="180">3 Hours</option>
-                                <option value="1440">1 Day</option>
-                            </select>
-                        </div>
-                    </div>
-                    <button type="submit" class="btn-primary" style="width: 100%;">${t('submit')}</button>
-                </form>
-            </div>
-            
-            <div class="card col-span-8">
-                <div class="card-title">${t('leave_history')}</div>
-                <div class="table-responsive">
-                    <table class="data-table">
-                        <thead>
-                            <tr>
-                                ${employeeHeader}
-                                <th>${t('leave_type')}</th>
-                                <th>${t('leave_dates')}</th>
-                                <th>${t('status')}</th>
-                                ${actionsHeader}
-                            </tr>
-                        </thead>
-                        <tbody>
-                            ${rowsHTML}
-                        </tbody>
-                    </table>
-                </div>
-            </div>
-        </div>
-    `;
+    return leavePlanner.render();
 }
 
-// ==========================================
-// EXPENSES
-// ==========================================
+// Expenses
 window.handleExpenseSubmit = async function (e) {
     e.preventDefault();
     const amount = document.getElementById('expAmount').value;
@@ -5914,27 +6114,14 @@ function initCharts() {
 // ==========================================
 // PAYROLL
 // ==========================================
-window.handleViewPayslip = function (month, netPay) {
-    const modal = document.getElementById('viewPayslipModal');
-    if (!modal) {
-        window.showAppMessageModal(`SAP Detailed Payslip for ${month}\n------------------------\nBase Salary: $${(netPay * 0.8).toFixed(2)}\nAllowances: $${(netPay * 0.2).toFixed(2)}\n\nNet Pay: $${netPay.toFixed(2)}`);
-        return;
-    }
-
-    document.getElementById('payslipModalMonth').textContent = `SAP Detailed Payslip for ${month}`;
-    document.getElementById('payslipModalBase').textContent = `$${(netPay * 0.8).toFixed(2)}`;
-    document.getElementById('payslipModalAllowances').textContent = `$${(netPay * 0.2).toFixed(2)}`;
-    document.getElementById('payslipModalNet').textContent = `$${netPay.toFixed(2)}`;
-
-    modal.classList.add('active');
-    if (window.lucide) window.lucide.createIcons();
-}
-
-// Render Payroll
+// Payslip details are rendered from stored amounts in payroll.js.
 
 
 // Render Admin Hub
 window.previewRole = function (role) {
+    if (!currentUser?.id || !isAdminRole(currentUserRole) ||
+        !['EMPLOYEE', 'SUPERVISOR', 'MANAGER'].includes(role)) return;
+    const epoch = viewSessionEpoch;
     if (!window.originalUserRole) window.originalUserRole = currentUserRole;
     currentUserRole = role;
     window.updateSidebarVisibility();
@@ -5960,6 +6147,7 @@ window.previewRole = function (role) {
         btn.style.alignItems = 'center';
 
         btn.onclick = function () {
+            if (epoch !== viewSessionEpoch || !window.originalUserRole) return;
             currentUserRole = window.originalUserRole;
             window.originalUserRole = null;
             document.body.removeChild(btn);
@@ -6089,7 +6277,7 @@ async function renderAdmin() {
                 <div class="directory-actions">
                     <button type="button" class="btn-secondary btn-sm" onclick="window.showEmployeeDetailsCard('${u.id}')" title="View details"><i data-lucide="eye"></i><span>View</span></button>
                     <button type="button" class="btn-primary btn-sm" onclick="window.showEditUserModal('${u.id}')" title="Edit user"><i data-lucide="user-pen"></i><span>Edit</span></button>
-                    <button type="button" class="btn-secondary btn-sm" onclick="navigateToContract('${u.id}', '${(window.formatEmployeeName(u) || 'Employee').replace(/'/g, "\\'")}')" title="${t('users_contract')}"><i data-lucide="file-signature"></i></button>
+                    <button type="button" class="btn-secondary btn-sm" data-employee-id="${escapeHTML(String(u.id))}" data-employee-name="${escapeHTML(String(window.formatEmployeeName(u) || 'Employee'))}" onclick="navigateToContract(this.dataset.employeeId, this.dataset.employeeName)" title="${t('users_contract')}"><i data-lucide="file-signature"></i></button>
                     <button type="button" class="btn-secondary btn-sm" style="color: var(--color-warning);" onclick="showAdminPasswordResetModal('${u.id}')" title="${t('password_reset_button')}"><i data-lucide="key"></i></button>
                     <button type="button" class="btn-secondary btn-sm" style="color:${u.is_active === false ? 'var(--color-success)' : 'var(--color-warning)'};" onclick="window.toggleUserLock('${u.id}', ${u.is_active !== false})" title="${u.is_active === false ? 'Unlock user' : 'Lock user'}"><i data-lucide="${u.is_active === false ? 'unlock' : 'lock'}"></i></button>
                     <button type="button" class="btn-secondary btn-sm" style="color: var(--color-danger);" onclick="handleDeleteUser('${u.id}')" title="Remove User"><i data-lucide="trash-2"></i></button>
@@ -6430,6 +6618,7 @@ async function renderAdmin() {
 }
 
 async function renderAdminPageAccess() {
+    const epoch = viewSessionEpoch;
     if (!isAdminRole(currentUserRole)) return `<div class="page-header"><h1 class="page-title">${t('analy_unauth') || 'Unauthorized'}</h1></div>`;
 
     const [perms, allUserPerms, allProfiles, depts] = await Promise.all([
@@ -6438,6 +6627,7 @@ async function renderAdminPageAccess() {
         db.fetchAllProfiles(),
         db.fetchDepartments(false, true)
     ]);
+    if (epoch !== viewSessionEpoch || !isAdminRole(currentUserRole)) return '';
 
     const localize = (english, arabic) => currentLang === 'ar' ? arabic : english;
     const availableViews = [
@@ -6778,6 +6968,9 @@ window.toggleRoleFeature = async function (role, featureId, isDisabled) {
 // Render User Management (Admin Only)
 window.handleCreateUser = async function (e) {
     e.preventDefault();
+    const viewerId=currentUser?.id, epoch=viewSessionEpoch;
+    const submit=e.target.querySelector('[type="submit"]');
+    if (!viewerId || submit?.disabled) return;
     if (!canCurrentUserManageUsers()) {
         showToast(t('analy_unauth') || 'You do not have access to User Management.', 'warning');
         return;
@@ -6785,7 +6978,7 @@ window.handleCreateUser = async function (e) {
     const employeeId = '';
     const fullName = document.getElementById('newFullName').value;
     const email = document.getElementById('newEmail').value.trim().toLowerCase();
-    const password = document.getElementById('newPassword').value;
+    const password = document.querySelector('#addUserForm #newPassword').value;
     const role = 'EMPLOYEE';
     const jobTitle = '';
     const fullNameAr = document.getElementById('newFullNameAr').value;
@@ -6794,7 +6987,10 @@ window.handleCreateUser = async function (e) {
     const departmentId = '';
     const nationality = '';
 
-    const { data, error } = await db.createUser(email, password, role, jobTitle, fullName, iqama, phone, departmentId, nationality, fullNameAr, employeeId);
+    if (submit) submit.disabled=true;
+    const { data, error } = await db.createUser(email, password, role, jobTitle, fullName, iqama, phone, departmentId, nationality, fullNameAr, employeeId)
+        .catch(()=>({error:{}})).finally(()=>{ if (submit) submit.disabled=false; });
+    if (epoch!==viewSessionEpoch || currentUser?.id!==viewerId || !canCurrentUserManageUsers()) return;
     if (!error) {
         const assignedEmployeeId = data?.emp_index ? formatEmployeeId(data.emp_index) : '';
         showToast(assignedEmployeeId ? `${t('toast_user_created_successfully')} (${assignedEmployeeId})` : t('toast_user_created_successfully'), 'success');
@@ -6912,7 +7108,7 @@ async function renderUsers() {
                                         <div class="directory-actions">
                                             <button type="button" class="btn-secondary btn-sm directory-view-button" onclick="window.showEmployeeDetailsCard('${u.id}')" title="View employee details"><i data-lucide="eye"></i><span>View</span></button>
                                             <button type="button" class="btn-primary btn-sm directory-edit-button" onclick="window.showEditUserModal('${u.id}')" title="Edit user"><i data-lucide="user-pen"></i><span>Edit</span></button>
-                                            <button class="btn-secondary" style="padding: 0.4rem;" onclick="navigateToContract('${u.id}', '${(window.formatEmployeeName(u) || 'Employee').replace(/'/g, "\\'")}')" title="${t('users_contract')}">
+                                            <button class="btn-secondary" style="padding: 0.4rem;" data-employee-id="${escapeHTML(String(u.id))}" data-employee-name="${escapeHTML(String(window.formatEmployeeName(u) || 'Employee'))}" onclick="navigateToContract(this.dataset.employeeId, this.dataset.employeeName)" title="${t('users_contract')}">
                                                 <i data-lucide="file-signature" style="width:14px;height:14px;"></i>
                                             </button>
                                             <button class="btn-secondary" style="padding: 0.4rem; font-size: 0.8rem; color: var(--color-warning);" onclick="showAdminPasswordResetModal('${u.id}')" title="${t('password_reset_button')}">
@@ -6955,21 +7151,50 @@ window.toggleUserLock = async function (userId, currentlyActive) {
     );
 };
 
-window.downloadUserDirectoryExcel = function () {
-    if (!canCurrentUserManageUsers()) return;
+window.downloadUserDirectoryExcel = async function () {
+    if (!currentUser || !canCurrentUserManageUsers()) return;
     if (typeof XLSX === 'undefined') {
         showToast(window.t('msg_toast_22') || 'Excel export is unavailable. Please reload the page and try again.', 'danger');
         return;
     }
-    const users = Array.isArray(window.currentAdminUsers) ? window.currentAdminUsers : [];
+    const directory = currentView === 'employees';
+    const records = Array.isArray(window.currentAdminUsers) ? window.currentAdminUsers : [];
+    const byId = new Map(records.map(user => [user.id, user]));
+    let users = records;
+    if (directory) {
+        const button = document.getElementById('directoryExport');
+        if (!button || button.disabled || !hasExplicitPageGrant('employees')) return;
+        const epoch = viewSessionEpoch;
+        const ids = [...document.querySelectorAll('#employeeDirectoryTable tbody tr:not([hidden]):not(.page-filter-excluded)')]
+            .map(row => row.dataset.userRow).filter(id => byId.has(id));
+        if (!ids.length) return;
+        button.disabled = true;
+        button.setAttribute('aria-busy', 'true');
+        try {
+            const contacts = await db.fetchDirectoryExportContacts(ids);
+            if (epoch !== viewSessionEpoch || currentView !== 'employees' || records !== window.currentAdminUsers ||
+                !canCurrentUserManageUsers() || !hasExplicitPageGrant('employees')) return;
+            const contactById = new Map((contacts || []).map(row => [row.id, row]));
+            if (ids.some(id => !contactById.has(id))) throw new Error('Incomplete export');
+            users = ids.map(id => ({ ...byId.get(id), ...contactById.get(id) }));
+        } catch {
+            if (epoch === viewSessionEpoch && records === window.currentAdminUsers)
+                showToast(peopleLabel('Could not export the selected employees.', 'تعذر تصدير بيانات الموظفين المحددين.'), 'danger');
+            return;
+        } finally {
+            button.removeAttribute('aria-busy');
+            button.disabled = !document.querySelector('#employeeDirectoryTable tbody tr:not([hidden])');
+        }
+    }
     if (!users.length) {
         showToast(window.t('msg_toast_23') || 'There are no users to export.', 'info');
         return;
     }
-    const managerMap = new Map(users.map(user => [user.id, window.formatEmployeeName(user) || '']));
+    const name = directory ? directoryName : window.formatEmployeeName;
+    const managerMap = new Map(records.map(user => [user.id, name(user) || '']));
     const rows = users.map(user => ({
         'Employee ID': formatEmployeeId(user.emp_index),
-        'Full Name': window.formatEmployeeName(user) || '',
+        'Full Name': name(user) || '',
         'Role': user.role || '',
         'Department': user.department_name || user.department || '',
         'Job Title': user.job_title || '',
@@ -6994,13 +7219,12 @@ window.showAddUserModal = async () => {
     document.getElementById('addUserForm').reset();
     document.getElementById('addUserModal').classList.add('show');
 
-    handleNewUserNationalityChange('Saudi');
-
     if (window.lucide) window.lucide.createIcons();
 };
 
 window.closeAddUserModal = () => {
     document.getElementById('addUserModal').classList.remove('show');
+    document.getElementById('addUserForm')?.reset();
 };
 
 
@@ -7016,226 +7240,7 @@ window.handleAssignManager = async function (id, managerId) {
     }
 }
 
-// Render Performance
-async function renderPerformance() {
-    const goals = await db.fetchGoals(currentUserRole === 'ADMIN' ? null : currentUser.id);
-    const isManager = currentUserRole === 'ADMIN' || (currentUserRole === 'MANAGER' || currentUserRole === 'SUPERVISOR') || currentUserRole === 'SUPERVISOR';
-    return `
-        <div class="page-header fade-in-up">
-            <div>
-                <h1 class="page-title">${t('nav_performance')}</h1>
-                <p class="page-subtitle">${t('perf_sub')}</p>
-            </div>
-            ${isManager ? `
-            <button class="btn btn-primary" id="generatePerfBtn" onclick="generatePerformanceReport()">
-                <i data-lucide="bar-chart-2"></i> Generate Performance Report
-            </button>` : ''}
-        </div>
-
-        <!-- Performance Report Panel (hidden until generated) -->
-        <div id="perfReportSection" style="display:none; margin-bottom: 1.5rem;">
-            <div class="card fade-in-up">
-                <div class="card-title" style="display:flex; justify-content:space-between; align-items:center;">
-                    <span><i data-lucide="award" style="margin-right:8px; width:20px; height:20px; vertical-align:middle; color:var(--color-accent);"></i>${t('ui_employee_performance_report')}</span>
-                    <div style="display:flex; align-items:center; gap: 1rem;">
-                        <span id="perfReportDate" style="font-size:0.8rem; font-weight:400; color:var(--color-text-secondary);"></span>
-                        <button class="btn btn-primary" onclick="printPerformanceReport()" title="Print Report" style="display:flex; align-items:center; gap:0.4rem; padding: 0.35rem 0.85rem; font-size:0.8rem;">
-                            <i data-lucide="printer" style="width: 14px; height: 14px;"></i> Print
-                        </button>
-                    </div>
-                </div>
-                <div id="perfReportBody"></div>
-            </div>
-        </div>
-
-        <div class="card fade-in-up">
-            <div class="card-title">${t('perf_my_goals')}</div>
-            <div class="table-responsive">
-                <table class="data-table">
-                    <thead><tr><th>${t('perf_title_th')}</th><th>${t('perf_due_date')}</th><th>${t('req_status')}</th><th>${t('perf_rating')}</th></tr></thead>
-                    <tbody>
-                        ${goals.length === 0 ? `<tr><td colspan="4">${t('perf_no_goals')}</td></tr>` : goals.map(g => `
-                            <tr>
-                                <td>${g.title}</td>
-                                <td>${new Date(g.due_date).toLocaleDateString()}</td>
-                                <td><span class="status-badge ${g.status === 'DONE' ? 'success' : 'warning'}">${g.status}</span></td>
-                                <td>${g.rating || '-'} / 5</td>
-                            </tr>
-                        `).join('')}
-                    </tbody>
-                </table>
-            </div>
-        </div>
-    `;
-}
-
-window.generatePerformanceReport = async function () {
-    const btn = document.getElementById('generatePerfBtn');
-    if (btn) { btn.disabled = true; btn.innerHTML = '<span class="spinner-sm" style="margin-right: 0.5rem;"></span> Generating...'; }
-    if (window.lucide) window.lucide.createIcons();
-
-    // Fetch tasks and full Employee Directory in parallel
-    const [tasks, directoryUsers] = await Promise.all([
-        db.fetchTasksWithProfiles(),
-        db.fetchUsers()
-    ]);
-
-    // Build a fast id→profile map from the Employee Directory
-    const dirUserMap = {};
-    directoryUsers.forEach(u => { dirUserMap[u.id] = u; });
-
-    // Group tasks by employee
-    const empMap = {};
-    tasks.forEach(task => {
-        if (!task.assignee_id) return;
-        const id = task.assignee_id;
-        if (!empMap[id]) {
-            // Authoritative source: Employee Directory profile
-            const profile = dirUserMap[id] || task.profiles || {};
-            const name = currentLang === 'ar'
-                ? (profile.display_name_ar || profile.full_name || 'Unknown')
-                : (profile.full_name || profile.display_name || 'Unknown');
-            const jobTitle = currentLang === 'ar'
-                ? (profile.job_title_ar || profile.job_title || '')
-                : (profile.job_title || '');
-            empMap[id] = {
-                id,
-                name,
-                job_title: jobTitle,
-                total: 0,
-                done: 0,
-                inProgress: 0,
-                overdue: 0
-            };
-        }
-        empMap[id].total++;
-        if (task.status === 'DONE') empMap[id].done++;
-        else if (task.status === 'IN_PROGRESS') empMap[id].inProgress++;
-        // Check overdue: due_date in the past and not done
-        if (task.due_date && task.status !== 'DONE') {
-            const due = new Date(task.due_date);
-            if (due < new Date()) empMap[id].overdue++;
-        }
-    });
-
-    const employees = Object.values(empMap);
-    if (employees.length === 0) {
-        document.getElementById('perfReportBody').innerHTML = `<p style="color:var(--color-text-secondary); text-align:center; padding:2rem;">No task data available to generate a report.</p>`;
-        document.getElementById('perfReportSection').style.display = 'block';
-        if (btn) { btn.disabled = false; btn.innerHTML = '<i data-lucide="bar-chart-2"></i> Generate Performance Report'; if (window.lucide) window.lucide.createIcons(); }
-        return;
-    }
-
-    // Compute score: (done / total * 100) - (overdue * 5 penalty), clamped 0–100
-    employees.forEach(e => {
-        const completionRate = e.total > 0 ? (e.done / e.total) * 100 : 0;
-        const penalty = e.overdue * 5;
-        e.score = Math.max(0, Math.round(completionRate - penalty));
-        e.completionRate = Math.round(completionRate);
-    });
-
-    // Sort best to worst
-    employees.sort((a, b) => b.score - a.score);
-
-    const getRatingLabel = (score) => {
-        if (score >= 85) return { label: 'Excellent', cls: 'success' };
-        if (score >= 65) return { label: 'Good', cls: 'info' };
-        if (score >= 40) return { label: 'Average', cls: 'warning' };
-        return { label: 'Needs Improvement', cls: 'danger' };
-    };
-
-    // Medals are reserved for genuine target achievers, not rank alone.
-    // The existing Excellent threshold is the performance target (85/100).
-    const targetScore = 85;
-    const rows = employees.map((e, i) => {
-        const { label, cls } = getRatingLabel(e.score);
-        const rank = `#${i + 1}`;
-        const targetAchiever = e.score >= targetScore && i < 3;
-        const achieverLabel = currentLang === 'ar' ? 'حقق الهدف' : 'Target achieved';
-        const rankLabel = targetAchiever
-            ? `<span class="performance-target-achiever" role="img" aria-label="${achieverLabel}" title="${achieverLabel}"><i data-lucide="trophy" aria-hidden="true"></i></span> `
-            : '';
-        return `
-        <tr>
-            <td style="font-weight:600;">${rankLabel}${rank} ${escapeHTML(e.name)}</td>
-            <td style="color:var(--color-text-secondary); font-size:0.85rem;">${escapeHTML(e.job_title)}</td>
-            <td>${e.total}</td>
-            <td><span style="color:var(--color-success); font-weight:600;">${e.done}</span></td>
-            <td><span style="color:var(--color-danger);">${e.overdue}</span></td>
-            <td>
-                <div style="display:flex; align-items:center; gap:8px;">
-                    <div style="flex:1; background:var(--color-border); border-radius:999px; height:8px; overflow:hidden;">
-                        <div style="width:${e.completionRate}%; height:100%; background:${e.completionRate >= 70 ? 'var(--color-success)' : e.completionRate >= 40 ? 'var(--color-warning)' : 'var(--color-danger)'}; border-radius:999px; transition:width 0.8s ease;"></div>
-                    </div>
-                    <span style="font-size:0.8rem; min-width:38px;">${e.completionRate}%</span>
-                </div>
-            </td>
-            <td><span style="font-weight:700; font-size:1rem;">${e.score}</span><span style="color:var(--color-text-secondary); font-size:0.75rem;">/100</span></td>
-            <td><span class="status-badge ${cls}">${label}</span></td>
-        </tr>`;
-    }).join('');
-
-    document.getElementById('perfReportBody').innerHTML = `
-        <div style="overflow-x:auto;">
-            <table class="data-table">
-                <thead>
-                    <tr>
-                        <th>Employee</th>
-                        <th>${t('ui_role')}</th>
-                        <th>${t('ui_total_tasks')}</th>
-                        <th>${t('ui_completed')}</th>
-                        <th>${t('ui_overdue')}</th>
-                        <th style="min-width:160px;">${t('ui_completion_rate')}</th>
-                        <th>${t('ui_score')}</th>
-                        <th>${t('ui_rating')}</th>
-                    </tr>
-                </thead>
-                <tbody>${rows}</tbody>
-            </table>
-        </div>
-        <p style="font-size:0.75rem; color:var(--color-text-secondary); margin-top:1rem; padding-top:0.5rem; border-top:1px solid var(--color-border);">
-            <i data-lucide="info" style="width:13px;height:13px;vertical-align:middle;margin-right:4px;"></i>
-            ${taskDetailText('Score = Completion Rate − (Overdue Tasks × 5 penalty points). Clamped between 0 and 100.', 'النتيجة = معدل الإنجاز − (المهام المتأخرة × 5 نقاط جزائية). وتكون النتيجة بين 0 و100.')}
-        </p>`;
-
-    document.getElementById('perfReportDate').textContent = `Generated: ${new Date().toLocaleString()}`;
-    document.getElementById('perfReportSection').style.display = 'block';
-
-    if (btn) { btn.disabled = false; btn.innerHTML = '<i data-lucide="refresh-cw"></i> Regenerate Report'; }
-    if (window.lucide) window.lucide.createIcons();
-
-    // Smooth scroll to report
-    document.getElementById('perfReportSection').scrollIntoView({ behavior: 'smooth', block: 'start' });
-};
-
-window.printPerformanceReport = () => {
-    const reportBody = document.getElementById('perfReportBody');
-    if (!reportBody) return;
-
-    // Clone the node to clean it up for print without affecting the DOM
-    const printNode = reportBody.cloneNode(true);
-
-    // Remove lucide icons for cleaner print, or we can just rely on the print CSS to handle it
-    const printContents = `
-        <h2 style="color: #0000FF; margin-top: 0; text-align: center;">${t('ui_employee_performance_report')}</h2>
-        <p style="text-align: center; color: #666; margin-bottom: 30px;">
-            <small>Generated: ${new Date().toLocaleString()}</small>
-        </p>
-        ${printNode.innerHTML}
-        <br>
-        <p style="text-align: right; margin-top: 40px;"><small style="color: #666;">Printed on ${new Date().toLocaleString()}</small></p>
-    `;
-
-    window.printWithLetterhead(t('ui_employee_performance_report') || 'Employee Performance Report', printContents);
-};
-
-// Add spin keyframe if not already present
-if (!document.getElementById('perfSpinStyle')) {
-    const s = document.createElement('style');
-    s.id = 'perfSpinStyle';
-    s.textContent = '@keyframes spin { to { transform: rotate(360deg); } }';
-    document.head.appendChild(s);
-}
+// Performance, appraisal and learning routes share js/performance.js.
 
 // Render Documents
 window.handleDocSubmit = async function (e) {
@@ -7306,6 +7311,11 @@ function applyRecognizedDocumentValue(input, value) {
 }
 
 window.autoPopulateEmployeeDocumentMetadata = async function (file) {
+    const session = documentCenter.openState();
+    if (!session) return;
+    const operation = session.ocr = {};
+    const active = () => documentCenter.valid(session) && operation===session.ocr &&
+        document.getElementById('empDocFile')?.files?.[0]===file;
     const extractor = window.EmployeeDocumentRecognition;
     if (!file || !extractor?.extract) {
         setEmployeeDocumentRecognitionStatus('doc_recognition_manual', 'manual');
@@ -7321,12 +7331,13 @@ window.autoPopulateEmployeeDocumentMetadata = async function (file) {
     try {
         const result = await extractor.extract(file, {
             documentType: document.getElementById('empDocName')?.value || '',
-            onProgress: progress => setEmployeeDocumentRecognitionStatus(
+            onProgress: progress => active() && setEmployeeDocumentRecognitionStatus(
                 progress.phase === 'pdf' ? 'doc_recognition_reading' : 'doc_recognition_scanning',
                 'working',
                 progress.progress
             )
         });
+        if (!active()) return;
         const ownerApplied = applyRecognizedDocumentValue(ownerNameInput, result.ownerName);
         const expiryApplied = applyRecognizedDocumentValue(expirationDateInput, result.expirationDate);
         if (expiryApplied) window.updateDocumentExpiryPreview();
@@ -7342,10 +7353,10 @@ window.autoPopulateEmployeeDocumentMetadata = async function (file) {
             setEmployeeDocumentRecognitionStatus('doc_recognition_preserved_manual', 'manual');
         }
     } catch (error) {
-        console.warn('Employee document recognition was unavailable:', error);
+        if (!active()) return;
         setEmployeeDocumentRecognitionStatus('doc_recognition_failed', 'manual');
     } finally {
-        if (saveButton?.isConnected) saveButton.disabled = false;
+        if (active() && saveButton?.isConnected) saveButton.disabled = false;
     }
 };
 
@@ -7354,6 +7365,16 @@ window.openEmployeeDocumentFilePicker = function () {
 };
 
 window.updateEmployeeDocumentFileName = async function (event) {
+    const session=documentCenter.openState();
+    if (!session || session.uploading) return;
+    session.ocr=null;
+    document.getElementById('empDocSaveButton').disabled=false;
+    for (const id of ['empOwnerName','empExpiryDate']) {
+        const field=document.getElementById(id);
+        if (field.value===field.dataset.recognizedValue) field.value='';
+        delete field.dataset.recognizedValue;
+    }
+    window.updateDocumentExpiryPreview();
     const fileInput = event.target;
     const fileNameElement = document.getElementById('empDocFileName');
     const files = Array.from(fileInput.files || []);
@@ -7423,6 +7444,8 @@ window.handleEmployeeDocumentTypeChange = async function () {
 
 window.handleEmployeeDocSave = async function (e) {
     e.preventDefault();
+    const session=documentCenter.openState();
+    if (!session || session.uploading || document.getElementById('empDocSaveButton')?.disabled) return;
     const fileInput = document.getElementById('empDocFile');
     const files = Array.from(fileInput?.files || []);
 
@@ -7444,11 +7467,22 @@ window.handleEmployeeDocSave = async function (e) {
     if (saveButton) saveButton.disabled = true;
     if (uploadButton) uploadButton.disabled = true;
 
+    session.uploading=true;
+    let successCount = 0;
+    const controls=Array.from(fileInput.form.elements).filter(el=>!el.disabled);
+    controls.forEach(el=>el.disabled=true);
     try {
-        let successCount = 0;
+        for (const file of files) {
+            const bytes=new Uint8Array(await file.slice(0,12).arrayBuffer());
+            if (!documentCenter.valid(session)) return;
+            if (!documentCenter.signature(bytes,getEmployeeDocumentFileType(file))) {
+                return showToast(t('toast_document_file_type_invalid'),'warning');
+            }
+        }
         for (const file of files) {
             const fileType = getEmployeeDocumentFileType(file);
             const rawFileBase64 = await readEmployeeDocumentFile(file);
+            if (!documentCenter.valid(session)) return;
             const fileBase64 = String(rawFileBase64).replace(/^data:[^;]*;/, `data:${fileType};`);
 
             // If multiple files, append original filename to documentName to differentiate
@@ -7468,30 +7502,36 @@ window.handleEmployeeDocSave = async function (e) {
                 notified30Days: true
             };
 
-            const uploadResult = await db.uploadEmployeeDocument(currentUser.id, documentRecord);
+            if (!documentRecord.ownerName || !documentRecord.documentName || !documentRecord.expirationDate) throw new Error();
+            const uploadResult = await db.uploadEmployeeDocument(session.user, documentRecord);
+            if (!documentCenter.valid(session)) return;
             if (!uploadResult.success) {
                 throw uploadResult.error || new Error(t('toast_error_saving_document'));
             }
+            successCount++;
             const expiryInfo = getDocumentExpiryInfo(documentRecord.expirationDate);
             if (expiryInfo.daysLeft !== null && expiryInfo.daysLeft <= 30) {
                 const notificationResult = await db.notifyEmployeeDocumentExpiry(uploadResult.data.id);
-                if (notificationResult.success && (notificationResult.data?.failures || 0) === 0) {
+                if (!documentCenter.valid(session)) return;
+                if (notificationResult.success && notificationResult.data?.failures===0 && notificationResult.data?.emailsSent>0) {
                     showToast(t('toast_document_expiry_notification_sent'), "success");
-                } else {
+                } else if (!notificationResult.success || notificationResult.data?.failures>0) {
                     showToast(t('toast_document_expiry_notification_failed'), "warning");
                 }
             }
 
-            successCount++;
         }
 
-        showToast(`${successCount} document(s) saved successfully.`, "success");
+        showToast((currentLang==='ar'?'تم حفظ المستندات':'Documents saved')+' · '+successCount,'success');
 
         renderView('documents');
     } catch (error) {
-        console.error('handleEmployeeDocSave Error:', error);
-        showToast(error?.message || t('toast_error_saving_document'), 'danger');
+        if (!documentCenter.valid(session)) return;
+        showToast(t('toast_error_saving_document')+' · '+successCount+'/'+files.length, 'danger');
+        if (successCount) renderView('documents',true);
     } finally {
+        session.uploading=false;
+        controls.forEach(el=>el.disabled=false);
         if (saveButton?.isConnected) saveButton.disabled = false;
         if (uploadButton?.isConnected) uploadButton.disabled = false;
     }
@@ -7509,8 +7549,7 @@ function getDocumentExpiryInfo(expirationDate) {
     const year = Number(yearValue);
     const month = Number(monthValue);
     const day = Number(dayValue);
-    const now = new Date();
-    const todayUtc = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
+    const todayUtc = Date.parse(getRiyadhDateISO()+'T00:00:00Z');
     const expiryUtc = Date.UTC(year, month - 1, day);
     const isValidDate = new Date(expiryUtc).getUTCFullYear() === year
         && new Date(expiryUtc).getUTCMonth() === month - 1
@@ -7529,16 +7568,18 @@ function getDocumentExpiryInfo(expirationDate) {
 
 function normalizeDocumentStatusFilter(status) {
     const normalizedStatus = String(status || '').trim().toLowerCase();
-    return ['expired', 'expiring'].includes(normalizedStatus) ? normalizedStatus : '';
+    return ['expired', 'expiring', 'active', 'undated'].includes(normalizedStatus) ? normalizedStatus : '';
 }
 
-window.openDocumentsByExpiryStatus = function (status) {
+window.openDocumentsByExpiryStatus = function (status, type='') {
     const normalizedStatus = normalizeDocumentStatusFilter(status);
     if (!normalizedStatus) return;
 
     const url = new URL(window.location.href);
     url.searchParams.set('view', 'documents');
     url.searchParams.set('documentStatus', normalizedStatus);
+    if (type==='contract') url.searchParams.set('documentType',type);
+    else url.searchParams.delete('documentType');
     const nextState = { ...(window.history.state || {}), [APP_HISTORY_VIEW_KEY]: 'documents' };
     window.history.pushState(nextState, '', `${url.pathname}${url.search}${url.hash}`);
     appHistoryInitialized = true;
@@ -7569,14 +7610,11 @@ window.updateDocumentExpiryPreview = function () {
 };
 
 function getEmployeeDocumentRecord(documentId) {
-    return (window.currentEmployeeDocuments || []).find(documentRecord => documentRecord.id === documentId) || null;
+    return documentCenter.get(documentId);
 }
 
 function canManageEmployeeDocument(documentRecord) {
-    if (!documentRecord || !currentUser) return false;
-    if (currentUserRole === 'ADMIN') return true;
-    if (documentRecord.employee_id === currentUser.id) return true;
-    return currentUserRole === 'MANAGER' || currentUserRole === 'SUPERVISOR';
+    return !!documentRecord && getEmployeeDocumentRecord(documentRecord.id)===documentRecord;
 }
 
 window.updateEmployeeDocumentModalExpiryPreview = () => {
@@ -7616,7 +7654,8 @@ function openEmployeeDocumentModal(documentId, editMode) {
     document.getElementById('employeeDocumentResponsibleName').value = documentRecord.responsible_name || EMPLOYEE_DOCUMENT_DEFAULT_RESPONSIBLE.name;
     document.getElementById('employeeDocumentResponsibleEmail').value = documentRecord.responsible_email || EMPLOYEE_DOCUMENT_DEFAULT_RESPONSIBLE.email;
     document.getElementById('employeeDocumentExpiryDate').value = documentRecord.expiration_date || '';
-    document.getElementById('employeeDocumentNotified').value = t('doc_yes');
+    document.getElementById('employeeDocumentNotified').value = documentCenter.delivery(documentRecord);
+    modal.querySelector('label[for="employeeDocumentNotified"]').textContent = currentLang==='ar'?'بريد انتهاء الصلاحية':'Expiry email';
     document.getElementById('employeeDocumentOwnerPhone').value = documentRecord.owner_phone || '';
     window.updateEmployeeDocumentModalExpiryPreview();
 
@@ -7639,8 +7678,7 @@ window.closeEmployeeDocumentModal = () => {
     if (modal) modal.classList.remove('show');
 };
 
-window.openLegacyEmployeeDocumentFile = async () => {
-    const documentId = document.getElementById('employeeDocumentRecordId').value;
+window.openLegacyEmployeeDocumentFile = async (documentId = document.getElementById('employeeDocumentRecordId').value) => {
     const documentRecord = getEmployeeDocumentRecord(documentId);
     if (!documentRecord) {
         showToast(t('doc_not_found'), 'danger');
@@ -7654,7 +7692,8 @@ window.openLegacyEmployeeDocumentFile = async () => {
     }
     fileWindow.opener = null;
 
-    const result = await db.fetchEmployeeDocumentFile(documentId);
+    const result = await db.fetchEmployeeDocumentFile(documentId,documentRecord.employee_id);
+    if (!canManageEmployeeDocument(documentRecord)) { fileWindow.close(); return; }
     const dataUrl = result.data?.doc_base64;
     if (!result.success || !dataUrl) {
         fileWindow.close();
@@ -7671,7 +7710,8 @@ window.openLegacyEmployeeDocumentFile = async () => {
             'image/gif',
             'image/webp'
         ]);
-        if (!match || !allowedStoredTypes.has(match[1].toLowerCase())) {
+        if (!match || match[2].length>6990508 || !allowedStoredTypes.has(match[1].toLowerCase()) ||
+            (result.data.doc_type && result.data.doc_type.toLowerCase()!==match[1].toLowerCase())) {
             throw new Error('Unsupported stored file type');
         }
 
@@ -7680,6 +7720,7 @@ window.openLegacyEmployeeDocumentFile = async () => {
         for (let index = 0; index < binary.length; index += 1) {
             bytes[index] = binary.charCodeAt(index);
         }
+        if (!documentCenter.signature(bytes,match[1].toLowerCase())) throw new Error('Invalid document');
         const fileUrl = URL.createObjectURL(new Blob([bytes], { type: match[1] }));
         fileWindow.location.replace(fileUrl);
         setTimeout(() => URL.revokeObjectURL(fileUrl), 60000);
@@ -7712,7 +7753,9 @@ window.handleEmployeeDocumentEdit = async event => {
     const saveButton = document.getElementById('employeeDocumentSaveButton');
     saveButton.disabled = true;
     try {
+        if (!documentRecord.documentName || !documentRecord.ownerName || !documentRecord.responsibleName) throw new Error(t('doc_update_failed'));
         const result = await db.updateEmployeeDocument(documentId, documentRecord);
+        if (!canManageEmployeeDocument(currentRecord)) return;
         if (!result.success) throw result.error || new Error(t('doc_update_failed'));
         window.closeEmployeeDocumentModal();
         showToast(t('doc_update_success'), 'success');
@@ -7732,7 +7775,9 @@ window.deleteEmployeeDocument = documentId => {
     }
 
     window.showConfirmModal(t('doc_delete_title'), t('doc_delete_confirm'), async () => {
+        if (!canManageEmployeeDocument(documentRecord)) return;
         const result = await db.deleteEmployeeDocument(documentId);
+        if (!canManageEmployeeDocument(documentRecord)) return;
         if (result.success) {
             showToast(t('doc_delete_success'), 'success');
             renderView('documents');
@@ -7772,73 +7817,21 @@ window.printEmployeeDocument = documentId => {
     window.printWithLetterhead(escapeHTML(documentRecord.doc_name || t('doc_print_title')), printContent);
 };
 
-function renderEmployeeDocumentRow(documentRecord) {
-    const expiryInfo = getDocumentExpiryInfo(documentRecord.expiration_date);
-    const expirationDate = documentRecord.expiration_date
-        ? new Date(`${documentRecord.expiration_date}T00:00:00`).toLocaleDateString()
-        : '-';
-
-    return `
-        <tr>
-            <td data-label="${escapeHTML(t('doc_document_id'))}">${escapeHTML(String(documentRecord.document_id || '-'))}</td>
-            <td data-label="${escapeHTML(t('doc_document_name'))}">${escapeHTML(documentRecord.doc_name || '-')}</td>
-            <td data-label="${escapeHTML(t('doc_owner_name'))}">${escapeHTML(documentRecord.owner_name || '-')}</td>
-            <td data-label="${escapeHTML(t('doc_owner_email'))}" class="document-email-cell">${escapeHTML(documentRecord.owner_email || '-')}</td>
-            <td data-label="${escapeHTML(t('doc_responsible_name'))}">${escapeHTML(documentRecord.responsible_name || '-')}</td>
-            <td data-label="${escapeHTML(t('doc_responsible_email'))}" class="document-email-cell">${escapeHTML(documentRecord.responsible_email || '-')}</td>
-            <td data-label="${escapeHTML(t('doc_expiry_date'))}">${expirationDate}</td>
-            <td data-label="${escapeHTML(t('doc_days_left'))}">${expiryInfo.daysLeft === null ? '-' : expiryInfo.daysLeft}</td>
-            <td data-label="${escapeHTML(t('status'))}"><span class="status-badge ${expiryInfo.statusClass}">${escapeHTML(expiryInfo.status || '-')}</span></td>
-            <td data-label="${escapeHTML(t('doc_owner_phone'))}">${escapeHTML(documentRecord.owner_phone || '-')}</td>
-            <td data-label="${escapeHTML(t('ui_actions'))}" class="employee-document-actions">
-                <div class="employee-document-action-buttons">
-                    <button type="button" class="btn-secondary" style="padding:0.4rem;" onclick="viewEmployeeDocument('${escapeHTML(documentRecord.id)}')" title="${t('doc_action_view')}" aria-label="${t('doc_action_view')}"><i data-lucide="eye" style="width:14px;height:14px;"></i></button>
-                    <button type="button" class="btn-secondary" style="padding:0.4rem;" onclick="editEmployeeDocument('${escapeHTML(documentRecord.id)}')" title="${t('doc_action_edit')}" aria-label="${t('doc_action_edit')}"><i data-lucide="edit-2" style="width:14px;height:14px;"></i></button>
-                    <button type="button" class="btn-secondary" style="padding:0.4rem;" onclick="printEmployeeDocument('${escapeHTML(documentRecord.id)}')" title="${t('doc_action_print')}" aria-label="${t('doc_action_print')}"><i data-lucide="printer" style="width:14px;height:14px;"></i></button>
-                    <button type="button" class="btn-secondary" style="padding:0.4rem; color:var(--color-danger);" onclick="deleteEmployeeDocument('${escapeHTML(documentRecord.id)}')" title="${t('doc_action_delete')}" aria-label="${t('doc_action_delete')}"><i data-lucide="trash-2" style="width:14px;height:14px;"></i></button>
-                </div>
-            </td>
-        </tr>
-    `;
+function matchesDocumentExpiry(documentStatusFilter,daysLeft) {
+    if (documentStatusFilter === 'expired') return daysLeft !== null && daysLeft <= 0;
+    if (documentStatusFilter === 'expiring') return daysLeft !== null && daysLeft > 0 && daysLeft <= 30;
+    if (documentStatusFilter === 'active') return daysLeft !== null && daysLeft > 30;
+    return daysLeft === null;
 }
 
 async function renderDocuments() {
-    const isManagerOrAdmin = currentUserRole === 'ADMIN' || (currentUserRole === 'MANAGER' || currentUserRole === 'SUPERVISOR') || currentUserRole === 'SUPERVISOR';
-    let docs = await db.fetchDocuments(isManagerOrAdmin ? null : currentUser.id);
-    let uploadedDocs = await db.fetchEmployeeDocuments(isManagerOrAdmin ? null : currentUser.id);
-
-    if (isManagerOrAdmin && currentUserRole !== 'ADMIN') {
-        const users = await db.fetchUsers();
-        const teamIds = users.filter(u => u.manager_id === currentUser.id).map(u => u.id);
-        teamIds.push(currentUser.id);
-        docs = docs.filter(d => teamIds.includes(d.employee_id));
-        uploadedDocs = uploadedDocs.filter(d => teamIds.includes(d.employee_id));
-    }
-
-    window.currentEmployeeDocuments = uploadedDocs;
-    const documentStatusFilter = normalizeDocumentStatusFilter(new URLSearchParams(window.location.search).get('documentStatus'));
-    const visibleUploadedDocs = uploadedDocs.filter(documentRecord => {
-        if (!documentStatusFilter) return true;
-        const daysLeft = getDocumentExpiryInfo(documentRecord.expiration_date).daysLeft;
-        if (documentStatusFilter === 'expired') return daysLeft !== null && daysLeft <= 0;
-        return daysLeft !== null && daysLeft > 0 && daysLeft <= 30;
-    });
-
-    return `
-        <div class="page-header fade-in-up">
-            <div>
-                <h1 class="page-title">${t('nav_documents')}</h1>
-                <p class="page-subtitle">${t('doc_sub')}</p>
-            </div>
-        </div>
-        <div class="dashboard-grid fade-in-up">
-            <div class="card col-span-12 document-upload-launcher">
-                <button type="button" class="btn-primary" onclick="document.getElementById('employeeDocumentUploadModal').classList.add('active')"><i data-lucide="plus"></i> ${t('doc_add_new') || 'Add New'}</button>
-            </div>
+    const center = await documentCenter.load();
+    if (!center || !documentCenter.openState()) return center;
+    return center + `
             <!-- Upload Official Document -->
             <div class="modal" id="employeeDocumentUploadModal">
               <div class="modal-content document-upload-modal-content">
-                <button type="button" class="icon-btn modal-close-btn" aria-label="Close" onclick="document.getElementById('employeeDocumentUploadModal').classList.remove('active')"><i data-lucide="x"></i></button>
+                <button type="button" class="icon-btn modal-close-btn" aria-label="${t('html_cancel')}" onclick="document.getElementById('employeeDocumentUploadModal').classList.remove('active')"><i data-lucide="x"></i></button>
                 <div class="card-title">${t('doc_upload_title')}</div>
                 <form autocomplete="off" onsubmit="handleEmployeeDocSave(event)">
                     <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 1rem;">
@@ -7850,12 +7843,13 @@ async function renderDocuments() {
                             <label class="form-label" for="empDocName">${t('doc_document_type')}</label>
                             <select id="empDocName" class="form-control" onchange="handleEmployeeDocumentTypeChange()" required>
                                 <option value="" selected disabled>${t('doc_select_type')}</option>
-                                <option value="Iqaman">Iqaman</option>
-                                <option value="Passport">Passport</option>
-                                <option value="CR File">CR File</option>
-                                <option value="License">License</option>
-                                <option value="Employee's Working License">Employee's Working License</option>
-                                <option value="Subscription">Subscription</option>
+                                <option value="Iqaman">${currentLang==='ar'?"الإقامة":"Iqama"}</option>
+                                <option value="Contract">${currentLang==='ar'?'عقد':'Contract'}</option>
+                                <option value="Passport">${currentLang==='ar'?"جواز السفر":"Passport"}</option>
+                                <option value="CR File">${currentLang==='ar'?"السجل التجاري":"CR File"}</option>
+                                <option value="License">${currentLang==='ar'?"رخصة":"License"}</option>
+                                <option value="Employee's Working License">${currentLang==='ar'?"رخصة عمل الموظف":"Employee's Working License"}</option>
+                                <option value="Subscription">${currentLang==='ar'?"اشتراك":"Subscription"}</option>
                             </select>
                         </div>
                         <div class="form-group">
@@ -7887,10 +7881,6 @@ async function renderDocuments() {
                             <input type="text" id="empStatus" class="form-control" readonly>
                         </div>
                         <div class="form-group">
-                            <label class="form-label">${t('doc_notified_30_days')}</label>
-                            <input type="text" class="form-control" value="${t('doc_yes')}" readonly>
-                        </div>
-                        <div class="form-group">
                             <label class="form-label">${t('doc_owner_phone')} <small class="optional-field-label">${t('ph_optional')}</small></label>
                             <input type="tel" id="empOwnerPhone" class="form-control">
                         </div>
@@ -7913,32 +7903,6 @@ async function renderDocuments() {
                 </form>
               </div>
             </div>
-            
-
-            <div class="card col-span-12">
-                <div class="employee-document-table-heading">
-                    <div>
-                        <div class="card-title">${currentUserRole === 'ADMIN' ? t('doc_all_uploaded') : t('doc_my_uploaded')}</div>
-                        ${documentStatusFilter ? `<p class="employee-document-filter-summary">${t('doc_showing_filter')}: <strong>${documentStatusFilter === 'expired' ? t('docs_expired') : t('docs_expiring')}</strong> (${visibleUploadedDocs.length})</p>` : ''}
-                    </div>
-                    <div class="employee-document-status-filters" role="group" aria-label="${t('doc_filter_by_status')}">
-                        <button type="button" class="btn-secondary ${!documentStatusFilter ? 'active' : ''}" onclick="setEmployeeDocumentStatusFilter('')">${t('doc_filter_all')}</button>
-                        <button type="button" class="btn-secondary ${documentStatusFilter === 'expired' ? 'active' : ''}" onclick="setEmployeeDocumentStatusFilter('expired')">${t('docs_expired')}</button>
-                        <button type="button" class="btn-secondary ${documentStatusFilter === 'expiring' ? 'active' : ''}" onclick="setEmployeeDocumentStatusFilter('expiring')">${t('docs_expiring')}</button>
-                    </div>
-                </div>
-                <div class="table-responsive employee-documents-table-wrap">
-                    <table class="data-table employee-documents-table">
-                        <thead><tr><th>${t('doc_document_id')}</th><th>${t('doc_document_name')}</th><th>${t('doc_owner_name')}</th><th>${t('doc_owner_email')}</th><th>${t('doc_responsible_name')}</th><th>${t('doc_responsible_email')}</th><th>${t('doc_expiry_date')}</th><th>${t('doc_days_left')}</th><th>${t('status')}</th><th>${t('doc_owner_phone')}</th><th>${t('ui_actions')}</th></tr></thead>
-                        <tbody>
-                            ${visibleUploadedDocs.length === 0 ? `<tr class="employee-documents-empty"><td colspan="11" style="text-align: center; color: var(--color-text-secondary); padding: 1rem;">${documentStatusFilter ? t('doc_no_matching_status') : t('doc_no_uploaded')}</td></tr>` : visibleUploadedDocs.map(renderEmployeeDocumentRow).join('')}
-                        </tbody>
-                    </table>
-                </div>
-            </div>
-
-            <!-- Removed HR Letter Requests (moved to Employee Requests page) -->
-        </div>
     `;
 }
 
@@ -8131,18 +8095,31 @@ window.deleteReminder = async (id) => {
     });
 };
 
+function profileAvatar(profile, displayName) {
+    const photo = profile.avatar_url || localStorage.getItem('user_avatar_' + profile.id);
+    if (photo) return photo;
+    const initials = escapeHTML(employeeInitials(displayName));
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><circle cx="50" cy="50" r="50" fill="#215fa8"/><text x="50" y="61" text-anchor="middle" fill="white" font-family="sans-serif" font-size="34">${initials}</text></svg>`;
+    return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
+}
+
 async function renderProfile() {
-    const [profile, notificationSoundPreference, emailNotificationPreference] = await Promise.all([
-        db.getUserProfile(currentUser.id),
+    const epoch = viewSessionEpoch;
+    const viewerId = currentUser?.id;
+    if (!viewerId) return '';
+    const [profile, notificationSoundPreference, emailNotificationPreference, ownContracts, ownPrintRequests] = await Promise.all([
+        db.getUserProfile(viewerId),
         db.getMyNotificationSoundPreference(),
-        db.getMyEmailNotificationPreference()
+        db.getMyEmailNotificationPreference(),
+        db.fetchContracts(viewerId),
+        db.fetchContractPrintRequests({ employeeId: viewerId })
     ]);
-    const [ownContracts, ownPrintRequests] = await Promise.all([
-        db.fetchContracts(currentUser.id),
-        db.fetchContractPrintRequests({ employeeId: currentUser.id })
-    ]);
+    if (epoch !== viewSessionEpoch || viewerId !== currentUser?.id || currentView !== 'profile') return '';
+    if (!profile || profile.profileUnavailable || profile.id !== viewerId) return `<section class="card people-empty" role="status">
+        <h1>${peopleLabel('Profile unavailable', 'تعذر تحميل الملف الشخصي')}</h1>
+        <button type="button" class="btn btn-secondary" onclick="renderView('profile', true)">${peopleLabel('Try again', 'إعادة المحاولة')}</button></section>`;
     const ownContract = (ownContracts || []).find(contract => contract.status === 'Active') || ownContracts?.[0] || null;
-    const latestPrintRequest = ownContract ? ownPrintRequests.find(request => request.contract_id === ownContract.id) : null;
+    const latestPrintRequest = ownContract ? ownPrintRequests?.find(request => request.contract_id === ownContract.id) : null;
     const displayName = getProfileDisplayName(profile);
     const storedEmployeeNumber = String(profile.employee_id || '').trim();
     const employeeNumberSource = /^(?:MQ[-\s]*)?\d+$/i.test(storedEmployeeNumber)
@@ -8151,8 +8128,7 @@ async function renderProfile() {
     const companyEmployeeId = employeeNumberSource !== null && employeeNumberSource !== undefined && String(employeeNumberSource).trim()
         ? formatEmployeeId(employeeNumberSource)
         : t('emp_na');
-    const userAvatar = profile.avatar_url || localStorage.getItem('user_avatar_' + currentUser.id);
-    const avatar = userAvatar || `https://ui-avatars.com/api/?name=${encodeURIComponent(displayName)}&background=007AFF&color=fff`;
+    const avatar = profileAvatar(profile, displayName);
     return `
         <div class="page-header">
             <div>
@@ -8160,59 +8136,58 @@ async function renderProfile() {
                 <p class="page-subtitle">${t('prof_sub')}</p>
             </div>
         </div>
-        <div class="dashboard-grid fade-in-up">
-            <!-- Profile Photo & Summary -->
-            <div class="card col-span-4 profile-photo-summary" style="text-align: center;">
-                <div style="position: relative; display: inline-block;">
-                    <img src="${avatar}" style="width: 140px; height: 140px; border-radius: 50%; object-fit: cover; margin-bottom: 1rem; border: 4px solid var(--border-default); box-shadow: var(--shadow-sm);" />
+        <div class="people-account fade-in-up">
+            <div class="card profile-photo-summary">
+                <img src="${escapeHTML(avatar)}" alt="" width="112" height="112">
+                <h2 dir="auto">${escapeHTML(displayName)}</h2>
+                ${profile.job_title ? `<p dir="auto">${escapeHTML(profile.job_title)}</p>` : ''}
+                <div class="profile-meta">
+                    <span class="people-role">${escapeHTML(directoryRole(profile.role))}</span>
+                    <bdi dir="ltr">${escapeHTML(companyEmployeeId)}</bdi>
                 </div>
-                <h3 style="font-size: 1.25rem; font-weight: 600; margin-bottom: 0.25rem;">${escapeHTML(displayName)}</h3>
-                <p style="color: var(--color-primary); font-weight: 500; margin-bottom: 1.5rem;">${t(`role_${String(currentUserRole || 'employee').toLowerCase()}`) || currentUserRole}</p>
-                <form autocomplete="off" onsubmit="handleUpdateProfilePhoto(event)" style="margin-bottom: 1rem; padding-top: 1rem; border-top: 1px solid var(--color-border);">
-                    <div class="form-group" style="text-align: left;">
-                        <label class="form-label" style="font-size: 0.85rem;">${t('prof_update_pic')}</label>
-                        <input type="file" id="avatarFile" accept="image/*" style="display: none;" required onchange="document.getElementById('avatarFileName').textContent=this.files?.[0]?.name || t('prof_no_file_selected')">
+                <form autocomplete="off" onsubmit="handleUpdateProfilePhoto(event)">
+                    <div class="form-group">
+                        <label for="avatarFile" class="form-label">${t('prof_update_pic')}</label>
+                        <input type="file" id="avatarFile" accept="image/*" required aria-describedby="avatarFileName" onchange="document.getElementById('avatarFileName').textContent=this.files?.[0]?.name || t('prof_no_file_selected')">
                         <label for="avatarFile" class="profile-file-picker"><i data-lucide="image-plus"></i><span>${t('prof_choose_photo')}</span></label>
-                        <small id="avatarFileName" class="profile-file-name">${t('prof_no_file_selected')}</small>
+                        <small id="avatarFileName" class="profile-file-name" role="status">${t('prof_no_file_selected')}</small>
                     </div>
-                    <button type="submit" class="btn-secondary" style="width: 100%; transition: all 0.2s;">${t('prof_upload_photo')}</button>
+                    <button type="submit" class="btn-secondary">${t('prof_upload_photo')}</button>
                 </form>
             </div>
-
-            <!-- Account Details & Password -->
-            <div class="col-span-8" style="display: flex; flex-direction: column; gap: 1.5rem;">
+            <div class="profile-sections">
                 <div class="card">
-                    <div class="card-title">${t('prof_acc_details')}</div>
+                    <h2 class="card-title">${t('prof_acc_details')}</h2>
                     <form autocomplete="off" onsubmit="handleUpdateProfileDetails(event)">
-                        <div class="dashboard-grid" style="gap: 1rem; margin-bottom: 1rem;">
-                            <div class="form-group col-span-6">
-                                <label class="form-label">${t('prof_display_name')}</label>
+                        <div class="profile-fields">
+                            <div class="form-group">
+                                <label class="form-label" for="profileDisplayName">${t('prof_display_name')}</label>
                                 <input type="text" id="profileDisplayName" class="form-control" value="${escapeHTML(displayName)}" placeholder="${t('prof_display_name_ph')}" autocomplete="nickname" required maxlength="100">
                                 <small style="display: block; margin-top: 0.35rem; color: var(--color-text-secondary);">${t('prof_display_name_help')}</small>
                             </div>
                             
-                            <div class="form-group col-span-6">
-                                <label class="form-label">${t('prof_email')}</label>
-                                <input type="email" class="form-control" value="${currentUser.email}" disabled style="background-color: var(--color-surface); opacity: 0.7; cursor: not-allowed;">
+                            <div class="form-group">
+                                <label class="form-label" for="profileEmail">${t('prof_email')}</label>
+                                <input type="email" id="profileEmail" class="form-control" dir="ltr" value="${escapeHTML(currentUser.email || '')}" readonly aria-readonly="true">
                             </div>
-                            <div class="form-group col-span-6">
-                                <label class="form-label">${t('ui_employee_id')}</label>
-                                <input type="text" id="profileCompanyEmployeeId" class="form-control" value="${escapeHTML(companyEmployeeId)}" readonly aria-readonly="true" data-no-translate>
+                            <div class="form-group">
+                                <label class="form-label" for="profileCompanyEmployeeId">${t('ui_employee_id')}</label>
+                                <input type="text" dir="ltr" id="profileCompanyEmployeeId" class="form-control" value="${escapeHTML(companyEmployeeId)}" readonly aria-readonly="true" data-no-translate>
                             </div>
-                            <div class="form-group col-span-6">
-                                <label class="form-label">${t('prof_iqama')}</label>
-                                <input type="text" id="profileIqama" class="form-control" value="${profile.iqama_number || ''}" placeholder="${t('users_iqama_ph')}">
+                            <div class="form-group">
+                                <label class="form-label" for="profileIqama">${t('prof_iqama')}</label>
+                                <input type="text" dir="ltr" id="profileIqama" class="form-control" value="${escapeHTML(profile.iqama_number || '')}" placeholder="${t('users_iqama_ph')}">
                             </div>
-                            <div class="form-group col-span-6">
-                                <label class="form-label">${t('prof_phone')}</label>
-                                <input type="text" id="profilePhone" class="form-control" value="${profile.phone_number || ''}" placeholder="${t('users_phone_ph')}">
+                            <div class="form-group">
+                                <label class="form-label" for="profilePhone">${t('prof_phone')}</label>
+                                <input type="tel" dir="ltr" id="profilePhone" autocomplete="tel" class="form-control" value="${escapeHTML(profile.phone_number || '')}" placeholder="${t('users_phone_ph')}">
                             </div>
                         </div>
                         <button type="submit" class="btn-primary" style="transition: all 0.2s;">${t('prof_save')}</button>
                     </form>
                 </div>
 
-                <div class="card profile-contract-card">
+                <div class="card profile-contract-card" tabindex="-1">
                     <div class="card-title">${t('profile_my_contract')}</div>
                     ${ownContract ? `
                         <div class="profile-contract-grid">
@@ -8234,12 +8209,12 @@ async function renderProfile() {
 
                 <div class="card">
                     <div class="card-title">${t('prof_security')}</div>
-                    <form autocomplete="off" onsubmit="handleUpdatePassword(event)" style="display: flex; gap: 1rem; align-items: flex-end;">
+                    <form autocomplete="off" class="profile-password" onsubmit="handleUpdatePassword(event)">
                         <div class="form-group" style="flex: 1; margin-bottom: 0; position: relative;">
-                            <label class="form-label">${t('prof_new_pass')}</label>
-                            <input type="password" autocomplete="new-password" id="newPassword" class="form-control" required minlength="6" style="padding-right: 40px;">
-                            <button type="button" class="password-toggle-btn" onclick="togglePasswordVisibility('newPassword')">
-                                <i data-lucide="eye" id="newPassword-eye-icon" style="width: 20px; height: 20px;"></i>
+                            <label class="form-label" for="profileNewPassword">${t('prof_new_pass')}</label>
+                            <input type="password" autocomplete="new-password" id="profileNewPassword" class="form-control" required minlength="6" style="padding-right: 40px;">
+                            <button type="button" class="password-toggle-btn" aria-label="${peopleLabel('Show or hide password', 'إظهار كلمة المرور أو إخفاؤها')}" onclick="togglePasswordVisibility('profileNewPassword')">
+                                <i data-lucide="eye" id="profileNewPassword-eye-icon" style="width: 20px; height: 20px;"></i>
                             </button>
                         </div>
                         <button type="submit" class="btn-secondary" style="transition: all 0.2s;">${t('prof_update_pass')}</button>
@@ -8274,13 +8249,21 @@ window.handleUpdateProfilePhoto = async function (e) {
     const fileInput = document.getElementById('avatarFile');
     if (!fileInput.files || fileInput.files.length === 0) return;
 
+    const viewerId = currentUser?.id;
+    const epoch = viewSessionEpoch;
+    const active = () => viewerId && epoch === viewSessionEpoch && viewerId === currentUser?.id && fileInput.isConnected;
+    const failed = () => {
+        if (active()) showToast(t('toast_error_updating_photo'), "danger");
+    };
     const file = fileInput.files[0];
     const reader = new FileReader();
+    reader.onerror = failed;
     reader.onload = async function (event) {
         const rawUrl = event.target.result;
 
         // Compress image using canvas to ensure lightweight base64 string
         const img = new Image();
+        img.onerror = failed;
         img.onload = async function () {
             const canvas = document.createElement('canvas');
             const maxDim = 250;
@@ -8306,9 +8289,11 @@ window.handleUpdateProfilePhoto = async function (e) {
 
             const compressedBase64 = canvas.toDataURL('image/jpeg', 0.85);
 
-            localStorage.setItem('user_avatar_' + currentUser.id, compressedBase64);
-            const { success, error } = await db.updateProfilePhoto(currentUser.id, compressedBase64);
+            if (!active()) return;
+            const { success, error } = await db.updateProfilePhoto(viewerId, compressedBase64);
+            if (!active()) return;
             if (success) {
+                localStorage.removeItem('user_avatar_' + viewerId);
                 showToast(t('toast_profile_photo_updated') || 'Profile photo updated successfully!', "success");
                 const topAvatar = document.getElementById('topbarAvatar');
                 if (topAvatar) topAvatar.src = compressedBase64;
@@ -8324,7 +8309,6 @@ window.handleUpdateProfilePhoto = async function (e) {
                 }
                 renderView('profile');
             } else {
-                localStorage.removeItem('user_avatar_' + currentUser.id);
                 showToast(error?.message || t('toast_error_updating_photo') || 'Error updating profile photo', "danger");
             }
         };
@@ -8342,14 +8326,20 @@ window.handleUpdatePassword = async function (e) {
         return;
     }
     
-    const newPwd = document.getElementById('newPassword').value;
+    const epoch = viewSessionEpoch;
+    const viewer = currentUser?.id;
+    const input = e.target.querySelector('input[autocomplete="new-password"]');
+    if (!viewer || !input) return;
+    const newPwd = input.value;
     const { success, error } = await db.updateUserPassword(newPwd);
+    if (epoch !== viewSessionEpoch || currentUser?.id !== viewer) return;
     if (success) {
         showToast(t('toast_password_updated_successfully'), "success");
-        document.getElementById('newPassword').value = '';
+        input.value = '';
         
         // Increment count
-        await db.incrementPasswordChangeCount(currentUser.id);
+        await db.incrementPasswordChangeCount(viewer);
+        if (epoch !== viewSessionEpoch || currentUser?.id !== viewer) return;
         if (currentUserProfile) {
             currentUserProfile.password_changes_count = (currentUserProfile.password_changes_count || 0) + 1;
         }
@@ -8361,7 +8351,9 @@ window.handleUpdatePassword = async function (e) {
 window.handleUpdateProfileDetails = async function (e) {
     e.preventDefault();
     const displayName = document.getElementById('profileDisplayName').value.trim();
-    const fullName = currentUserProfile?.full_name || '';
+    const viewerId = currentUser?.id;
+    const epoch = viewSessionEpoch;
+    if (!viewerId || currentView !== 'profile') return;
     const iqama = document.getElementById('profileIqama').value.trim();
     const phone = document.getElementById('profilePhone').value.trim();
 
@@ -8374,13 +8366,14 @@ window.handleUpdateProfileDetails = async function (e) {
         return;
     }
 
-    const { success, data, error } = await db.updateUserProfileDetails(currentUser.id, displayName, fullName, iqama, phone);
+    const { success, data, error } = await db.updateUserProfileDetails(viewerId, displayName, iqama, phone);
+    if (epoch !== viewSessionEpoch || currentUser?.id !== viewerId) return;
     if (success) {
         showToast(t('toast_profile_details_updated_successfully'), "success");
-        const profile = data || await db.getUserProfile(currentUser.id);
-        updateTopbarProfile(profile);
+        currentUserProfile = { ...currentUserProfile, ...data, display_name: displayName };
+        updateTopbarProfile(currentUserProfile);
         delete window.viewHTMLCache.dashboard;
-        await renderView('profile');
+        if (currentView === 'profile') await renderView('profile', true);
     } else {
         showToast(error?.message || "Error updating profile details.", "danger");
     }
@@ -11819,7 +11812,7 @@ window.navigateToContract = async function (employeeId, empName) {
     modal.innerHTML = `
         <div class="modal-content" style="max-width: 900px; width: 90%; background: var(--color-bg-surface); padding: 0; max-height: 90vh; overflow-y: auto;">
             <div class="modal-header" style="position: sticky; top: 0; background: var(--color-bg-surface); z-index: 10; padding: 1.5rem; border-bottom: 1px solid var(--color-border); display: flex; justify-content: space-between; align-items: center;">
-                <h2 style="margin:0">${t('users_contract') || 'Contract'} - ${empName}</h2>
+                <h2 style="margin:0">${t('users_contract') || 'Contract'} - ${escapeHTML(empName)}</h2>
                 <button class="close-modal" onclick="document.getElementById('contractEditModal').style.display = 'none'"><i data-lucide="x" aria-hidden="true"></i></button>
             </div>
             <div class="modal-body contract-modal-body" style="padding: 1.5rem; padding-top: 0.5rem;">
@@ -12047,7 +12040,7 @@ async function renderContractPage() {
         <div class="page-header fade-in-up">
             <div>
                 <h1 class="page-title">${t('users_contract') || 'Contract'}</h1>
-                <p class="page-subtitle">${currentContractEmployeeName}</p>
+                <p class="page-subtitle">${escapeHTML(currentContractEmployeeName)}</p>
             </div>
             <button class="btn-secondary" onclick="currentView='${returnView}'; renderView('${returnView}');">
                 <i data-lucide="arrow-left" style="width:16px;height:16px;margin-right:4px;"></i> ${returnLabel}
@@ -12210,96 +12203,174 @@ async function renderContractPage() {
     `;
 }
 
-async function renderEmployeesDirectory() {
-    const [users, viewerProfile, printRequests] = await Promise.all([
-        db.fetchUsers(),
-        db.getUserProfile(currentUser?.id),
-        db.fetchContractPrintRequests({ managerId: currentUser?.id, status: 'PENDING' })
-    ]);
-    const canEditContracts = window.canCurrentUserEditContracts(viewerProfile);
-    const canApprovePrints = currentUserRole === 'ADMIN' || currentUserRole === 'MANAGER' || currentUserRole === 'SUPERVISOR';
-    const pendingPrintRequests = canApprovePrints ? printRequests : [];
+const peopleLabel = (en, ar) => currentLang === 'ar' ? ar : en;
 
-    // Directory is visible to everyone, but we only show basic info.
+function directoryRole(role) {
+    const key = normalizeAccessValue(role);
+    const labels = {
+        ADMIN: ['Administrator', 'مسؤول النظام'], EMPLOYEE: ['Employee', 'موظف'],
+        MANAGER: ['Manager', 'مدير'], SUPERVISOR: ['Supervisor', 'مشرف'],
+        'HR MANAGER': ['HR manager', 'مدير الموارد البشرية'], OWNER: ['Owner', 'المالك']
+    };
+    return labels[key] ? peopleLabel(...labels[key]) : role || peopleLabel('Not assigned', 'غير محدد');
+}
 
-    // Only Admins or the Manager themselves can see team members' contracts
-    // For now, let's allow ADMIN to see all, Manager to see their team
-    let visibleUsers = users;
+function directoryName(user) {
+    const english = user.full_name_en || user.full_name;
+    const arabic = user.display_name_ar || user.full_name_ar;
+    return (currentLang === 'ar' ? arabic || english : english || arabic) || user.display_name || t('emp_na');
+}
+
+function employeeInitials(name) {
+    const parts = String(name || '').trim().split(/\s+/);
+    return [parts[0], parts.length > 1 ? parts.at(-1) : ''].map(word => Array.from(word)[0]).join('').toUpperCase() || '–';
+}
+
+function directoryId(user) {
+    return user.emp_index == null ? '—' : formatEmployeeId(user.emp_index);
+}
+
+function renderEmployeeRow(user, canEditContracts, canManage) {
+    const name = directoryName(user);
+    const label = peopleLabel;
+    const action = (icon, text, handler, style = '') =>
+        `<button type="button" class="people-action ${style}" aria-label="${escapeHTML(text + ' · ' + name)}" title="${escapeHTML(text)}" onclick="${handler}"><i data-lucide="${icon}" aria-hidden="true"></i><span>${text}</span></button>`;
+    const id = "this.closest('[data-user-row]').dataset.userRow";
+    const canPreview = hasExplicitPageGrant('contract_preview');
+    const ownProfile = user.id === currentUser.id && hasExplicitPageGrant('profile');
+    let contract = '';
     if (canEditContracts) {
-        visibleUsers = users;
-    } else if ((currentUserRole === 'MANAGER' || currentUserRole === 'SUPERVISOR') || currentUserRole === 'SUPERVISOR') {
-        visibleUsers = users.filter(u => u.manager_id === currentUser.id || u.id === currentUser.id);
-    } else {
-          // Employees see ONLY themselves
-          visibleUsers = users.filter(u => u.id === currentUser.id);
-      }
-    window.currentAdminUsers = visibleUsers;
-
-    return `
-        <div class="page-header fade-in-up">
-            <div>
-                <h1 class="page-title">${t('nav_emp_dir')}</h1>
-                <p class="page-subtitle">${t('emp_dir_sub')}</p>
+        contract = action('file-pen-line', label('Edit contract', 'تعديل العقد'), `navigateToContract(${id}, this.closest('tr').querySelector('.directory-employee-name').textContent)`);
+    } else if (ownProfile) {
+        contract = action('file-text', label('My contract', 'عقدي'), 'openMyProfileContract()');
+    } else if (canPreview) {
+        contract = action('file-text', label('View contract', 'عرض العقد'), `handlePrintContract(${id})`);
+    }
+    return `<tr data-user-row="${escapeHTML(user.id)}">
+        <td data-user-details>
+            <div class="people-identity">
+                <span class="people-initials" aria-hidden="true">${escapeHTML(employeeInitials(name))}</span>
+                <div><bdi class="directory-employee-name">${escapeHTML(name)}</bdi>
+                <small dir="auto">${escapeHTML(user.job_title || t('emp_na'))}</small></div>
             </div>
-        </div>
-        <div class="card fade-in-up" style="padding: .5rem; margin-bottom: 1rem; display: flex; gap: .5rem;">
-            <button class="btn-primary" type="button" aria-current="page"><i data-lucide="users"></i> ${t("active_contracts")}</button>
-            <button class="btn-secondary" type="button" onclick="window.downloadUserDirectoryExcel()" title="Download user directory as Excel"><i data-lucide="download"></i> Download Excel</button>
-            ${canEditContracts ? `<button class="btn-secondary" type="button" onclick="renderView('archived_contracts')"><i data-lucide="archive"></i> ${t("archived_contracts")}</button>` : ''}
-        </div>
-        ${pendingPrintRequests.length ? `
-        <div class="card fade-in-up contract-print-requests">
-            <div class="card-title"><i data-lucide="printer-check"></i> ${t('profile_print_requests')}</div>
+        </td>
+        <td data-user-id><bdi class="directory-employee-id" dir="ltr">${escapeHTML(directoryId(user))}</bdi></td>
+        <td data-department><bdi>${escapeHTML(user.department_name)}</bdi></td>
+        <td data-user-role><span class="people-role" data-user-role-badge>${escapeHTML(directoryRole(user.role))}</span></td>
+        <td class="people-action-cell"><div class="people-actions">
+            ${action('contact-round', label('Profile', 'الملف'), `showEmployeeDetailsCard(${id})`, 'primary')}
+            ${contract}
+            ${canManage ? action('user-pen', label('Edit employee', 'تعديل الموظف'), `showEditUserModal(${id})`, 'compact') : ''}
+            ${canEditContracts ? action('trash-2', label('Delete contract', 'حذف العقد'), `handleDeleteContract(${id})`, 'compact danger') : ''}
+        </div></td>
+    </tr>`;
+}
+
+window.openMyProfileContract = async function () {
+    await window.renderView('profile');
+    document.querySelector('.profile-contract-card')?.focus();
+};
+
+async function renderEmployeesDirectory() {
+    const epoch = viewSessionEpoch;
+    const viewerId = currentUser?.id;
+    if (!viewerId || !hasExplicitPageGrant('employees')) return '';
+    const label = peopleLabel;
+    const canEditContracts = window.canCurrentUserEditContracts();
+    const canManage = canCurrentUserManageUsers();
+    const leadsTeam = ['MANAGER', 'SUPERVISOR'].includes(currentUserRole);
+    const scope = canEditContracts ? 'company' : leadsTeam ? 'team' : 'self';
+    // Recheck the signed-in employee before requesting a wider directory.
+    const loadDirectory = async () => {
+        const self = await db.fetchEmployeeDirectory(viewerId, 'self');
+        if (scope === 'self') return self;
+        const viewer = self?.find(user => user.id === viewerId);
+        if (!viewer || epoch !== viewSessionEpoch || currentView !== 'employees' || viewerId !== currentUser?.id ||
+            normalizeAccessValue(viewer.role) !== normalizeAccessValue(currentUserRole) ||
+            (canEditContracts && !window.canCurrentUserEditContracts(viewer)) ||
+            (canManage && isExecutiveAdminProfile(viewer))) return null;
+        return db.fetchEmployeeDirectory(viewerId, scope);
+    };
+    const [users, departments, printRequests] = await Promise.all([
+        loadDirectory(),
+        db.fetchDepartments(),
+        currentUserRole === 'ADMIN' || leadsTeam
+            ? db.fetchContractPrintRequests({ managerId: viewerId, status: 'PENDING' }) : []
+    ]);
+    if (epoch !== viewSessionEpoch || viewerId !== currentUser?.id || currentView !== 'employees') return '';
+    window.currentAdminUsers = [];
+    if (!Array.isArray(users)) return `<section class="card people-empty" role="status">
+        <h1>${label('Employee directory unavailable', 'تعذر تحميل دليل الموظفين')}</h1>
+        <button type="button" class="btn btn-secondary" onclick="renderView('employees', true)">${label('Try again', 'إعادة المحاولة')}</button></section>`;
+    const byId = new Map(departments.map(dept => [dept.id, dept]));
+    const visibleUsers = users.filter(user => user.is_active !== false &&
+        (canEditContracts || user.id === viewerId || (leadsTeam && user.manager_id === viewerId)))
+        .map(user => {
+            const dept = byId.get(user.department_id);
+            return { ...user, department_name: (currentLang === 'ar' && dept?.name_ar) || dept?.name || label('Not assigned', 'غير محدد'),
+                departmentNames: [getCanonicalDepartmentName(dept), dept?.name_ar].join(' ') };
+        });
+    window.currentAdminUsers = visibleUsers;
+    const pendingPrintRequests = (printRequests || []).filter(request =>
+        visibleUsers.some(user => user.id === request.employee_id));
+    const options = (values, title) => [...new Set(values)].map(value =>
+        `<option value="${escapeHTML(value)}">${escapeHTML(title(value))}</option>`).join('');
+    const subtitle = canEditContracts ? label('All active employees', 'جميع الموظفين النشطين') :
+        leadsTeam ? label('You and your direct reports', 'أنت وموظفوك المباشرون') : label('Your employee record', 'سجلك الوظيفي');
+    const search = label('Search by name, ID or job title', 'بحث بالاسم أو الرقم أو المسمى');
+    return `<section class="people-directory">
+        <header class="people-heading">
+            <div><h1 class="page-title">${label('Employee directory', 'دليل الموظفين')}</h1><p class="page-subtitle">${subtitle}</p></div>
+            <div class="people-tools">
+                ${canEditContracts && hasExplicitPageGrant('archived_contracts') ? `<button class="btn btn-secondary" type="button" onclick="renderView('archived_contracts')"><i data-lucide="archive"></i>${t('archived_contracts')}</button>` : ''}
+                ${canManage ? `<button id="directoryExport" class="btn btn-primary" type="button" onclick="downloadUserDirectoryExcel()" ${visibleUsers.length ? '' : 'disabled'}><i data-lucide="download"></i>${label('Export results', 'تصدير النتائج')}</button>` : ''}
+            </div>
+        </header>
+        ${pendingPrintRequests.length ? `<section class="card contract-print-requests">
+            <div class="card-title">${t('profile_print_requests')}</div>
             ${pendingPrintRequests.map(request => {
-                const employee = users.find(user => user.id === request.employee_id);
-                return `<div class="contract-print-request-row">
-                    <span>${escapeHTML(window.formatEmployeeName(employee))}</span>
+                const employee = visibleUsers.find(user => user.id === request.employee_id);
+                return `<div class="contract-print-request-row" data-request="${escapeHTML(request.id)}">
+                    <span>${escapeHTML(employee ? directoryName(employee) : t('emp_na'))}</span>
                     <div>
-                        <button class="btn btn-primary btn-sm" onclick="handleContractPrintDecision('${request.id}', 'APPROVED')">${t('ui_approve')}</button>
-                        <button class="btn btn-secondary btn-sm" onclick="handleContractPrintDecision('${request.id}', 'REJECTED')">${t('ui_reject')}</button>
+                        <button class="btn btn-primary btn-sm" onclick="handleContractPrintDecision(this.closest('[data-request]').dataset.request, 'APPROVED')">${t('ui_approve')}</button>
+                        <button class="btn btn-secondary btn-sm" onclick="handleContractPrintDecision(this.closest('[data-request]').dataset.request, 'REJECTED')">${t('ui_reject')}</button>
                     </div>
                 </div>`;
             }).join('')}
-        </div>` : ''}
-        <div class="dashboard-grid fade-in-up">
-            <div class="card col-span-12">
-                <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1rem; flex-wrap: wrap; gap: 1rem;">
-                    <div class="card-title" style="margin-bottom: 0;">${t('emp_dir_company')}</div>
-                    <div style="position: relative;">
-                        <i data-lucide="search" style="position: absolute; left: 0.75rem; top: 50%; transform: translateY(-50%); width: 16px; height: 16px; color: var(--text-light);"></i>
-                        <input type="text" id="employeeSearchInput" class="form-control" placeholder="${t('search') || 'Search employees...'}" style="padding-left: 2.25rem; width: 250px;" onkeyup="filterEmployees()">
-                    </div>
-                </div>
-                <div class="table-responsive">
-                    <table class="data-table" id="employeeDirectoryTable">
-                        <thead>
-                            <tr>
-                                <th>ID</th><th>Employee Details</th><th>Role</th><th>${t('edited_by') || 'Edited By'}</th><th>${t('actions') || 'Actions'}</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            ${visibleUsers.map(u => `
-                                <tr data-user-row="${u.id}">
-                                    <td data-user-id><span class="directory-employee-id">${escapeHTML(formatEmployeeId(u.emp_index))}</span></td>
-                                    <td data-user-details><div class="directory-employee-name">${escapeHTML(window.formatEmployeeName(u) || t('emp_na'))}</div></td>
-                                    <td data-user-role><span data-user-role-badge class="status-badge ${u.role === 'ADMIN' ? 'success' : (u.role === 'MANAGER' ? 'warning' : 'info')}">${escapeHTML(u.role || 'EMPLOYEE')}</span></td>
-                                    <td>${escapeHTML(u.contract_edited_by || '-')}</td>
-                                    <td>
-                                        <div class="directory-actions">
-                                            <button type="button" class="btn-secondary btn-sm directory-view-button" onclick="window.showEmployeeDetailsCard('${u.id}')" title="View employee details"><i data-lucide="eye"></i><span>View</span></button>
-                                            ${canCurrentUserManageUsers() ? `<button type="button" class="btn-primary btn-sm directory-edit-button" onclick="window.showEditUserModal('${u.id}')" title="Edit user"><i data-lucide="user-pen"></i><span>Edit</span></button>` : ''}
-                                            <button type="button" class="btn-secondary btn-sm" onclick="navigateToContract('${u.id}', '${(window.formatEmployeeName(u) || 'Employee').replace(/'/g, "\\'")}')" title="${canEditContracts ? 'Edit Contract' : 'View Contract'}"><i data-lucide="file-signature"></i><span>${canEditContracts ? 'Edit Contract' : 'View Contract'}</span></button>
-                                            ${canEditContracts ? `<button type="button" class="btn-secondary btn-sm" style="color:var(--color-danger)" onclick="handleDeleteContract('${u.id}')" title="Delete Contract"><i data-lucide="trash-2"></i><span>Delete Contract</span></button>` : ''}
-                                        </div>
-                                    </td>
-                                </tr>
-                            `).join('')}
-                        </tbody>
-                    </table>
-                </div>
+        </section>` : ''}
+        <div class="card people-panel">
+            <form class="people-filters" role="search" onsubmit="event.preventDefault()" oninput="filterEmployees()">
+                <label class="people-search"><i data-lucide="search" aria-hidden="true"></i>
+                    <input type="search" id="employeeSearchInput" class="form-control" placeholder="${label('Search employees', 'بحث عن موظف')}" aria-label="${search}" title="${search}" autocomplete="off">
+                </label>
+                <select id="employeeDepartment" class="form-control" aria-label="${label('Department', 'القسم')}">
+                    <option value="">${label('All departments', 'جميع الأقسام')}</option>
+                    ${options(visibleUsers.map(u => u.department_name).sort(), name => name)}
+                </select>
+                <select id="employeeRole" class="form-control" aria-label="${label('Role', 'الدور')}">
+                    <option value="">${label('All roles', 'جميع الأدوار')}</option>
+                    ${options(visibleUsers.map(u => u.role).filter(Boolean).sort(), directoryRole)}
+                </select>
+                <select id="employeeOrder" class="form-control" aria-label="${label('Sort by', 'ترتيب حسب')}">
+                    <option value="id">${label('Employee ID', 'رقم الموظف')}</option>
+                    <option value="name">${label('Name A–Z', 'الاسم أبجديًا')}</option>
+                </select>
+            </form>
+            <div class="people-results"><span id="employeeCount" role="status">${directoryCount(visibleUsers.length, visibleUsers.length)}</span>
+                <button type="button" id="directoryReset" onclick="this.closest('.people-panel').querySelector('form').reset(); filterEmployees(); document.getElementById('employeeSearchInput').focus()" hidden>${label('Clear filters', 'مسح التصفية')}</button>
+            </div>
+            <table class="data-table" id="employeeDirectoryTable">
+                <thead><tr><th scope="col">${label('Employee', 'الموظف')}</th><th scope="col">${t('ui_employee_id')}</th>
+                    <th scope="col">${label('Department', 'القسم')}</th><th scope="col">${label('Role', 'الدور')}</th><th scope="col">${label('Actions', 'الإجراءات')}</th>
+                </tr></thead>
+                <tbody>${visibleUsers.map(user => renderEmployeeRow(user, canEditContracts, canManage)).join('')}</tbody>
+            </table>
+            <div id="directoryEmpty" class="people-empty" ${visibleUsers.length ? 'hidden' : ''}>
+                <i data-lucide="user-search"></i><p>${visibleUsers.length ? label('No matching employees. Try another name or clear the filters.', 'لا توجد نتائج مطابقة. جرّب اسمًا آخر أو امسح التصفية.') : label('No employee records available.', 'لا توجد سجلات موظفين متاحة.')}</p>
             </div>
         </div>
-    `;
+    </section>`;
 }
 
 window.handleDeleteContract = async function(employeeId) {
@@ -12310,10 +12381,10 @@ window.handleDeleteContract = async function(employeeId) {
     }
     const contract = await db.fetchContractByEmployeeId(employeeId);
     if (!contract || !contract.id) {
-        showToast("No active contract found for this employee.", "info");
+        showToast(peopleLabel('No active contract found for this employee.', 'لا يوجد عقد نشط لهذا الموظف.'), "info");
         return;
     }
-    window.showConfirmModal('Delete Contract', 'Are you sure you want to permanently delete this contract? This action cannot be undone.', async () => {
+    window.showConfirmModal(peopleLabel('Delete contract', 'حذف العقد'), peopleLabel('Permanently delete this contract? This action cannot be undone.', 'هل تريد حذف العقد نهائيًا؟ لا يمكن التراجع عن هذا الإجراء.'), async () => {
         const result = await db.deleteContractByEmployeeId(employeeId);
         if (result.success) {
             showToast(window.t('msg_toast_35') || 'Contract deleted successfully.', 'success');
@@ -12326,64 +12397,100 @@ window.handleDeleteContract = async function(employeeId) {
 };
 
 window.closeEmployeeDetailsCard = function () {
-    document.getElementById('employeeDetailsOverlay')?.remove();
+    const dialog = document.getElementById('employeeDetailsOverlay');
+    dialog?.close();
+    dialog?.remove();
 };
 
 window.showEmployeeDetailsCard = async function (userId) {
-    const user = await db.getUserProfile(userId);
-    if (!user || !user.id) {
-        showToast(window.t('msg_toast_36') || 'Employee details could not be loaded.', 'danger');
-        return;
-    }
-    if (window.currentAdminUsers && Array.isArray(window.currentAdminUsers)) {
-        const idx = window.currentAdminUsers.findIndex(item => item.id === userId);
-        if (idx >= 0) window.currentAdminUsers[idx] = { ...window.currentAdminUsers[idx], ...user };
-    }
-    const users = window.currentAdminUsers || await db.fetchUsers();
+    const source = currentView;
+    const epoch = viewSessionEpoch;
+    const label = peopleLabel;
+    const users = window.currentAdminUsers || [];
+    const user = users.find(item => item.id === userId);
+    if (!currentUser || !user || !hasExplicitPageGrant(source)) return;
+    if (source === 'employees') {
+        const reportsToMe = ['SUPERVISOR', 'MANAGER'].includes(currentUserRole) && user.manager_id === currentUser.id;
+        if (!window.canCurrentUserEditContracts() && !reportsToMe && userId !== currentUser.id) return;
+    } else if (!['admin', 'users'].includes(source) || !isAdminRole(currentUserRole)) return;
     const manager = users.find(item => item.id === user.manager_id);
-    const departments = await db.fetchDepartments();
-    const department = departments.find(item => item.id === user.department_id)?.name || user.department_name || user.department || 'Not assigned';
+    const department = user.department_name || (await db.fetchDepartments()).find(item => item.id === user.department_id)?.name;
+    if (epoch !== viewSessionEpoch || source !== currentView || users !== window.currentAdminUsers) return;
+    const name = directoryName(user);
+    const unknown = label('Not provided', 'غير متوفر');
+    const fields = [
+        [t('ui_employee_id'), directoryId(user)],
+        [label('Role', 'الدور'), directoryRole(user.role)],
+        [label('Department', 'القسم'), department],
+        [label('Job title', 'المسمى الوظيفي'), user.job_title],
+        [label('Manager', 'المدير المباشر'), manager ? directoryName(manager) : user.manager_id ? unknown : label('Not assigned', 'غير محدد')],
+        [label('Full name', 'الاسم الكامل'), user.full_name_en || user.full_name]
+    ];
     window.closeEmployeeDetailsCard();
-    const overlay = document.createElement('div');
-    overlay.id = 'employeeDetailsOverlay';
-    overlay.className = 'employee-details-overlay';
-    overlay.innerHTML = `
-        <button type="button" class="employee-details-backdrop" aria-label="Close employee details" onclick="window.closeEmployeeDetailsCard()"></button>
-        <section class="employee-details-card" role="dialog" aria-modal="true" aria-labelledby="employeeDetailsTitle">
-            <button type="button" class="employee-details-close" aria-label="Close" onclick="window.closeEmployeeDetailsCard()"><i data-lucide="x"></i></button>
-            <div class="employee-details-avatar"><i data-lucide="user-round"></i></div>
-            <p class="employee-details-kicker">Employee profile</p>
-            <h2 id="employeeDetailsTitle">${escapeHTML(window.formatEmployeeName(user) || 'Employee')}</h2>
-            <div class="employee-details-grid">
-                <div><span>Full Name</span><strong>${escapeHTML(user.full_name || 'Not provided')}</strong></div>
-                <div><span>Department</span><strong>${escapeHTML(department)}</strong></div>
-                <div><span>ID/Iqama number</span><strong>${escapeHTML(user.iqama_number || formatEmployeeId(user.emp_index, 'Not assigned'))}</strong></div>
-                <div><span>Job Title</span><strong>${escapeHTML(user.job_title || 'System Administrator')}</strong></div>
-                <div><span>Assigned Manager</span><strong>${escapeHTML(manager ? window.formatEmployeeName(manager) : 'No Manager')}</strong></div>
-                <div><span>Role</span><strong>${escapeHTML(user.role || 'ADMIN')}</strong></div>
-            </div>
-        </section>`;
-    document.body.appendChild(overlay);
-    translateArabicInterface(overlay);
-    if (window.lucide) window.lucide.createIcons();
+    const dialog = document.createElement('dialog');
+    dialog.id = 'employeeDetailsOverlay';
+    dialog.className = 'employee-details-card people-preview';
+    dialog.setAttribute('aria-labelledby', 'employeeDetailsTitle');
+    dialog.innerHTML = `
+        <button type="button" autofocus class="employee-details-close" aria-label="${label('Close', 'إغلاق')}" onclick="closeEmployeeDetailsCard()"><i data-lucide="x"></i></button>
+        <div class="people-identity"><span class="people-initials" aria-hidden="true">${escapeHTML(employeeInitials(name))}</span>
+        <div><p class="employee-details-kicker">${label('Employee profile', 'ملف الموظف')}</p>
+        <h2 id="employeeDetailsTitle" dir="auto">${escapeHTML(name)}</h2></div></div>
+        <div class="employee-details-grid">
+            ${fields.map(([key, value]) => `<div><span>${escapeHTML(key)}</span><strong dir="auto">${escapeHTML(value || unknown)}</strong></div>`).join('')}
+        </div>
+        ${user.id === currentUser.id && hasExplicitPageGrant('profile') ? `<button type="button" class="btn btn-primary" onclick="renderView('profile')">${t('nav_profile')} <i data-lucide="arrow-up-right"></i></button>` : ''}`;
+    dialog.addEventListener('close', () => dialog.remove(), { once: true });
+    dialog.addEventListener('click', event => {
+        if (event.target !== dialog) return;
+        const rect = dialog.getBoundingClientRect();
+        if (event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom) dialog.close();
+    });
+    document.body.appendChild(dialog);
+    window.lucide?.createIcons({ root: dialog });
+    dialog.showModal();
 };
 
-window.filterEmployees = () => {
-    const input = document.getElementById('employeeSearchInput');
-    if (!input) return;
-    const filter = input.value.toLowerCase();
-    const table = document.getElementById('employeeDirectoryTable');
-    if (!table) return;
-    const tr = table.getElementsByTagName('tr');
+function directoryCount(count, total) {
+    return peopleLabel(`Showing ${count} of ${total}`, `عرض ${count} من ${total}`);
+}
 
-    for (let i = 1; i < tr.length; i++) {
-        const textContent = tr[i].textContent || tr[i].innerText;
-        if (textContent.toLowerCase().indexOf(filter) > -1) {
-            tr[i].style.display = "";
-        } else {
-            tr[i].style.display = "none";
-        }
+function directorySearchKey(value) {
+    return normalizeSearchText(value).replace(/[٠-٩]/g, digit => String(digit.charCodeAt(0) - 1632))
+        .replace(/mq[\s-]*(?=\d)/g, 'mq');
+}
+
+window.filterEmployees = () => {
+    const table = document.getElementById('employeeDirectoryTable');
+    if (!table || currentView !== 'employees') return;
+    const value = id => document.getElementById(id).value;
+    const query = directorySearchKey(value('employeeSearchInput'));
+    const terms = query.split(/\s+/);
+    const department = value('employeeDepartment');
+    const role = value('employeeRole');
+    const byName = value('employeeOrder') === 'name';
+    const users = window.currentAdminUsers || [];
+    const rows = new Map([...table.tBodies[0].rows].map(row => [row.dataset.userRow, row]));
+    const ordered = byName ? [...users].sort((a, b) => directoryName(a).localeCompare(directoryName(b), currentLang)) : users;
+    let count = 0;
+    const fragment = document.createDocumentFragment();
+    for (const user of ordered) {
+        const row = rows.get(user.id);
+        if (!row) continue;
+        const text = directorySearchKey([user.full_name, user.full_name_en, user.display_name_ar, user.full_name_ar,
+            directoryId(user), user.emp_index, user.job_title, user.job_title_en, user.job_title_ar,
+            user.department_name, user.departmentNames, user.role, directoryRole(user.role)].join(' '));
+        row.hidden = !!((department && department !== user.department_name) || (role && role !== user.role)
+            || !terms.every(term => text.includes(term)));
+        if (!row.hidden) count++;
+        fragment.appendChild(row);
     }
+    table.tBodies[0].appendChild(fragment);
+    document.getElementById('employeeCount').textContent = directoryCount(count, users.length);
+    document.getElementById('directoryReset').hidden = !query && !department && !role && !byName;
+    document.getElementById('directoryEmpty').hidden = count > 0;
+    const download = document.getElementById('directoryExport');
+    if (download) download.disabled = !count || download.hasAttribute('aria-busy');
 };
 
 window.handlePrintContract = async (employeeId) => {
@@ -13412,9 +13519,15 @@ window.switchTransTab = function (tabId, btn) {
 };
 window.viewHTMLCache = window.viewHTMLCache || {};
 
+const uncachedRequestViews = new Set(['leave','leave_calculator','requests','approvals','archived']);
+const performanceViews = new Set(['performance','appraisals_beta','lms_beta']);
 window.renderView = async function (viewId, isBack = false) {
     const renderSessionEpoch = viewSessionEpoch;
     if (!viewId) return;
+    window.hrAssistant?.reset();
+    window.toggleNotifications?.(false);
+    window.closeEmployeeDetailsCard?.();
+    window.toggleHeaderSearch?.(false);
     if (viewId === 'null') {
         viewId = 'dashboard';
     }
@@ -13423,9 +13536,34 @@ window.renderView = async function (viewId, isBack = false) {
     if (viewId === 'tasks_v2') viewId = 'tasks';
     // Community has been retired; send old links/bookmarks to the dashboard.
     if (viewId === 'community') viewId = 'dashboard';
+    window.stopEmployeesRadar();
     if (viewId !== 'dashboard') stopDashboardNewsCarousel();
     if (viewId !== 'crm') window.MogamCrmDashboard?.unmount?.();
     document.body.classList.remove('crm-dashboard-active');
+    if (currentView === 'employees' || viewId === 'employees') window.currentAdminUsers = [];
+    if (currentView === 'time' && viewId !== 'time') attendanceLog.clear();
+    if (currentView === 'ats_beta' || viewId === 'ats_beta') {
+        window.resetRecruitmentSession?.();
+        delete window.viewHTMLCache.ats_beta;
+    }
+    if (performanceViews.has(currentView) || performanceViews.has(viewId)) {
+        window.resetPerformanceSession?.();
+        for (const page of performanceViews) delete window.viewHTMLCache[page];
+    }
+    if (currentView === 'documents' || viewId === 'documents') {
+        window.resetDocumentsSession?.();
+        delete window.viewHTMLCache.documents;
+    }
+    if (currentView === 'payroll' || viewId === 'payroll') {
+        window.resetPayrollSession?.();
+        delete window.viewHTMLCache.payroll;
+    }
+    if (uncachedRequestViews.has(currentView) && currentView !== viewId) window.resetLeaveSession();
+    if (uncachedRequestViews.has(viewId)) delete window.viewHTMLCache[viewId];
+    if (currentView === 'time' || currentView === 'dashboard') {
+        if (orderClockOutPhotoReject) window.cancelOrderClockOutPhoto();
+        document.getElementById('attendanceEditModal')?.remove();
+    }
     currentView = viewId;
 
     if (!currentUser && viewId !== 'login') {
@@ -13444,6 +13582,8 @@ window.renderView = async function (viewId, isBack = false) {
         currentView = 'dashboard';
     }
     if (renderSessionEpoch !== viewSessionEpoch) return;
+    window.hrAssistant?.sync();
+    window.inbox?.sync();
     // Give every in-app page a real browser history entry. Android's system
     // Back button and mobile browser Back controls can now traverse app views.
     if (!isBack) syncAppBrowserHistory(viewId, viewId === 'login');
@@ -13475,7 +13615,7 @@ window.renderView = async function (viewId, isBack = false) {
 
     // Keep the last task workspace available for an instant return. Its data is
     // refreshed below while the cached workspace remains visible.
-    if (viewId === 'dashboard' || viewId === 'users' || viewId === 'admin') {
+    if (viewId === 'dashboard' || viewId === 'users' || viewId === 'admin' || viewId === 'employees' || viewId === 'profile' || viewId === 'time' || viewId === 'notifications') {
         delete window.viewHTMLCache[viewId];
     }
 
@@ -13488,8 +13628,7 @@ window.renderView = async function (viewId, isBack = false) {
         if (viewId === 'analytics') setTimeout(initCharts, 100);
         if (viewId === 'admin_page_access') setTimeout(() => window.filterAdminPageAccess?.(), 0);
     } else if (viewId !== 'login') {
-        viewContainer.innerHTML = `<div style="display:flex; justify-content:center; padding: 4rem;"><div class="spinner"></div></div>`;
-        lucide.createIcons();
+        viewContainer.innerHTML = `<div class="workspace-loading" role="status"><div class="spinner" aria-hidden="true"></div>${currentLang==='ar'?'جارٍ تحميل الصفحة…':'Loading page…'}</div>`;
     }
 
     let content = '';
@@ -13505,7 +13644,10 @@ window.renderView = async function (viewId, isBack = false) {
             case 'leave_calculator': content = await renderLeaveCalculator(); break;
             case 'requests': content = String(currentUserRole || '').toUpperCase() === 'EMPLOYEE' ? await renderMyRequestStatuses() : await renderEmployeeRequestsWithApprovalHistory(); break;
             case 'archived': content = await renderArchivedRequests(); break;
-            case 'payroll': content = await renderPayrollModule(); break;
+            case 'payroll':
+                content = await renderPayrollModule();
+                if (!content) return;
+                break;
             case 'expenses': content = await renderExpenses(); break;
             case 'analytics': content = await renderAnalytics(); break;
             case 'admin': content = await renderAdmin(); break;
@@ -13517,8 +13659,16 @@ window.renderView = async function (viewId, isBack = false) {
             case 'archived_contracts': content = await renderArchivedContracts(); break;
             case 'schedule': content = await renderSchedule(); break;
             case 'notifications': content = await renderNotifications(); break;
-            case 'performance': content = await renderPerformance(); break;
-            case 'documents': content = await renderDocuments(); break;
+            case 'performance':
+            case 'lms_beta':
+            case 'appraisals_beta':
+                content = await performanceCenter.render(viewId);
+                if (!content) return;
+                break;
+            case 'documents':
+                content = await renderDocuments();
+                if (!content) return;
+                break;
             case 'profile': content = await renderProfile(); break;
             case 'projects': content = await renderProjects(); break;
             case 'project-command-center': content = await renderProjectCommandCenter(); break;
@@ -13542,9 +13692,10 @@ window.renderView = async function (viewId, isBack = false) {
             case 'integrations': content = await renderIntegrations(); break;
             case 'whatsapp_inbox': content = await window.renderWhatsAppInbox(); break;
             case 'hr_suite_beta': content = await window.renderHrSuiteBeta(); break;
-            case 'ats_beta': content = window.renderAtsBeta(); break;
-            case 'lms_beta': content = window.renderLmsBeta(); break;
-            case 'appraisals_beta': content = window.renderAppraisalsBeta(); break;
+            case 'ats_beta':
+                content = await recruitmentDesk.render();
+                if (!content) return;
+                break;
             case 'surveys_beta': content = window.renderSurveysBeta(); break;
             case 'shifts_beta': content = window.renderShiftsBeta(); break;
             case 'expenses_beta': content = window.renderExpensesBeta(); break;
@@ -13564,9 +13715,9 @@ window.renderView = async function (viewId, isBack = false) {
         }
     } catch (err) {
         console.error("renderView error:", err);
-        content = currentLang === 'ar'
-            ? `<div class="card" style="color:red; padding: 2rem;"><h3>${t('ui_error_loading_page')}</h3><p>تعذر تحميل الصفحة. يرجى المحاولة مرة أخرى أو التواصل مع مسؤول النظام.</p></div>`
-            : `<div class="card" style="color:red; padding: 2rem;"><h3>${t('ui_error_loading_page')}</h3><p>${escapeHTML(err.message || '')}</p><pre>${escapeHTML(err.stack || '')}</pre></div>`;
+        content = `<section class="card workspace-error" role="alert"><h2>${t('ui_error_loading_page')}</h2>
+            <p>${currentLang==='ar'?'تعذر تحميل الصفحة. إذا استمرت المشكلة، تواصل مع مسؤول النظام.':'If this keeps happening, contact your administrator.'}</p>
+            <button class="btn btn-primary" type="button" onclick="renderView(currentView,true)">${currentLang==='ar'?'إعادة المحاولة':'Try again'}</button></section>`;
     }
 
     if (renderSessionEpoch !== viewSessionEpoch) return;
@@ -13577,11 +13728,15 @@ window.renderView = async function (viewId, isBack = false) {
             window.closeMobileNavigation({ restoreFocus: false });
         }
         console.log("renderView: updating viewContainer.innerHTML for", viewId);
-        window.viewHTMLCache[viewId] = content;
+        if (!['employees','profile','time','payroll','documents','ats_beta','notifications'].includes(viewId) && !uncachedRequestViews.has(viewId) && !performanceViews.has(viewId)) window.viewHTMLCache[viewId] = content;
         // Always update the view with the fresh content!
         viewContainer.innerHTML = content;
         applyFeatureAccessControls(viewContainer);
         translateArabicInterface(viewContainer);
+        if (viewId === 'time') attendanceLog.apply('restore');
+        if (viewId === 'leave') leavePlanner.draw();
+        const announcement = document.getElementById('viewAnnouncement');
+        if (announcement) announcement.textContent = viewId==='login'?'':viewContainer.querySelector('h1,h2')?.textContent.trim()||'';
         applySemanticStatusIcons(viewContainer);
         applyIconOnlyButtonNames(document);
         try {
@@ -13608,7 +13763,7 @@ window.renderView = async function (viewId, isBack = false) {
         console.log("renderView: done updating DOM.");
     } else {
         console.log("renderView: skipped DOM update because currentView changed.");
-        window.viewHTMLCache[viewId] = content;
+        if (!['employees','profile','time','payroll','documents','ats_beta','notifications'].includes(viewId) && !uncachedRequestViews.has(viewId) && !performanceViews.has(viewId)) window.viewHTMLCache[viewId] = content;
     }
 
     // Show Back only when the app has an in-app parent or the current URL is
@@ -13634,13 +13789,14 @@ function updateTopbarProfile(profile) {
     const roleSpan = document.querySelector('.user-role');
     const displayName = getProfileDisplayName(profile);
     if (avatarImg) {
-        avatarImg.src = profile.avatar_url || localStorage.getItem('user_avatar_' + profile.id) || `https://ui-avatars.com/api/?name=${encodeURIComponent(displayName)}&background=007AFF&color=fff`;
+        avatarImg.src = profileAvatar(profile, displayName);
     }
     if (nameSpan) {
+        nameSpan.removeAttribute('data-i18n');
         nameSpan.textContent = displayName;
     }
     if (roleSpan) {
-        let rawRole = profile.job_title || profile.role;
+        const rawRole = profile.job_title || profile.role || directoryRole(null);
         const roleKey = 'role_' + rawRole.toLowerCase().replace(/\s+/g, '_');
         const translatedRole = t(roleKey);
         roleSpan.textContent = translatedRole && translatedRole !== roleKey ? translatedRole : localizeRuntimeText(rawRole);
@@ -13653,52 +13809,33 @@ function updateTopbarProfile(profile) {
 // ==========================================
 let notificationNavigationCache = new Map();
 
-async function renderNotifications() {
-    if (!currentUser) return `<div class="page-header"><h1 class="page-title">${t('notif_title')}</h1></div><div class="card">${t('notif_login')}</div>`;
-
-    const notifs = await db.fetchNotifications(currentUser.id);
+function rememberNotifications(notifs) {
     notificationNavigationCache = new Map((notifs || []).map(notification => [String(notification.id), notification]));
+}
 
-    // Mark as read when viewing the page
-    await db.markNotificationsRead(currentUser.id);
-    updateNotificationBadge(0);
+function renderNotifications() {
+    return inbox.render();
+}
 
-    let listHtml = `<div class="card" style="text-align: center; color: var(--color-text-secondary); padding: 2rem;">${t('notif_no_found')}</div>`;
-
-    if (notifs && notifs.length > 0) {
-        listHtml = notifs.map(n => `
-            <div class="card fade-in-up notification-card${!n.is_read ? ' unread' : ''}${n.task_id ? ' is-task-link' : ''}" ${n.task_id ? `role="button" tabindex="0" onclick="openTaskNotification('${n.task_id}')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();openTaskNotification('${n.task_id}')}"` : ''}>
-                <div style="display: flex; justify-content: space-between; align-items: flex-start;">
-                    <div style="display: flex; gap: 1rem; align-items: center;">
-                        <div style="width: 40px; height: 40px; border-radius: 50%; background: var(--color-surface); display: flex; align-items: center; justify-content: center; color: var(--color-primary);">
-                            <i data-lucide="bell"></i>
-                        </div>
-                        <div>
-                            <button type="button" class="notification-title-button" onclick="event.stopPropagation();openNotificationDestination('${escapeHTML(n.id)}')">${escapeHTML(localizeNotificationMessage(n.message))}</button>
-                            ${renderNotificationDetails(n)}
-                            <div style="font-size: 0.85rem; color: var(--color-text-secondary); margin-top: 0.25rem;">${new Date(n.created_at).toLocaleString()}</div>
-                            ${n.event_type === 'task_approval_requested' && (isTaskAdmin() || n.metadata?.department_manager_id === currentUser.id) ? `<button type="button" class="btn btn-primary btn-sm" style="margin-top:.65rem" onclick="event.stopPropagation();approveTaskCompletion('${n.task_id}')"><i data-lucide="check-circle"></i> Approve</button>` : ''}
-                        </div>
-                    </div>
-                    ${!n.is_read ? `<span class="badge badge-brand">${t('notif_new')}</span>` : ''}
-                </div>
-            </div>
-        `).join('');
-    }
-
-    return `
-        <div class="page-header fade-in-up">
-            <div>
-                <h1 class="page-title">${t('notif_title')}</h1>
-                <p class="page-subtitle">${t('notif_sub')}</p>
-            </div>
+function renderInboxRow(n, compact, [icon,label], stamp, view) {
+    const l = (en,ar)=>currentLang==='ar'?ar:en;
+    const approve = n.event_type === 'task_approval_requested' && (isTaskAdmin() || n.metadata?.department_manager_id === currentUser.id)
+        && hasExplicitPageGrant('tasks') && n.task_id && !isMq20Profile();
+    const message = escapeHTML(localizeNotificationMessage(n.message) || label);
+    const jump = view && hasExplicitPageGrant(view);
+    const unread = l('Unread','غير مقروء');
+    return `<article class="in-row${n.is_read?'':' in-new'}" data-note="${escapeHTML(String(n.id))}">
+        <span class="in-glyph"><i data-lucide="${icon}" aria-hidden="true"></i></span>
+        <div class="in-body">
+            <div class="in-meta"><span>${label}</span>${n.is_read?'':`<span class="in-dot">${unread}</span>`}<time>${stamp}</time></div>
+            ${jump?`<button type="button" class="notification-title-button" data-in-action="open" dir="auto">${message}</button>`:
+                `<strong dir="auto" class="user-generated-content">${message}</strong>`}
+            ${renderNotificationDetails(n,compact)}
+            ${approve?`<button type="button" data-in-action="approve" class="in-action">${l('Approve','اعتماد')}</button>`:''}
         </div>
-        <div class="dashboard-grid">
-            <div class="col-span-12">
-                ${listHtml}
-            </div>
-        </div>
-    `;
+        ${n.is_read?'':`<button type="button" data-in-action="read" class="in-action" title="${l('Mark as read','تحديد كمقروء')}"
+            aria-label="${l('Mark as read','تحديد كمقروء')} · ${message}"><i data-lucide="check" aria-hidden="true"></i></button>`}
+    </article>`;
 }
 
 function renderNotificationDetails(notification, compact = false) {
@@ -13723,7 +13860,7 @@ function renderNotificationDetails(notification, compact = false) {
         actorLabel = taskDetailText('Commented by', 'علّق بواسطة');
         actorIcon = 'message-circle';
     }
-    if (!actorName && !comment && !attachments.length) return '';
+    if (!actorName && !comment && !attachments.length && !(eventType==='task_status_changed'&&(fromStatus||toStatus))) return '';
     return `<div class="notification-details ${compact ? 'compact' : ''}" onclick="event.stopPropagation()">
         ${actorName ? `<div class="notification-actor"><i data-lucide="${actorIcon}"></i><span>${escapeHTML(actorLabel)} <strong>${escapeHTML(actorName)}</strong></span></div>` : ''}
         ${eventType === 'task_status_changed' && (fromStatus || toStatus) ? `<div class="notification-status-change"><strong>${taskDetailText('Status:', 'الحالة:')}</strong> <span>${escapeHTML(taskDetailValue(fromStatus, 'status'))} → ${escapeHTML(taskDetailValue(toStatus, 'status'))}</span></div>` : ''}
@@ -13747,6 +13884,7 @@ function renderNotificationDetails(notification, compact = false) {
 // NOTIFICATIONS LIVE UPDATES
 // ==========================================
 let notificationsInterval;
+let notificationRefreshTimer;
 let notificationsChannel = null;
 let tasksChannel = null;
 let notificationsInitialized = false;
@@ -13846,45 +13984,19 @@ window.saveEmailNotificationPreference = async function (input) {
 
 function updateNotificationBadge(unreadCount) {
     const count = Math.max(0, Number(unreadCount) || 0);
+    const ar=currentLang==='ar';
+    const text=ar?`إشعارات غير مقروءة · ${count}`:count + ' unread notification' + (count === 1 ? '' : 's');
     document.querySelectorAll('.notification-badge').forEach(badge => {
         badge.hidden = count === 0;
         badge.textContent = count > 99 ? '99+' : String(count);
-        badge.setAttribute('aria-label', count + ' unread notification' + (count === 1 ? '' : 's'));
+        badge.setAttribute('aria-label', text);
     });
     const button = document.getElementById('headerNotificationsButton');
-    if (button) button.setAttribute('aria-label', count ? 'Notifications, ' + count + ' unread' : 'Notifications');
+    if (button) button.setAttribute('aria-label', count ? text : ar?'الإشعارات':'Notifications');
 }
 
-async function pollNotifications(options = {}) {
-    if (!currentUser) return;
-    const notifs = await db.fetchNotifications(currentUser.id);
-    notificationNavigationCache = new Map(notifs.map(notification => [String(notification.id), notification]));
-    const unread = notifs.filter(n => !n.is_read);
-    const newUnread = notificationsInitialized
-        ? unread.filter(notification => notification.id && !knownNotificationIds.has(notification.id))
-        : [];
-    knownNotificationIds = new Set(notifs.map(notification => notification.id).filter(Boolean));
-    notificationsInitialized = true;
-    if (options.playSound !== false && newUnread.length > 0) playNotificationRing();
-
-    const dropdown = document.getElementById('notificationsDropdown');
-    updateNotificationBadge(unread.length);
-
-    if (dropdown) {
-        const dropdownHeader = '<div class="notifications-dropdown-header"><strong>' + escapeHTML(t('nav_notifications') || 'Notifications') + '</strong><button type="button" onclick="renderView(&quot;notifications&quot;);window.toggleNotifications(false)">' + (currentLang === 'ar' ? 'عرض الكل' : 'View all') + '</button></div>';
-        if (notifs.length === 0) {
-            dropdown.innerHTML = dropdownHeader + `<div style="padding: 1rem; text-align: center; color: var(--color-text-secondary);">${t('notif_no_dropdown')}</div>`;
-        } else {
-            dropdown.innerHTML = dropdownHeader + notifs.map(n => `
-                <div class="notification-item ${!n.is_read ? 'unread' : ''}${n.task_id ? ' is-task-link' : ''}" ${n.task_id ? `role="button" tabindex="0" onclick="openTaskNotification('${n.task_id}')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();openTaskNotification('${n.task_id}')}"` : ''}>
-                    <button type="button" class="notification-title-button compact" onclick="event.stopPropagation();openNotificationDestination('${escapeHTML(n.id)}')">${escapeHTML(localizeNotificationMessage(n.message))}</button>
-                    ${renderNotificationDetails(n, true)}
-                    <div style="font-size: 0.75rem; color: var(--color-text-secondary); margin-top: 4px;">${new Date(n.created_at).toLocaleDateString()}</div>
-                    ${n.event_type === 'task_approval_requested' && (isTaskAdmin() || n.metadata?.department_manager_id === currentUser.id) ? `<button type="button" class="btn btn-primary btn-sm" style="margin-top:.5rem" onclick="event.stopPropagation();approveTaskCompletion('${n.task_id}')">Approve</button>` : ''}
-                </div>
-            `).join('');
-        }
-    }
+function pollNotifications(options = {}) {
+    return inbox.refresh(options);
 }
 
 function stopTasksRealtime() {
@@ -13910,6 +14022,8 @@ async function startTasksRealtime() {
 }
 
 function stopNotificationsRealtime() {
+    window.inbox?.reset();
+    clearTimeout(notificationRefreshTimer);
     if (notificationsInterval) clearInterval(notificationsInterval);
     notificationsInterval = null;
     if (notificationsChannel && window.supabaseClient?.removeChannel) {
@@ -13923,13 +14037,25 @@ function stopNotificationsRealtime() {
 
 async function startNotificationsRealtime() {
     stopNotificationsRealtime();
-    if (!currentUser) return;
+    if (!currentUser || !inbox.sync()) return;
+    const epoch=viewSessionEpoch, viewer=currentUser.id;
+    const valid=()=>epoch===viewSessionEpoch && viewer===currentUser?.id && inbox.allowed();
     notificationSoundEnabled = true;
     const soundPreference = await db.getMyNotificationSoundPreference();
+    if (!valid()) return;
     if (soundPreference.success) notificationSoundEnabled = soundPreference.enabled;
     await pollNotifications({ playSound: false });
-    notificationsInterval = setInterval(() => pollNotifications(), 30000);
+    if (!valid()) return;
+    notificationsInterval = setInterval(() => { if (!document.hidden && valid()) pollNotifications(); }, 30000);
     if (!window.supabaseClient) return;
+    // One bulk read can emit an UPDATE per notification.
+    const queueRefresh=()=>{
+        if (!valid()) return;
+        clearTimeout(notificationRefreshTimer);
+        notificationRefreshTimer=setTimeout(()=>{
+            if (valid()) pollNotifications({playSound:false,force:true});
+        },180);
+    };
     notificationsChannel = window.supabaseClient
         .channel('user-notifications-' + currentUser.id)
         .on('postgres_changes', {
@@ -13938,6 +14064,7 @@ async function startNotificationsRealtime() {
             table: 'notifications',
             filter: 'user_id=eq.' + currentUser.id
         }, payload => {
+            if (!valid()) return;
             const notification = payload.new || {};
             const shouldRing = notificationsInitialized
                 && !notification.is_read
@@ -13945,14 +14072,14 @@ async function startNotificationsRealtime() {
                 && !knownNotificationIds.has(notification.id);
             if (notification.id) knownNotificationIds.add(notification.id);
             if (shouldRing) playNotificationRing();
-            pollNotifications({ playSound: false });
+            queueRefresh();
         })
         .on('postgres_changes', {
             event: 'UPDATE',
             schema: 'public',
             table: 'notifications',
             filter: 'user_id=eq.' + currentUser.id
-        }, () => pollNotifications({ playSound: false }))
+        }, queueRefresh)
         .subscribe();
 }
 
@@ -14008,66 +14135,57 @@ window.handleContractDepartmentChange = function (departmentId) {
 
 window.openNotificationDestination = async function (notificationId) {
     const notification = notificationNavigationCache.get(String(notificationId));
-    if (!notification) {
-        await renderView('notifications');
-        return;
-    }
-
-    if (!notification.is_read) {
-        await db.markNotificationRead(notification.id);
-        notification.is_read = true;
-    }
+    if (!notification || !inbox.allowed()) return;
+    const epoch=viewSessionEpoch, viewer=currentUser.id, previous=currentView;
+    const valid=()=>epoch===viewSessionEpoch && viewer===currentUser?.id && inbox.allowed();
+    const route=inbox.target(notification);
+    const actionView=route.view;
+    const actionTaskId=route.task, actionProjectId=route.project, actionProjectTodoId=route.todo;
+    if (!actionView || !hasExplicitPageGrant(actionView)) return;
+    if (!await inbox.mark(notification) || !valid() || currentView!==previous || !hasExplicitPageGrant(actionView)) return;
     window.toggleNotifications(false);
-
-    let actionView = '';
-    let actionTaskId = notification.task_id || '';
-    let actionProjectId = notification.metadata?.project_id || '';
-    let actionProjectTodoId = notification.metadata?.project_todo_id || '';
-    try {
-        const action = new URL(notification.action_url || '', window.location.origin);
-        actionView = action.searchParams.get('view') || '';
-        actionTaskId ||= action.searchParams.get('task') || '';
-        actionProjectId ||= action.searchParams.get('project') || '';
-        actionProjectTodoId ||= action.searchParams.get('todo') || '';
-        if (!actionView && /tasks-v2|tasks/.test(action.pathname)) actionView = 'tasks';
-        if (!actionView && /requests/.test(action.pathname)) actionView = 'requests';
-    } catch (_) { }
 
     if (notification.event_type === 'crm_design_task_approval_requested') {
         await renderView('approvals');
+        if (!valid()||currentView!=='approvals') return;
         window.setApprovalsTab?.('crm');
         const dealId = notification.metadata?.deal_id;
-        if (dealId) await window.openDealWorkflowModal(String(dealId));
+        if (dealId && hasExplicitPageGrant('crm')) await window.openDealWorkflowModal(String(dealId));
         return;
     }
-
-    if (actionTaskId) {
+    if (actionView==='tasks' && actionTaskId) {
         await window.openTaskNotification(actionTaskId);
         return;
     }
-
-    if (actionProjectId && actionProjectTodoId) {
+    if (actionView==='projects' && actionProjectId && actionProjectTodoId) {
         await window.openProjectTodoNotification(String(actionProjectId), String(actionProjectTodoId));
         return;
     }
-
-    const isRequestNotification = String(notification.event_type || '').startsWith('request_')
-        || /request|leave|expense/i.test(String(notification.message || ''));
-    if (isRequestNotification) actionView = 'requests';
-
-    const isCrmNotification = String(notification.event_type || '').startsWith('crm_')
-        || actionView === 'crm';
-    if (isCrmNotification) actionView = 'crm';
-
-    const allowedViews = new Set(['dashboard', 'tasks', 'requests', 'time', 'documents', 'expenses', 'performance', 'projects', 'project-command-center', 'crm', 'clients', 'approvals', 'profile', 'notifications']);
-    await renderView(allowedViews.has(actionView) ? actionView : 'notifications');
+    await renderView(actionView);
+    if (!valid()||currentView!==actionView) return;
+    if (actionView==='requests' && route.request) focusNotificationRequest(route.request);
     const dealId = notification.metadata?.deal_id;
-    if (actionView === 'crm' && dealId) {
+    if (actionView==='crm' && String(notification.event_type || '').startsWith('crm_') && dealId) {
         await window.openDealWorkflowModal(String(dealId));
     }
 };
 
+function focusNotificationRequest(id) {
+    if (currentView!=='requests' || !id) return;
+    const row=document.getElementById('request-row-'+id) ||
+        Array.from(document.querySelectorAll('#viewContainer [data-request-id]')).find(el=>el.dataset.requestId===id);
+    if (!row) return;
+    row.tabIndex=-1;
+    row.focus({preventScroll:true});
+    row.scrollIntoView({block:'center'});
+    row.classList.add('request-row-highlight');
+    setTimeout(()=>row.classList.remove('request-row-highlight'),3500);
+}
+
 window.openTaskNotification = async function (taskId) {
+    if (!currentUser?.id || !hasExplicitPageGrant('tasks')) return;
+    const epoch=viewSessionEpoch;
+    const active=()=>epoch===viewSessionEpoch && currentView==='tasks' && hasExplicitPageGrant('tasks');
     const dropdown = document.getElementById('notificationsDropdown');
     if (dropdown) {
         dropdown.classList.remove('show');
@@ -14075,9 +14193,11 @@ window.openTaskNotification = async function (taskId) {
     }
     document.getElementById('headerNotificationsButton')?.setAttribute('aria-expanded', 'false');
     await renderView('tasks');
+    if (!active()) return;
     if (!window.taskCache?.[taskId]) {
         try {
             const fetchedTasks = await db.fetchTasksWithProfiles();
+            if (!active()) return;
             const found = (fetchedTasks || []).find(item => String(item.id) === String(taskId));
             if (found) {
                 window.taskCache = window.taskCache || {};
@@ -14145,25 +14265,21 @@ window.toggleNotifications = async function (forceOpen) {
     const dropdown = document.getElementById('notificationsDropdown');
     if (!dropdown) return;
     const willOpen = typeof forceOpen === 'boolean' ? forceOpen : !dropdown.classList.contains('show');
+    if (willOpen && !inbox.allowed()) return;
     dropdown.classList.toggle('show', willOpen);
     dropdown.setAttribute('aria-hidden', String(!willOpen));
     document.getElementById('headerNotificationsButton')?.setAttribute('aria-expanded', String(willOpen));
     const profileDropdown = document.getElementById('profileDropdown');
     if (willOpen && profileDropdown) {
+        document.querySelector('.user-profile')?.setAttribute('aria-expanded','false');
         profileDropdown.style.display = 'none';
         profileDropdown.setAttribute('aria-hidden', 'true');
     }
 
     if (willOpen) {
         window.positionNotificationsDropdown();
-        await db.markNotificationsRead(currentUser.id);
-        updateNotificationBadge(0);
-
-        // Hide profile badge if shown
-        const pBadge = document.getElementById('profileNotificationBadge');
-        if (pBadge) pBadge.style.display = 'none';
-
-        pollNotifications(); // Refresh list to show as read
+        inbox.show();
+        await pollNotifications({ playSound: false });
     }
 }
 
@@ -14198,12 +14314,42 @@ window.addEventListener('resize', window.positionProfileDropdown);
 window.visualViewport?.addEventListener('resize', window.positionProfileDropdown);
 window.visualViewport?.addEventListener('scroll', window.positionProfileDropdown);
 
+document.addEventListener('keydown',event=>{
+    if (event.isComposing || event.defaultPrevented || document.querySelector('dialog[open]')) return;
+    const profile=document.querySelector('.topbar .user-profile');
+    const menu=document.getElementById('profileDropdown');
+    const bell=document.getElementById('headerNotificationsButton');
+    if (event.target===profile && ['Enter',' '].includes(event.key)) {
+        event.preventDefault();
+        profile.click();
+        if (menu.style.display==='block') menu.querySelector('a')?.focus();
+    } else if (event.key==='Escape') {
+        if (document.getElementById('notificationsDropdown')?.classList.contains('show')) {
+            window.toggleNotifications(false);
+            bell?.focus();
+        } else if (menu?.style.display==='block') {
+            window.toggleProfileDropdown();
+            profile?.focus();
+        }
+    }
+});
+
+document.addEventListener('focusin',event=>{
+    if (!event.target.closest('.notification-dropdown-wrapper') && document.getElementById('notificationsDropdown')?.classList.contains('show')) {
+        window.toggleNotifications(false);
+    }
+    if (!event.target.closest('.profile-dropdown-wrapper') && document.getElementById('profileDropdown')?.style.display==='block') {
+        window.toggleProfileDropdown();
+    }
+});
+
 window.toggleProfileDropdown = function () {
     const dropdown = document.getElementById('profileDropdown');
     const notifDropdown = document.getElementById('notificationsDropdown');
 
     if (dropdown) {
         const isShowing = dropdown.style.display === 'block';
+        document.querySelector('.user-profile')?.setAttribute('aria-expanded',String(!isShowing));
         dropdown.style.display = isShowing ? 'none' : 'block';
         dropdown.setAttribute('aria-hidden', isShowing ? 'true' : 'false');
         if (!isShowing) {
@@ -14230,6 +14376,7 @@ window.addEventListener('click', function (e) {
     }
 
     if (!e.target.closest('.profile-dropdown-wrapper')) {
+        document.querySelector('.user-profile')?.setAttribute('aria-expanded','false');
         const dropdown = document.getElementById('profileDropdown');
         if (dropdown) {
             if (dropdown.contains(document.activeElement)) document.activeElement.blur();
@@ -14240,7 +14387,7 @@ window.addEventListener('click', function (e) {
 
     }
 
-    if (!e.target.closest('.notification-dropdown-wrapper')) {
+    if (!e.composedPath().some(el=>el.classList?.contains('notification-dropdown-wrapper'))) {
         const notifDropdown = document.getElementById('notificationsDropdown');
         if (notifDropdown) {
             notifDropdown.classList.remove('show');
@@ -14284,8 +14431,8 @@ async function renderDepartments() {
         })).filter(group => group.roles.length);
         const searchText = `${department.name} ${roles.map(role => role.title).join(' ')}`.toLowerCase();
         const editAction = department.id
-            ? `editDepartment('${department.id}')`
-            : `showDepartmentCatalogModal('${department.name.replace(/'/g, "\\'")}')`;
+                ? 'editDepartment(this.dataset.departmentId)'
+                : 'showDepartmentCatalogModal(this.dataset.departmentName)';
         return `
             <article class="department-manager-card" data-department-card data-search="${escapeHTML(searchText)}" data-levels="${escapeHTML(grouped.map(group => group.level).join('|'))}">
                 <div class="department-manager-card-head">
@@ -14298,7 +14445,7 @@ async function renderDepartments() {
                         <p>${currentLang === 'ar' ? `${roles.length} مسمى وظيفي · ${employees.length} موظف` : `${roles.length} job titles · ${employees.length} employees`}</p>
                     </div>
                     <div class="department-manager-actions">
-                        <button class="btn btn-icon" aria-label="Edit department" title="Edit department" onclick="${editAction}"><i data-lucide="edit-3"></i></button>
+                        <button class="btn btn-icon" aria-label="Edit department" title="Edit department" data-department-id="${escapeHTML(String(department.id || ''))}" data-department-name="${escapeHTML(String(department.name || ''))}" onclick="${editAction}"><i data-lucide="edit-3"></i></button>
                         ${department.id ? `<button class="btn btn-icon department-delete-button" aria-label="Delete department" title="Delete department" onclick="deleteDepartment('${department.id}')"><i data-lucide="trash-2"></i></button>` : ''}
                     </div>
                 </div>
@@ -17855,13 +18002,10 @@ window.handleCreateDepartment = async (e) => {
 };
 
 // CRM Modals
-let crmClientBusinessCardPreviewUrl = '';
 let crmClientBusinessCardScanVersion = 0;
 
 function resetClientBusinessCardImport(clearRecognizedValues = true) {
     crmClientBusinessCardScanVersion += 1;
-    if (crmClientBusinessCardPreviewUrl) URL.revokeObjectURL(crmClientBusinessCardPreviewUrl);
-    crmClientBusinessCardPreviewUrl = '';
     const fileInput = document.getElementById('crmClientBusinessCardFile');
     const preview = document.getElementById('crmClientBusinessCardPreview');
     const image = document.getElementById('crmClientBusinessCardImage');
@@ -17910,9 +18054,14 @@ window.handleClientBusinessCardUpload = async function (file) {
     const preview = document.getElementById('crmClientBusinessCardPreview');
     const image = document.getElementById('crmClientBusinessCardImage');
     const submitButton = document.getElementById('crmClientSubmitBtn');
-    crmClientBusinessCardPreviewUrl = URL.createObjectURL(file);
-    if (image) image.src = crmClientBusinessCardPreviewUrl;
-    if (preview) preview.hidden = false;
+    const epoch = viewSessionEpoch;
+    if (image && preview && allowedType) {
+        compressProfileImage(file, 1024).then(jpeg => {
+            if (epoch !== viewSessionEpoch || scanVersion !== crmClientBusinessCardScanVersion) return;
+            image.src = jpeg;
+            preview.hidden = false;
+        }).catch(() => { /* Recognition and manual entry remain available. */ });
+    }
     if (submitButton) submitButton.disabled = true;
     setClientBusinessCardStatus('crm_business_card_scanning', 'working', 0);
 
@@ -18466,46 +18615,35 @@ async function initApp() {
         });
     };
 
-    // Check for existing session
-    const { data: { session } } = await db.getSession();
-
-    // Listen for session expiration or logout
+    // Listen before reading the session so a sign-out during startup wins.
+    const restoreEpoch = viewSessionEpoch;
     db.onAuthStateChange((event, session) => {
-        if (event === 'SIGNED_OUT' || !session) {
-            clearSessionViewState();
-            stopNotificationsRealtime();
-            stopTasksRealtime();
-            currentUser = null;
-            currentUserRole = null;
-            currentUserProfile = null;
-            viewHistory = [];
-            appHistoryInitialized = false;
-            document.querySelector('.sidebar').style.display = 'none';
-            document.querySelector('.topbar').style.display = 'none';
-            currentView = 'login';
-            renderView('login');
+        lastAuthUserId = event === 'SIGNED_OUT' ? null : session?.user?.id || null;
+        if (event === 'SIGNED_OUT' || (currentUser && currentUser.id !== lastAuthUserId)) {
+            // Never sign out a replacement user who authenticated in another tab.
+            void resetToLogin();
         }
     });
-
-    if (session && session.user) {
+    const { data: { session } } = await db.getSession();
+    if (restoreEpoch !== viewSessionEpoch) return;
+    if (session?.user?.id) {
+        if (lastAuthUserId && session.user.id !== lastAuthUserId) return resetToLogin();
         currentUser = session.user;
         const profileResult = db.getCurrentUserProfile
             ? await db.getCurrentUserProfile()
             : { profile: await db.getUserProfile(currentUser.id), error: null };
+        if (restoreEpoch !== viewSessionEpoch || currentUser?.id !== session.user.id) return;
         const profile = profileResult?.profile || null;
-        if (profileResult?.error || !profile) {
-            await db.logout();
-            currentUser = null;
-            currentUserProfile = null;
-            currentUserRole = null;
-            currentView = 'login';
-            await renderView('login');
-            return;
+        if (!acceptsSessionProfile(profileResult, session.user.id)) {
+            if (profileResult?.user?.id && profileResult.user.id !== session.user.id) return resetToLogin();
+            return window.handleLogout();
         }
         await syncLegacyLocalProfilePhoto(profile);
+        if (restoreEpoch !== viewSessionEpoch) return;
         currentUserProfile = profile;
         currentUserRole = isExecutiveAdminProfile(profile) ? 'ADMIN' : profile.role;
         await primeExecutiveEmployeeNameDirectory(profile);
+        if (restoreEpoch !== viewSessionEpoch) return;
         applyPreferredTheme(profile);
 
         updateTopbarProfile(profile);
@@ -18530,8 +18668,11 @@ async function initApp() {
         if (approvalsNav) approvalsNav.style.display = canUseApprovals ? 'flex' : 'none';
         
         await window.loadRolePermissions();
+        if (restoreEpoch !== viewSessionEpoch) return;
         await window.loadUserPermissions(currentUser.id);
+        if (restoreEpoch !== viewSessionEpoch) return;
         await window.updateSidebarVisibility();
+        if (restoreEpoch !== viewSessionEpoch) return;
 
         const restorableViews = new Set([
             'dashboard', 'time', 'leave', 'requests', 'archived',
@@ -18552,7 +18693,9 @@ async function initApp() {
         if (restoredNav && restoredNav.style.display === 'none') currentView = 'dashboard';
 
         await startNotificationsRealtime();
+        if (restoreEpoch !== viewSessionEpoch) return;
         await startTasksRealtime();
+        if (restoreEpoch !== viewSessionEpoch) return;
         subscribeToTranslations();
     } else {
         currentView = 'login';
@@ -18560,6 +18703,7 @@ async function initApp() {
 
     await renderView(currentView);
 
+    if (restoreEpoch !== viewSessionEpoch) return;
     if (currentUser && currentView !== 'login') {
         const startupParams = new URLSearchParams(window.location.search);
         const startupTaskId = startupParams.get('task');
@@ -18568,6 +18712,7 @@ async function initApp() {
         const startupProjectTodoId = startupParams.get('todo');
         if (startupProjectId && startupProjectTodoId) {
             setTimeout(async () => {
+                if (restoreEpoch !== viewSessionEpoch) return;
                 try {
                     await window.openProjectTodoNotification(startupProjectId, startupProjectTodoId, { navigate: false });
                 } catch (e) {
@@ -18576,6 +18721,7 @@ async function initApp() {
             }, 350);
         } else if (startupTaskId) {
             setTimeout(async () => {
+                if (restoreEpoch !== viewSessionEpoch) return;
                 try {
                     await window.openTaskNotification(startupTaskId);
                 } catch (e) {
@@ -18583,19 +18729,7 @@ async function initApp() {
                 }
             }, 350);
         } else if (startupRequestId) {
-            setTimeout(() => {
-                try {
-                    const row = document.getElementById(`request-row-${startupRequestId}`) || document.querySelector(`[data-request-id="${startupRequestId}"]`);
-                    if (row) {
-                        row.scrollIntoView({ behavior: 'smooth', block: 'center' });
-                        row.style.transition = 'background-color 0.5s ease';
-                        row.classList.add('request-row-highlight');
-                        setTimeout(() => { row.classList.remove('request-row-highlight'); }, 3500);
-                    }
-                } catch (e) {
-                    console.warn('Could not highlight request row from URL:', e);
-                }
-            }, 350);
+            focusNotificationRequest(startupRequestId);
         }
     }
 }
@@ -18656,62 +18790,95 @@ function renderRequestPipeline(request, approverNames = {}) {
     </div>`;
 }
 
+const requestsBeingDecided = new Set();
 window.handleRequestAction = async function (sourceTable, id, decision) {
-    if (!window.requireFeature('request_approval')) return;
-    let note = null;
-    if (decision === 'REJECTED') {
-        note = await window.showPromptModal(t('approval_rejection_reason_prompt'), t('ui_rejected'), { required: true });
-        if (note === null) return;
-        if (!note.trim()) return showToast(window.t('msg_toast_48') || 'A rejection reason is required.', 'warning');
-    }
-    const result = await db.decideRequestApproval(sourceTable, id, decision, note);
-    if (result.success) {
-        showToast(decision === 'APPROVED' ? 'Approval recorded and request moved to its next stage.' : 'Request rejected and employee notified.', 'success');
-        renderView('requests');
-    } else {
-        showToast(result.error?.message || 'Failed to update request approval.', 'danger');
+    const view = currentView;
+    const epoch = viewSessionEpoch;
+    const key = epoch + ':' + sourceTable + ':' + id;
+    const active = () => epoch === viewSessionEpoch && currentUser?.id && currentView === view &&
+        hasExplicitPageGrant(view) && canCurrentUserUseFeature('request_approval');
+    if (!['requests','leave','admin','approvals'].includes(view) || !['APPROVED','REJECTED'].includes(decision) ||
+        !active() || requestsBeingDecided.has(key)) return;
+    if (view === 'leave' && !leavePlanner.canDecide(sourceTable,id)) return;
+    requestsBeingDecided.add(key);
+    try {
+        let note = null;
+        if (decision === 'REJECTED') {
+            note = await window.showPromptModal(t('approval_rejection_reason_prompt'), t('ui_rejected'), { required: true });
+            if (note === null || !active()) return;
+            note = note.trim();
+            if (!note) return showToast(t('msg_toast_48'), 'warning');
+        }
+        const result = await db.decideRequestApproval(sourceTable, id, decision, note);
+        if (!active()) return;
+        if (!result.success) return showToast(result.error?.message || peopleLabel('Decision could not be saved.', 'تعذر حفظ القرار.'), 'danger');
+        showToast(decision === 'APPROVED' ? peopleLabel('Approval recorded.', 'تم تسجيل الموافقة.') : peopleLabel('Request rejected.', 'تم رفض الطلب.'), 'success');
+        await renderView(view,true);
+    } catch {
+        if (active()) showToast(peopleLabel('Unable to confirm the decision. Refresh and try again.', 'تعذر تأكيد القرار. حدّث الصفحة وحاول مجددًا.'), 'danger');
+    } finally {
+        requestsBeingDecided.delete(key);
     }
 };
 
 async function renderMyRequestStatuses() {
+    const epoch = viewSessionEpoch;
     const requests = await db.fetchMyRequestStatuses();
-    const rows = requests.map(request => {
-        const normalizedStatus = String(request.request_status || 'PENDING').toUpperCase().replace('_ARCHIVED', '');
-        const badgeClass = normalizedStatus === 'APPROVED' ? 'success' : (normalizedStatus === 'REJECTED' ? 'danger' : 'warning');
-        const stageLabel = normalizedStatus === 'APPROVED' ? 'Completed' : normalizedStatus === 'REJECTED' ? 'Rejected' : (REQUEST_STAGE_LABELS[request.current_stage] || 'Awaiting approval');
-        const requestDate = new Date(request.created_at).toISOString().slice(0, 10);
-        const reqRowId = request.request_id || request.id || '';
-        const canWithdraw = normalizedStatus === 'PENDING' && Boolean(request.source_table && reqRowId);
-        return `<tr class="my-request-status-row" id="request-row-${reqRowId}" data-request-id="${reqRowId}" data-request-date="${requestDate}">
-            <td>${new Date(request.created_at).toLocaleDateString()}</td>
-            <td>${escapeHTML(request.submitter_name || window.currentUser?.full_name || 'Me')}</td>
-            <td><strong>${escapeHTML(request.request_type || 'Employee Request')}</strong><br><small>${escapeHTML(request.request_details || '')}</small></td>
-            <td><span class="status-badge ${badgeClass}">${escapeHTML(normalizedStatus)}</span></td>
-            <td><div class="my-request-current-stage"><strong>${escapeHTML(stageLabel)}</strong>${normalizedStatus === 'PENDING' ? `<small>${escapeHTML(request.current_approver_name || 'Management')}</small>` : ''}</div></td>
-            <td>${request.rejection_reason ? escapeHTML(request.rejection_reason) : '—'}</td>
-            <td>${canWithdraw ? `<button class="btn btn-icon request-delete-button" type="button" title="${escapeHTML(t('req_withdraw') || 'Withdraw request')}" aria-label="${escapeHTML(t('req_withdraw') || 'Withdraw request')}" onclick="handleDeleteEmployeeRequest('${escapeHTML(request.source_table)}', '${escapeHTML(reqRowId)}', '', true)"><i data-lucide="trash-2"></i></button>` : '—'}</td>
-        </tr>`;
+    if (epoch !== viewSessionEpoch || currentView !== 'requests') return '';
+    const l = peopleLabel;
+    if (!Array.isArray(requests)) return `<div role="alert" class="card lv-empty">${l('Requests unavailable.','تعذر تحميل الطلبات.')}
+        <button class="btn btn-secondary" onclick="renderView('requests',true)">${l('Try again','إعادة المحاولة')}</button></div>`;
+    const editable = canCurrentUserUseFeature('request_edit');
+    const ordered = [...requests].sort((a,b)=>Number(leavePlanner.status(b.request_status)==='pending')-
+        Number(leavePlanner.status(a.request_status)==='pending') || Date.parse(b.created_at)-Date.parse(a.created_at));
+    const rows = ordered.map(request => {
+        const state = leavePlanner.status(request.request_status);
+        const normalizedStatus = state.toUpperCase();
+        const stageLabel = state === 'pending' ? leavePlanner.stageName(request.current_stage) :
+            state === 'other' ? normalizeEmployeeRequestStatus(request.request_status || '—') : leavePlanner.statusName(state);
+        const requestDate = Number.isFinite(Date.parse(request.created_at)) ? getRiyadhDateISO(new Date(request.created_at)) : '';
+        const reqRowId = String(request.request_id || request.id || '');
+        const canWithdraw = normalizedStatus === 'PENDING' && editable && /^[a-zA-Z0-9_-]+$/.test(reqRowId) &&
+            ['leave_requests','requests','document_requests','expenses'].includes(request.source_table);
+        return `<article class="my-request-status-row lv-entry" id="request-row-${escapeHTML(reqRowId)}" data-request-id="${escapeHTML(reqRowId)}" data-request-date="${requestDate}" data-state="${state}">
+            <div><small>${leavePlanner.pretty(requestDate)} · ${escapeHTML(request.submitter_name || l('Me','أنا'))}</small>
+            <h3>${escapeHTML(leavePlanner.requestText(request.request_type || t('ui_request')))}</h3>
+            <p>${escapeHTML(leavePlanner.requestText(request.request_details))}</p></div>
+            <div><span class="lv-status" data-state="${state}">${escapeHTML(leavePlanner.statusName(state))}</span>
+            ${state === 'pending' ? `<p>${escapeHTML(stageLabel)} · ${escapeHTML(request.current_approver_name || l('Management','الإدارة'))}</p>` : ''}
+            ${state === 'other' ? `<p>${escapeHTML(stageLabel)}</p>` : ''}
+            ${request.rejection_reason ? `<p>${l('Reason','السبب')} · ${escapeHTML(request.rejection_reason)}</p>` : ''}</div>
+            ${canWithdraw ? `<button class="btn btn-secondary request-delete-button" type="button" onclick="handleDeleteEmployeeRequest('${escapeHTML(request.source_table)}', '${escapeHTML(reqRowId)}', '', true)">${t('req_withdraw')}</button>` : ''}
+        </article>`;
     }).join('');
-
-    return `<div class="page-header fade-in-up">
-        <div><h1 class="page-title">${t('ui_my_requests')}</h1><p class="page-subtitle">${t('ui_track_request_status')}</p></div>
-        <button type="button" class="btn-primary" onclick="showNewRequestModal()"><i data-lucide="plus"></i> ${t('leave_new_req')}</button>
-    </div>
-    <div class="card fade-in-up" style="margin-bottom:1rem"><div class="form-group" style="max-width:320px;margin:0">
-        <label class="form-label" for="myRequestStatusDate">${t('ui_search_by_date')}</label>
-        <input type="date" id="myRequestStatusDate" class="form-control" onchange="filterMyRequestStatuses()">
-    </div></div>
-    <div class="card fade-in-up"><div class="table-responsive"><table class="data-table">
-        <thead><tr><th>${t('date')}</th><th>${t('ui_submitter') || 'Submitter'}</th><th>${t('ui_request')}</th><th>${t('status')}</th><th>${t('ui_approval_stage')}</th><th>${t('ui_rejection_reason')}</th><th>${t('ui_actions')}</th></tr></thead>
-        <tbody>${rows || `<tr><td colspan="7" style="text-align:center;padding:2rem;color:var(--color-text-secondary)">${t('ui_no_submitted_requests')}</td></tr>`}</tbody>
-    </table></div></div>`;
+    const pending = ordered.filter(r=>leavePlanner.status(r.request_status)==='pending').length;
+    return `<section id="myRequests">
+        <header class="lv-heading"><div><h1 class="page-title">${t('ui_my_requests')}</h1>
+        <p class="page-subtitle">${l(`${pending} pending out of ${ordered.length} requests`,`${pending} قيد الانتظار من أصل ${ordered.length} طلب`)}</p></div>
+        <div class="lv-actions">${hasExplicitPageGrant('leave') ? `<button class="btn btn-secondary" onclick="renderView('leave')"><i data-lucide="calendar-days"></i>${t('nav_leave')}</button>` : ''}
+        ${editable ? `<button type="button" class="btn btn-primary" onclick="showNewRequestModal(true)"><i data-lucide="plus"></i>${l('New request','طلب جديد')}</button>` : ''}</div></header>
+        <section class="card"><form class="lv-filters" onsubmit="event.preventDefault()" oninput="filterMyRequestStatuses()">
+            <input type="search" class="form-control" id="myRequestSearch" aria-label="${l('Search requests','بحث في الطلبات')}" placeholder="${l('Search requests','بحث في الطلبات')}">
+            <select class="form-control" id="myRequestState" aria-label="${t('status')}"><option value="">${l('All statuses','كل الحالات')}</option>
+                ${['pending','approved','rejected','other'].map(s=>`<option value="${s}">${leavePlanner.statusName(s)}</option>`).join('')}</select>
+            <input type="date" id="myRequestStatusDate" class="form-control" aria-label="${t('ui_search_by_date')}" onchange="filterMyRequestStatuses()">
+            <button class="btn btn-secondary" type="button" onclick="this.form.reset();filterMyRequestStatuses()">${l('Reset','إعادة ضبط')}</button>
+        </form>${rows}
+        <p class="lv-empty" role="status" ${rows ? 'hidden' : ''}>${rows ? l('No matching requests.','لا توجد طلبات مطابقة.') : t('ui_no_submitted_requests')}</p>
+        </section></section>`;
 }
 
 window.filterMyRequestStatuses = function () {
-    const selectedDate = document.getElementById('myRequestStatusDate')?.value || '';
-    document.querySelectorAll('.my-request-status-row').forEach(row => {
-        row.hidden = Boolean(selectedDate && row.dataset.requestDate !== selectedDate);
+    const root = document.getElementById('myRequests');
+    if (!root) return;
+    const date = root.querySelector('#myRequestStatusDate').value;
+    const state = root.querySelector('#myRequestState').value;
+    const query = directorySearchKey(root.querySelector('#myRequestSearch').value);
+    root.querySelectorAll('.my-request-status-row').forEach(row => {
+        row.hidden = (date && row.dataset.requestDate !== date) || (state && row.dataset.state !== state) ||
+            !directorySearchKey(row.textContent).includes(query);
     });
+    root.querySelector('.lv-empty').hidden = !!root.querySelector('.my-request-status-row:not([hidden])');
 };
 
 // Unified Requests Page
@@ -18773,6 +18940,7 @@ function compareEmployeeRequestStatusPriority(leftStatus, rightStatus) {
 }
 
 async function renderEmployeeRequestsWithApprovalHistory() {
+    const epoch = viewSessionEpoch;
     const normalizedRole = String(currentUserRole || '').toUpperCase();
     // Reuse the application's canonical role check so executive/system-admin
     // aliases also receive the request management actions in this table.
@@ -18784,6 +18952,7 @@ async function renderEmployeeRequestsWithApprovalHistory() {
         db.fetchAllProfiles(),
         db.fetchRequestDirectory()
     ]);
+    if (epoch !== viewSessionEpoch || currentView !== 'requests') return '';
     const currentProfile = allProfiles.find(profile => profile.id === currentUser?.id) || currentUser || {};
     let visibleEmployeeIds = null;
     if (!isAdmin) {
@@ -18800,6 +18969,7 @@ async function renderEmployeeRequestsWithApprovalHistory() {
         db.fetchGenericRequests(visibleEmployeeIds),
         db.fetchRequestApprovalWorkflows()
     ]);
+    if (epoch !== viewSessionEpoch || currentView !== 'requests') return '';
     const workflowMap = new Map(workflows.map(workflow => [`${workflow.source_table}:${workflow.source_id}`, workflow]));
     const canApproveAny = isAdmin || workflows.some(workflow => workflow.status === 'PENDING' && workflow.steps?.some(step => step.step_order === workflow.current_step && step.approver_id === currentUser?.id));
     const showApprovalColumns = isManagerOrAdmin || canApproveAny;
@@ -18910,7 +19080,8 @@ async function renderEmployeeRequestsWithApprovalHistory() {
         const isLeaveRequest = r.type === 'Leave' || r.source_table === 'leave_requests';
         const requestTypeLabel = isLeaveRequest ? (t('req_type_leave') || 'Leave Request') : r.type;
         const currentStep = r.workflow?.steps?.find(step => step.step_order === r.workflow.current_step);
-        const canApprove = r.workflow?.status === 'PENDING' && (isAdmin || currentStep?.approver_id === currentUser?.id);
+        const canApprove = canCurrentUserUseFeature('request_approval') && r.workflow?.status === 'PENDING' &&
+            !r.workflow.archived_at && currentStep?.status === 'PENDING' && (isAdmin || currentStep?.approver_id === currentUser?.id);
         const canReturnToApproval = isAdmin && isLeaveRequest && r.workflow && String(r.workflow.status || r.status).toUpperCase() !== 'PENDING';
         const ownerCanWithdraw = r.employee_id === currentUser?.id && String(r.status || '').toUpperCase().startsWith('PENDING');
         const returnToApprovalButton = canReturnToApproval
@@ -18941,8 +19112,12 @@ async function renderEmployeeRequestsWithApprovalHistory() {
         }
 
         const leaveDates = `${r.raw?.start_date ? escapeHTML(formatRequestCalendarDate(r.raw.start_date)) : ''}${r.raw?.end_date ? ` – ${escapeHTML(formatRequestCalendarDate(r.raw.end_date))}` : ''}`;
+        const leaveDays = leavePlanner.days(r.raw?.start_date,r.raw?.end_date) || Number(r.raw?.number_of_days);
+        const leaveDuration = r.raw?.short_leave_duration_minutes
+            ? `${Number(r.raw.short_leave_duration_minutes)} ${peopleLabel('min','دقيقة')}`
+            : leaveDays ? `${leaveDays} ${t('days')}` : '';
         const datesDisplay = isLeaveRequest
-            ? `${leaveDates || '—'}${r.raw?.number_of_days ? `<small>${escapeHTML(String(r.raw.number_of_days))} ${escapeHTML(t('days') || 'days')}</small>` : ''}`
+            ? `${leaveDates || '—'}${leaveDuration ? `<small>${escapeHTML(leaveDuration)}</small>` : ''}`
             : escapeHTML(r.details || '—');
         const approval = getRequestFinalApproval(r.workflow, r.status, profileRecords);
         const historyButton = `<button class="btn btn-secondary request-history-button" type="button" onclick="openRequestApprovalHistory('${r.source_table}','${r.id}')">${escapeHTML(t('request_approval_history') || 'View approval history')}</button>`;
@@ -18971,6 +19146,7 @@ async function renderEmployeeRequestsWithApprovalHistory() {
                 <p class="page-subtitle">${t('req_sub')}</p>
             </div>
             ${isAdmin ? `<button type="button" class="btn-primary" data-testid="admin-new-employee-request" onclick="showNewRequestModal(true)"><i data-lucide="file-signature"></i> ${t('leave_new_req') || t('ui_new_request') || 'New Request'}</button>` : ''}
+            ${!isAdmin && canCurrentUserUseFeature('request_edit') ? `<button type="button" class="btn btn-primary" onclick="showNewRequestModal(true)"><i data-lucide="plus"></i>${peopleLabel('My new request','طلب شخصي جديد')}</button>` : ''}
         </div>
         
         <div class="dashboard-grid fade-in-up" style="margin-bottom: 2rem;">
@@ -19105,15 +19281,12 @@ window.syncEmployeeRequestEditDays = function () {
     const start = document.getElementById('employeeRequestEditStart')?.value;
     const end = document.getElementById('employeeRequestEditEnd')?.value;
     const days = document.getElementById('employeeRequestEditDays');
-    if (!start || !end || !days) return;
-    const startDate = new Date(`${start}T00:00:00`);
-    const endDate = new Date(`${end}T00:00:00`);
-    if (endDate >= startDate) days.value = Math.floor((endDate - startDate) / 86400000) + 1;
+    if (days) days.value = leavePlanner.days(start,end) || '';
 };
 
 window.handleEmployeeRequestEditSubmit = async function (event) {
-    if (!window.requireFeature('request_edit')) return;
     event.preventDefault();
+    if (!window.requireFeature('request_edit') || !isAdminRole(currentUserRole)) return;
     const modal = document.getElementById('employeeRequestEditModal');
     if (!modal) return;
     const sourceTable = modal.dataset.sourceTable;
@@ -19128,7 +19301,7 @@ window.handleEmployeeRequestEditSubmit = async function (event) {
         patch.leave_type = document.getElementById('employeeRequestEditLeaveType').value;
         patch.start_date = startDate;
         patch.end_date = endDate;
-        patch.number_of_days = document.getElementById('employeeRequestEditDays').value;
+        patch.number_of_days = /^leave\s*request$/i.test(requestType) ? leavePlanner.days(startDate,endDate) : null;
         patch.loan_amount = document.getElementById('employeeRequestEditAmount').value;
     } else if (sourceTable === 'leave_requests') {
         const startDate = document.getElementById('employeeRequestEditStart').value;
@@ -19154,6 +19327,8 @@ window.handleEmployeeRequestEditSubmit = async function (event) {
 
 window.handleDeleteEmployeeRequest = function (sourceTable, requestId, requestType, withdrawal = false) {
     if (!window.requireFeature('request_edit')) return;
+    const epoch = viewSessionEpoch;
+    const view = currentView;
     const isAdministrator = isTaskAdmin() || isExecutiveAdminProfile();
     if (!isAdministrator && !withdrawal) {
         showToast(t('req_delete_admin_only') || 'Only administrators can delete employee requests.', 'warning');
@@ -19165,10 +19340,12 @@ window.handleDeleteEmployeeRequest = function (sourceTable, requestId, requestTy
         : (t('req_delete_confirm') || 'Delete this {type}? This removes its approval history and cannot be undone.');
     const message = messageTemplate.replace('{type}', requestType || (t('ui_employee_request') || 'employee request'));
     window.showConfirmModal(title, message, async () => {
+        if (epoch !== viewSessionEpoch || currentView !== view || !canCurrentUserUseFeature('request_edit')) return;
         const result = await db.deleteEmployeeRequest(sourceTable, requestId);
+        if (epoch !== viewSessionEpoch || currentView !== view) return;
         if (result.success) {
             showToast(withdrawal ? (t('req_withdrawn_success') || 'Request withdrawn.') : (t('req_deleted_success') || 'Employee request deleted.'), 'success');
-            if (currentView === 'requests') renderView('requests');
+            if (currentView === 'requests') renderView('requests',true);
         } else {
             showToast(result.error?.message || (withdrawal ? (t('req_withdraw_failed') || 'The request can no longer be withdrawn.') : (t('req_delete_failed') || 'Unable to delete the employee request.')), 'danger');
         }
@@ -19975,9 +20152,9 @@ function projectTodoList(todos, project, canManage) {
         const isOverdue = !isDone && !Number.isNaN(dueDate.getTime()) && dueDate < new Date();
         const toggleLabel = isDone ? projectText('reopen') : projectText('complete');
         return `<article class="project-todo-item ${isDone ? 'is-complete' : ''} ${isOverdue ? 'is-overdue' : ''}">
-            <button class="project-todo-check" type="button" ${canToggle ? `onclick="toggleProjectTodo('${project.id}','${todo.id}',${isDone ? 'false' : 'true'})"` : 'disabled'} aria-label="${escapeHTML(toggleLabel)}"><i data-lucide="${isDone ? 'circle-check-big' : 'circle'}"></i></button>
+            <button class="project-todo-check" type="button" ${canToggle ? `data-project="${escapeHTML(String(project.id))}" data-todo="${escapeHTML(String(todo.id))}" onclick="toggleProjectTodo(this.dataset.project,this.dataset.todo,${isDone ? 'false' : 'true'})"` : 'disabled'} aria-label="${escapeHTML(toggleLabel)}"><i data-lucide="${isDone ? 'circle-check-big' : 'circle'}"></i></button>
             <div class="project-todo-copy"><strong>${escapeHTML(todo.title || '')}</strong><div><span><i data-lucide="users-round"></i>${escapeHTML(assigneeNames)}</span><time><i data-lucide="calendar-clock"></i>${projectDateTime(todo.due_at)}</time></div></div>
-            <div class="project-todo-actions">${canToggle ? `<button class="btn btn-secondary btn-sm" type="button" onclick="toggleProjectTodo('${project.id}','${todo.id}',${isDone ? 'false' : 'true'})">${toggleLabel}</button>` : ''}${canManage ? `<button class="btn btn-icon project-todo-delete" type="button" onclick="deleteProjectTodo('${project.id}','${todo.id}')" title="${projectText('remove')}" aria-label="${projectText('remove')}"><i data-lucide="trash-2"></i></button>` : ''}</div>
+            <div class="project-todo-actions">${canToggle ? `<button class="btn btn-secondary btn-sm" type="button" data-project="${escapeHTML(String(project.id))}" data-todo="${escapeHTML(String(todo.id))}" onclick="toggleProjectTodo(this.dataset.project,this.dataset.todo,${isDone ? 'false' : 'true'})">${escapeHTML(toggleLabel)}</button>` : ''}${canManage ? `<button class="btn btn-icon project-todo-delete" type="button" data-project="${escapeHTML(String(project.id))}" data-todo="${escapeHTML(String(todo.id))}" onclick="deleteProjectTodo(this.dataset.project,this.dataset.todo)" title="${projectText('remove')}" aria-label="${projectText('remove')}"><i data-lucide="trash-2"></i></button>` : ''}</div>
         </article>`;
     }).join('');
 }
@@ -20003,16 +20180,20 @@ function projectAttachmentList(attachments, canManage) {
 }
 
 async function fetchAssignedProjectTodoContext(projectId, todoId = null) {
+    const epoch = viewSessionEpoch;
     const cached = window.assignedProjectTodoContext;
     if (cached?.projectId === projectId && (!todoId || cached?.todoId === todoId) && cached?.items?.length) return cached;
     const result = await db.fetchAssignedProjectTodoContext(projectId, todoId);
+    if (epoch !== viewSessionEpoch) return null;
     const context = result.success ? { projectId, todoId, items: result.data } : null;
     window.assignedProjectTodoContext = context;
     return context;
 }
 
 async function openAssignedProjectTodoDetail(projectId, todoId = null) {
+    const epoch = viewSessionEpoch;
     const context = await fetchAssignedProjectTodoContext(projectId, todoId);
+    if (epoch !== viewSessionEpoch) return false;
     if (!context?.items?.length) {
         showToast(projectText('todoUnavailable'), 'warning');
         return false;
@@ -20021,7 +20202,8 @@ async function openAssignedProjectTodoDetail(projectId, todoId = null) {
     const profileDirectory = new Map((window.projectManagerProfiles || []).map(profile => [profile.id, profile]));
     if (currentUserProfile?.id) profileDirectory.set(currentUserProfile.id, currentUserProfile);
     window.projectManagerProfiles = [...profileDirectory.values()];
-    const project = { id: projectId, project_name: context.items[0].project_name };
+    if (context.items.some(item => String(item.project_id) !== String(projectId))) return false;
+    const project = { id: context.items[0].project_id, project_name: context.items[0].project_name };
     const todos = context.items.map(item => ({
         id: item.todo_id,
         project_id: item.project_id,
@@ -20050,9 +20232,12 @@ async function openAssignedProjectTodoDetail(projectId, todoId = null) {
 
 window.openProjectTodoNotification = async function (projectId, todoId, options = {}) {
     if (!projectId || !todoId) return false;
+    const epoch=viewSessionEpoch;
+    if (!currentUser?.id||!hasExplicitPageGrant('projects')) return false;
     let project = window.projectCache?.[projectId];
     if (!project) {
         const projects = await db.fetchProjects();
+        if (epoch!==viewSessionEpoch) return false;
         project = projects.find(item => String(item.id) === String(projectId));
         if (project) window.projectCache = { ...(window.projectCache || {}), [project.id]: project };
     }
@@ -20063,6 +20248,7 @@ window.openProjectTodoNotification = async function (projectId, todoId, options 
     }
 
     if (options.navigate !== false) {
+        if (epoch!==viewSessionEpoch || !hasExplicitPageGrant('projects')) return false;
         const targetUrl = new URL(window.location.href);
         targetUrl.searchParams.set('view', 'projects');
         targetUrl.searchParams.set('project', projectId);
@@ -20074,11 +20260,13 @@ window.openProjectTodoNotification = async function (projectId, todoId, options 
         await renderView('projects', true);
     }
 
+    if (epoch!==viewSessionEpoch || currentView!=='projects') return false;
     return hasFullAccess ? window.openProjectDetail(projectId) : openAssignedProjectTodoDetail(projectId, todoId);
 };
 
 window.openProjectDetail = async function (id) {
-    if (!id) return false;
+    if (typeof id !== 'string' || !/^[A-Za-z0-9_-]+$/.test(id)) return false;
+    const epoch = viewSessionEpoch;
     const preAuthorized = window.preAuthorizedProjectDetail;
     const usePreAuthorized = preAuthorized?.userId === currentUser?.id
         && preAuthorized?.projectId === String(id)
@@ -20087,6 +20275,7 @@ window.openProjectDetail = async function (id) {
     const detailResult = usePreAuthorized
         ? { success: true, data: preAuthorized.data }
         : await db.fetchProjectDetails(id);
+    if (epoch !== viewSessionEpoch) return false;
     if (!detailResult?.success || !detailResult.data?.project || String(detailResult.data.project.id) !== String(id)) {
         // Preserve the existing To-Do-only path for assignees who are not
         // Project members. That helper performs its own secure assignment
@@ -20105,6 +20294,7 @@ window.openProjectDetail = async function (id) {
         canCurrentUserUseCRM(),
         db.fetchProjectOperationalSummary(id)
     ]);
+    if (epoch !== viewSessionEpoch || window.activeProjectDetailId !== id) return false;
     const operationalSummary = operationalSummaryResult?.success && hasProjectOperationalSummary(operationalSummaryResult.data)
         ? operationalSummaryResult.data
         : null;
@@ -20230,7 +20420,8 @@ async function renderApprovals() {
         const step = workflow.steps?.find(item => item.step_order === workflow.current_step);
         const employee = userMap.get(workflow.employee_id);
         const source = sourceMap.get(`${workflow.source_table}:${workflow.source_id}`);
-        const canDecide = isAdmin || step?.approver_id === currentUser?.id;
+        const canDecide = canCurrentUserUseFeature('request_approval') && !workflow.archived_at &&
+            step?.status === 'PENDING' && (isAdmin || step.approver_id === currentUser?.id);
 
         let detailsString = (source ?? { details: 'Unknown Request' }).details;
         if (workflow.type === 'MANUAL' && /^loan/i.test(workflow.manual_type || '')) {
@@ -20281,17 +20472,8 @@ window.setApprovalsTab = function (tab) {
     });
 };
 
-window.handleApprovalRequestDecision = async function (sourceTable, sourceId, decision) {
-    let note = null;
-    if (decision === 'REJECTED') {
-        note = await window.showPromptModal(t('approval_rejection_reason_prompt'), t('ui_rejected'), { required: true });
-        if (note === null || !note.trim()) return;
-    }
-    const result = await db.decideRequestApproval(sourceTable, sourceId, decision, note);
-    if (!result.success) return showToast(result.error?.message || 'Unable to record this approval.', 'danger');
-    showToast(decision === 'APPROVED' ? 'Request approved and moved to its next stage.' : 'Request rejected and employee notified.', 'success');
-    renderView('approvals');
-};
+window.handleApprovalRequestDecision = (sourceTable, sourceId, decision) =>
+    window.handleRequestAction(sourceTable, sourceId, decision);
 
 window.handleCrmDesignAdminApproveAll = async function (dealId, taskId) {
     if (!isTaskAdmin()) {
@@ -20399,9 +20581,12 @@ window.handleApprovalAction = async function (taskId, newStatus) {
 
 // Global Esc Key Handler for Modals and Popups
 document.addEventListener('keydown', function (event) {
-    if (event.key === 'Escape') {
-        window.toggleHeaderSearch?.(false);
+    if (event.key === 'Escape' && !event.isComposing) {
         const activeModals = document.querySelectorAll('.modal.active, .modal.show, .popup.active, .slide-panel.active');
+        if (pageFilterBar && !pageFilterBar.hidden && !activeModals.length) {
+            window.toggleHeaderSearch(false);
+            return;
+        }
         activeModals.forEach(modal => {
             modal.classList.remove('active');
             modal.classList.remove('show');
@@ -20409,45 +20594,66 @@ document.addEventListener('keydown', function (event) {
     }
 });
 
-// Global Search Logic
-const searchInput = document.querySelector('#headerSearchInput, .search-input');
-window.toggleHeaderSearch = function (open) {
-    const modal = document.getElementById('headerSearchModal');
-    const input = document.getElementById('headerSearchInput');
-    if (!modal) return;
-    modal.hidden = !open;
-    if (open) setTimeout(() => input?.focus(), 0);
-};
-if (searchInput) {
-    searchInput.addEventListener('input', function (e) {
-        const query = e.target.value.toLowerCase().trim();
-        const mainContainer = document.getElementById('viewContainer');
-        if (!mainContainer) return;
-
-        // Find elements to filter: table rows, cards
-        const filterableElements = mainContainer.querySelectorAll('table.data-table tbody tr, .card, .task-card, .list-group-item, .project-card, .client-card');
-
-        filterableElements.forEach(el => {
-            // Ignore empty table rows or special rows
-            if (el.tagName === 'TR' && el.cells.length === 1 && el.cells[0].colSpan > 1) return;
-
-            if (!query) {
-                el.style.display = '';
-            } else {
-                const text = el.textContent.toLowerCase();
-                el.style.display = text.includes(query) ? '' : 'none';
-            }
-        });
-    });
-
-    // Shortcut Cmd/Ctrl + K
-    document.addEventListener('keydown', function (event) {
-        if ((event.metaKey || event.ctrlKey) && event.key === 'k') {
-            event.preventDefault();
-            window.toggleHeaderSearch(true);
-        }
+// A page filter is temporary. Never overwrite display styles owned by a view.
+const pageFilterSelector = 'table.data-table tbody tr, .card, .task-card, .list-group-item, .project-card, .client-card';
+function getPageFilterItems() {
+    const root = document.getElementById('viewContainer');
+    if (root?.querySelector('.people-directory, #attendanceWorkspace, #leaveWorkspace, #payrollWorkspace, #docCenter, #performanceCenter, #recruitmentDesk, .lv-report, #myRequests, #notificationCenter')) return [];
+    return [...(root?.querySelectorAll(pageFilterSelector) || [])].filter(item => {
+        if (item.tagName === 'TR' && item.cells.length === 1 && item.cells[0].colSpan > 1) return false;
+        return !item.querySelector(pageFilterSelector) && item.getClientRects().length > 0;
     });
 }
+
+const pageFilterBar = document.getElementById('headerSearchModal');
+const pageFilterInput = document.getElementById('headerSearchInput');
+const pageFilterCount = document.getElementById('headerSearchCount');
+function resetPageFilter() {
+    document.querySelectorAll('#viewContainer .page-filter-excluded').forEach(item => item.classList.remove('page-filter-excluded'));
+    pageFilterCount.textContent = '';
+}
+
+function applyPageFilter() {
+    resetPageFilter();
+    const query = normalizeSearchText(pageFilterInput.value);
+    if (!query) return;
+    const items = getPageFilterItems();
+    const excluded = items.filter(item => !normalizeSearchText(item.innerText).includes(query));
+    excluded.forEach(item => item.classList.add('page-filter-excluded'));
+    const count = items.length - excluded.length;
+    pageFilterCount.textContent = currentLang === 'ar' ? `${count} من ${items.length}` : `${count} of ${items.length}`;
+}
+
+window.toggleHeaderSearch = function (open, query = '') {
+    if (!pageFilterBar || !pageFilterInput || (!open && pageFilterBar.hidden)) return;
+    if (open && (!currentUser?.id || currentView === 'login')) return;
+    pageFilterBar.hidden = !open;
+    pageFilterInput.value = open ? query : '';
+    if (!open) {
+        resetPageFilter();
+        if (currentUser && currentView !== 'login') document.getElementById('appNavigationToggle')?.focus();
+        return;
+    }
+    const label = currentLang === 'ar' ? 'تصفية هذه الصفحة' : 'Filter this page';
+    pageFilterInput.placeholder = label;
+    pageFilterInput.setAttribute('aria-label', label);
+    pageFilterBar.querySelector('button').setAttribute('aria-label', currentLang === 'ar' ? 'إلغاء التصفية' : 'Close filter');
+    applyPageFilter();
+    pageFilterInput.focus();
+};
+pageFilterInput?.addEventListener('input', applyPageFilter);
+
+document.addEventListener('keydown', event => {
+    if (event.defaultPrevented || event.isComposing || event.altKey || event.shiftKey ||
+        !(event.metaKey || event.ctrlKey) || (event.code !== 'KeyK' && event.key.toLowerCase() !== 'k')) return;
+    if (!currentUser?.id || currentView === 'login' ||
+        document.querySelector('.modal.active, .modal.show, dialog[open], .side-panel.active, .slide-panel.active, .my-day-modal-backdrop.is-open')) return;
+    event.preventDefault();
+    if (event.repeat) return;
+    window.toggleHeaderSearch(false);
+    const opener = document.activeElement === document.body ? document.getElementById('appNavigationToggle') : document.activeElement;
+    window.openMobileNavigation(opener, true);
+});
 
 // Close modals when clicking on the backdrop
 document.addEventListener('click', function (e) {

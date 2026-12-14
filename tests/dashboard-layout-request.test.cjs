@@ -52,14 +52,15 @@ const adminControlStart = dashboard.indexOf('ui02-admin-control-section');
 const snapshotStart = dashboard.indexOf('ui02-dashboard-snapshot-section');
 assert.ok(adminControlStart >= 0 && adminControlStart < dashboard.indexOf('ui02-expiry-card') && dashboard.indexOf('ui02-quick-actions') < snapshotStart, 'Documents Health and Work Shortcuts are grouped under Admin Control before the main dashboard rows');
 assert.match(dashboard, /currentUserRole === 'ADMIN' \? `\s*<section class="card ui02-admin-banner/, 'Admin Control banner remains restricted to administrators');
-assert.match(dashboard, /currentUserRole !== 'ADMIN'[\s\S]*eq\('employee_id', currentUser.id\)/, 'Document visibility remains scoped to the signed-in employee outside Admin');
-assert.match(dashboard, /canViewEmployeesRadar\(\) \? `<button[\s\S]*currentUserRole === 'ADMIN' \? `<button/, 'Work Shortcut role gates remain in place');
+assert.match(dashboard, /const userId = currentUser\?\.id[\s\S]*currentUserRole !== 'ADMIN'[\s\S]*eq\('employee_id', userId\)/, 'Document visibility remains scoped to the signed-in employee outside Admin');
+assert.match(dashboard, /canOpenEmployeeDirectory = hasExplicitPageGrant\('employees'\)/);
+assert.match(dashboard, /canOpenEmployeeDirectory && \['employees'[\s\S]*currentUserRole === 'ADMIN' && \['announce'/, 'Directory and announcement actions use their own access gates');
 const radarSectionStart = dashboard.indexOf('ui02-employees-radar-section');
 const newsSectionStart = dashboard.indexOf('ui02-dashboard-news', radarSectionStart);
 const radarSection = dashboard.slice(radarSectionStart, newsSectionStart);
 assert.ok(radarSectionStart >= 0 && newsSectionStart > radarSectionStart, 'Employees Radar section encloses its follow-up row');
 assert.ok(radarSection.indexOf('ui02-radar-primary') < radarSection.indexOf('ui02-radar-followup-row'), 'Employees Radar appears above the follow-up row');
-assert.ok(radarSection.indexOf('dashboardWorkFocusHTML') < radarSection.indexOf('lastLoginWidgetHTML'), 'Work Focus and Last Login are paired below Radar');
+assert.match(radarSection, /ui02-radar-followup-row[\s\S]*ui02-dashboard-work-focus-slot[\s\S]*ui02-dashboard-last-login-slot/, 'Work Focus and Last Login are paired below Radar');
 assert.equal((dashboard.match(/class="card ui02-operating-overview ui02-dashboard-work-focus"/g) || []).length, 1, 'Work Focus markup is defined once and rendered through its shared template');
 assert.match(app, /const dashboardWorkFocusHTML = `[\s\S]*?ui02-dashboard-work-focus/, 'Work Focus keeps its existing task and navigation content');
 

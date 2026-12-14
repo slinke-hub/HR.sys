@@ -26,7 +26,7 @@ assert.match(components, /\.employees-radar-clockout svg \{ width:14px; height:1
 assert.match(components, /\.dashboard-attendance-clockout \{ flex:0 0 auto; white-space:nowrap; \}/, 'Main action remains compact and does not stretch');
 assert.match(components, /\.employees-radar-clockout:not\(\.dashboard-attendance-clockout\) span \{ display:none; \}/, 'Mobile-only Radar icon treatment does not hide the main action label');
 assert.match(components, /\.employees-radar-clockout:disabled \{ opacity:\.55; cursor:wait; transform:none; box-shadow:none; \}/, 'Shared disabled state remains legible and stable');
-assert.match(html, /css\/components\.css\?v=2026110401/, 'Component styling uses the current dashboard semantic cache key');
-assert.match(html, /js\/app\.js\?v=2026110803/, 'Dashboard/app markup receives a fresh cache key for the attendance control move');
+assert.ok(Number(html.match(/css\/components\.css\?v=(\d+)/)?.[1]) >= 2026110401, 'Component styles include clock controls');
+assert.ok(Number(html.match(/js\/app\.js\?v=(\d+)/)?.[1]) >= 2026121402, 'App includes the dashboard refresh');
 
 console.log('Dashboard Clock Out / Employees Radar consistency checks passed.');

@@ -128,7 +128,9 @@ assert.match(foundation, /input\[type="date"\][\s\S]*?::-webkit-calendar-picker-
         assertTheme(await snapshot(page), theme);
 
         await page.focus('#text');
-        await new Promise((resolve) => setTimeout(resolve, 400));
+        await page.$eval('#text', node => Promise.all(node.getAnimations()
+          .filter(animation => animation instanceof CSSTransition)
+          .map(animation => animation.finished)));
         const focused = await page.$eval('#text', (node) => {
           const style = getComputedStyle(node);
           return {

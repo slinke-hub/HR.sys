@@ -1,0 +1,103 @@
+#hrAssistantButton[hidden], body.login-screen #hrAssistantButton {display:none!important}
+#hrAssistantButton:not([hidden]) {
+    display:inline-flex; align-items:center; justify-content:center; width:40px; height:40px;
+    color:var(--brand-primary); background:var(--brand-primary-soft); border-radius:12px;
+    border:1px solid var(--border-subtle);
+}
+#hrAssistantButton svg {width:19px; height:19px}
+#hrAssistant::backdrop {background:rgba(9,23,43,.36)}
+#hrAssistant {
+    position:fixed; inset:0; margin:auto; margin-inline-end:24px; padding:0;
+    width:min(430px,100vw - 32px); height:min(670px,100dvh - 48px);
+    max-width:100%; max-height:100%; border:1px solid var(--border-subtle); border-radius:22px;
+    color:var(--text-primary); font-family:inherit; background:var(--bg-surface);
+    box-shadow:0 22px 70px #091a3730; overflow:hidden;
+}
+#hrAssistant[open] {display:grid;grid-template-rows:auto minmax(0,1fr) auto}
+#hrAssistant :is(h2,h3,p) {margin:0;line-height:1.55}
+#hrAssistant :is(button,input) {font-family:inherit; margin:0; box-shadow:none}
+#hrAssistant button {
+    display:inline-flex; align-items:center; justify-content:center; gap:9px;
+    padding:8px 12px; min-height:40px; border-radius:12px; border:1px solid transparent;
+    background:transparent; color:var(--text-secondary); line-height:1.5; font-size:14px;
+    font-weight:600; text-align:start; cursor:pointer;
+}
+#hrAssistant button:disabled {cursor:wait;opacity:.7}
+#hrAssistant button:focus-visible,#hrAssistantButton:focus-visible {outline:2px solid var(--brand-primary);outline-offset:1px}
+#hrAssistant svg {width:18px; height:18px; flex:none}
+#hrAssistant .ha-head {display:flex; align-items:center; gap:5px; border-bottom:1px solid var(--border-subtle); padding:18px}
+#hrAssistant .ha-head div:nth-child(2) {flex:1}
+#hrAssistant .ha-mark {
+    display:grid; place-items:center; flex:none; width:44px; height:44px; margin-inline-end:6px;
+    border-radius:15px; background:linear-gradient(135deg,#074f5a,#0c8682); color:white;
+}
+#hrAssistant .ha-mark svg {height:23px;width:23px}
+#hrAssistant h2 {font-size:17px;font-weight:750}
+#hrAssistant .ha-head p,#haPrivacy {font-size:12px; color:var(--text-secondary)}
+#hrAssistant .ha-icon {width:40px;height:40px;padding:0;flex:none}
+#hrAssistant .ha-icon span {display:none}
+#hrAssistant .ha-log {
+    overflow:auto; overscroll-behavior:contain; padding:20px; overflow-wrap:anywhere;
+    display:flex; flex-direction:column; gap:15px; background:var(--bg-subtle);
+}
+#hrAssistant .ha-welcome {margin-block:auto;padding:6px 0}
+#hrAssistant h3 {font-size:23px;letter-spacing:-.015em}
+#hrAssistant .ha-welcome p {color:var(--text-secondary);font-size:14px;margin:4px 0 18px}
+#hrAssistant .ha-choices {display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+#hrAssistant .ha-welcome .ha-choices {display:grid;grid-template-columns:minmax(0,1fr)}
+#hrAssistant .ha-choice {
+    justify-content:flex-start; background:var(--bg-surface); border-color:var(--border-default); color:var(--text-primary);
+}
+#hrAssistant .ha-welcome .ha-choice {min-height:50px;padding-inline:16px;gap:13px}
+#hrAssistant .ha-choice svg,#hrAssistant .ha-more,#hrAssistant .ha-link {color:var(--brand-primary)}
+#hrAssistant .ha-more {margin-top:9px}
+#hrAssistant .ha-message {
+    flex:none; width:fit-content; max-width:96%; border:1px solid var(--border-subtle);
+    border-radius:16px; padding:13px 15px; font-size:15px; background:var(--bg-surface);
+}
+#hrAssistant .ha-mine {align-self:flex-end;max-width:86%;background:var(--brand-primary-soft);border-color:transparent}
+#hrAssistant .ha-result:not(:empty) {
+    margin-top:12px; padding:12px; white-space:pre-line; line-height:1.8; font-size:14px; font-weight:600;
+    border-radius:10px; background:var(--bg-subtle); border-inline-start:3px solid var(--brand-accent);
+}
+#hrAssistant .ha-summary,#hrAssistant .ha-compose button {
+    background:var(--action-primary-bg);color:var(--action-primary-text);font-size:13px;
+}
+#hrAssistant :is(.ha-summary,.ha-compose button) :is(svg,span) {
+    color:var(--action-primary-text)!important; -webkit-text-fill-color:currentColor;
+}
+#hrAssistant .ha-link {font-size:13px;padding-inline:6px}
+#hrAssistant form {padding:15px 18px;border-top:1px solid var(--border-subtle); margin:0}
+#hrAssistant .ha-compose {
+    display:flex;align-items:center;padding:6px;border-radius:16px;border:1px solid var(--border-default);
+}
+#hrAssistant .ha-compose:focus-within {border-color:var(--brand-primary);box-shadow:0 0 0 3px var(--brand-primary-soft)}
+#hrAssistant .ha-compose input {
+    color:var(--text-primary);padding:8px; background:transparent!important; min-width:0; flex:1;
+    font-size:16px; border:none!important; box-shadow:none!important; outline:none!important;
+}
+#hrAssistant #haPrivacy {text-align:center;margin-top:9px}
+#hrAssistant button:hover {border-color:var(--brand-primary);background:var(--brand-primary-soft)}
+#hrAssistant :is(.ha-summary,.ha-compose button):hover {background:var(--action-primary-hover)}
+@media (max-width:600px) {
+    #hrAssistant {margin:auto;width:calc(100vw - 16px);height:calc(100dvh - 24px - env(safe-area-inset-top) - env(safe-area-inset-bottom));border-radius:18px}
+    #hrAssistant .ha-head, #hrAssistant form {padding:12px}
+    #hrAssistant .ha-log {padding:14px}
+    #hrAssistant .ha-mark {width:36px;height:36px;margin:0}
+    #hrAssistant h2 {font-size:15px}
+    #hrAssistantButton:not([hidden]) {width:32px;height:36px}
+}
+@media (max-width:430px) {
+    .topbar:has(#hrAssistantButton:not([hidden])) .topbar-actions {gap:4px!important}
+    .topbar:has(#hrAssistantButton:not([hidden])) .user-profile {
+        gap:0!important; padding:0!important; min-width:36px!important; justify-content:center;
+    }
+    .topbar:has(#hrAssistantButton:not([hidden])) .user-profile > :is(svg,i) {display:none!important}
+}
+@media (max-width:360px) {
+    .topbar:has(#hrAssistantButton:not([hidden])) :is(.header-language-switcher,#headerNotificationsButton,#appNavigationToggle) {
+        width:34px!important; min-width:34px!important;
+    }
+    .topbar:has(#hrAssistantButton:not([hidden])) .profile-dropdown-wrapper {min-width:36px!important}
+    .topbar:has(#hrAssistantButton:not([hidden])) .header-logo {padding-inline:0!important}
+}
