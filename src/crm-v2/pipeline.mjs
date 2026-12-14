@@ -41,6 +41,15 @@ export function groupDeals(deals) {
   return { groups, review };
 }
 
+// Work queues are filters, never new workflow states. A deal can need attention
+// even when it has a design task, so don't infer document status from the task.
+export function followUp(raw) {
+  if (raw === 'DISCUSSION') return 'documents';
+  if (raw === 'NEGOTIATION') return 'closing';
+  if (!visibleStage(raw) || visibleStage(raw) === 'DISCUSSION') return 'review';
+  return null;
+}
+
 export function searchKey(value) {
   return String(value ?? '').normalize('NFKC').toLowerCase()
     .replace(/[\u0640\u064b-\u065f\u0670]/g, '').replace(/[إأآ]/g, 'ا').trim();

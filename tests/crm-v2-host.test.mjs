@@ -1,0 +1,150 @@
+// Run the shipped web forms and their real handlers with isolated fake persistence.
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { resolve } from 'node:path';
+import puppeteer from 'puppeteer';
+import { compileCrmWeb } from '../scripts/build-crm-web.mjs';
+
+const root = resolve(import.meta.dirname, '..');
+const load = name => readFile(resolve(root,name),'utf8');
+const [html, app, assets] = await Promise.all([load('index.html'), load('js/app.js'), compileCrmWeb()]);
+function section(source,start,end) {
+  const i = source.indexOf(start), j = source.indexOf(end,i+1);
+  assert.ok(i >= 0 && j > i, 'Missing integration boundary ' + start);
+  return source.slice(i,j);
+}
+const forms = section(html,'<div class="modal" id="crmPresentationChoiceModal"','<div class="modal" id="dealWorkflowModal"');
+const handlers = section(app,'function canonicalDealLifecycleStage(', 'function dealLifecycleLabel(')
+  + section(app,'const CRM_PRESENTATION_FILE_ACCEPT =','window.showEditOrderModal =');
+const browser = await puppeteer.launch({headless:true});
+try {
+  const page = await browser.newPage();
+  page.setDefaultTimeout(4500);
+  await page.setOfflineMode(true);
+  const errors = [];
+  page.on('pageerror',error=>errors.push(error.message));
+  await page.setContent('<!doctype html><html lang="en" dir="ltr"><body><div id="crm-react-root"></div>'+forms+'</body></html>');
+  for(const file of ['variables','components','crm-tailwind']) await page.addStyleTag({content:await load('css/'+file+'.css')});
+  await page.addStyleTag({content:assets.css.text});
+  await page.addScriptTag({content:assets.js.text});
+  await page.evaluate(()=>{
+    const noop=()=>{};
+    const deal = stage=>({id:stage,stage,crm_clients:{name:stage+' test'},title:'Training'});
+    const deals=['DISCUSSION','NEGOTIATION'].map(deal);
+    const context = {
+      currentUser:{id:'fixture'}, currentLang:'en', viewSessionEpoch:1,
+      crmWebPipeline:window.MogamCrmDashboard.pipeline, hrRuntimeMode:'staging',
+      canCurrentUserViewBusinessFinancials:()=>false, ensureBusinessFinancialAccess:async()=>false,
+      updateTranslations:noop, applyBusinessFinancialVisibility:noop, dealEmployeeName:u=>u.full_name,
+      requireFeature:()=>true, escapeHTML:String, t:x=>x, taskDetailText:en=>en,
+      showToast:(message,type)=>window.events.push([type,message]), events:[], writes:[], isMq08Profile:()=>false,
+      db:{
+        fetchDeals:async()=>deals, fetchProjectAssignmentEmployees:async()=>[{id:'a',full_name:'Test employee'}],
+        markDealLost:async(id,reason)=>{writes.push(['lost',id,reason]);return new Promise(done=>{window.finishLoss=done;});},
+        replaceDealPresentationAttachments:async(id,actor,entries,options)=>{
+          writes.push(['upload',id,actor,entries.map(e=>e.category),options.preserveExisting]);
+          return new Promise(done=>{window.finishUpload=done;});
+        },
+        startCrmQuoteProposalAndAdvance:async id=>{writes.push(['submit',id]);return {success:true};},
+        createProjectFromWonDealV2:async(order,id)=>{
+          writes.push(['order',id,order.assigned_people,'project_amount' in order]);return {success:true,data:'project'};
+        },
+        triggerWebhooks:async()=>{writes.push(['webhook']);throw new Error('offline');}
+      }
+    };
+    Object.assign(window,context);
+    window.payload={profile:currentUser,lang:'en',deals,canInteractCrm:true,canEditDeal:false,canChangeStage:true};
+    window.MogamCrmDashboard.mount(document.querySelector('#crm-react-root'),payload);
+  });
+  await page.addScriptTag({content:handlers});
+  await page.evaluate(()=>{
+    const original = window.requestCrmWebMove;
+    window.requestCrmWebMove = async (...args)=>{
+      try { return await original(...args); } catch(error) { window.testError = error.message; throw error; }
+    };
+  });
+  await page.waitForSelector('#deal-card-DISCUSSION');
+  assert.equal(await page.$('[data-crm-new-deal]'),null);
+  const move=(id,target)=>page.select('#deal-card-'+id+' select',target);
+  const writes=()=>page.evaluate(()=>window.writes);
+  const submit=selector=>page.$eval(selector,form=>form.requestSubmit());
+  await move('NEGOTIATION','LOST');
+  await page.waitForSelector('#lostReasonModal.show');
+  await page.type('#lostReasonText','    ');
+  await submit('#lostReasonModal form');
+  assert.deepEqual(await writes(),[]);
+  await page.type('#lostReasonText','Budget');
+  await submit('#lostReasonModal form');
+  await submit('#lostReasonModal form');
+  assert.deepEqual(await writes(),[['lost','NEGOTIATION','Budget']]);
+  assert.ok(await page.$('#crm-col-DISCUSSION #deal-card-NEGOTIATION'));
+  await page.evaluate(()=>finishLoss({success:false}));
+  assert.ok(await page.$('#lostReasonModal.show'));
+  assert.equal(await page.$eval('#lostReasonText',el=>el.value.trim()),'Budget');
+  await submit('#lostReasonModal form');
+  await page.evaluate(()=>finishLoss({success:true}));
+  await page.waitForSelector('#crm-col-LOST #deal-card-NEGOTIATION');
+  assert.equal(await page.$('#lostReasonModal.show'),null);
+  console.log('PASS loss reason validation, duplicate prevention, failure recovery and successful close');
+
+  await page.click('#deal-card-DISCUSSION .v2-docs');
+  await page.waitForSelector('#crmPresentationRequestModal.show');
+  assert.doesNotMatch(await page.$eval('#crmPresentationRequestHelp',e=>e.textContent),/Negotiation|Presentation/);
+  assert.match(await page.$eval('#crmPresentationRequestHelp',e=>e.textContent),/JPEG/);
+  await page.evaluate(()=>closeCrmPresentationRequestModal());
+  assert.equal((await writes()).length,2);
+  await page.click('#deal-card-DISCUSSION .v2-docs');
+  await page.waitForSelector('#crmPresentationRequestModal.show');
+  await page.evaluate(()=>{
+    for (const field of document.querySelectorAll('#presentationQuoteFile, [data-proposal-file]')) {
+      const files = new DataTransfer();
+      files.items.add(new File(['sample'],'fixture.pdf',{type:'application/pdf'}));
+      field.files=files.files;
+    }
+    document.querySelector('[data-proposal-description]').value='Proposal';
+  });
+  await submit('#crmPresentationRequestForm');
+  assert.equal((await writes()).length,2);
+  assert.match(await page.evaluate(()=>events.at(-1)[1]),/JPEG/);
+  await page.evaluate(()=>{
+    const files = new DataTransfer();
+    files.items.add(new File(['sample'],'fixture.jpg',{type:'image/jpeg'}));
+    document.querySelector('[data-proposal-file]').files=files.files;
+  });
+  await submit('#crmPresentationRequestForm');
+  await submit('#crmPresentationRequestForm');
+  await page.waitForFunction(()=>!!window.finishUpload);
+  await page.evaluate(()=>{closeCrmPresentationRequestModal();openCrmPresentationRequest('QUOTE_PROPOSAL','other');});
+  assert.ok(await page.$('#crmPresentationRequestModal.show'));
+  await page.evaluate(()=>finishUpload({success:true}));
+  await page.waitForSelector('#deal-card-DISCUSSION option[value=WON]');
+  assert.deepEqual((await writes()).slice(2),[['upload','DISCUSSION','fixture',['QUOTATION','PROPOSAL'],true],['submit','DISCUSSION']]);
+  console.log('PASS quote and proposal submission preserves files, stable intent during upload, Discussion grouping');
+
+  async function win(id) {
+    await move(id,'WON');
+    assert.equal(await page.evaluate(()=>window.testError),undefined);
+    await page.waitForSelector('#crmOrderModal.show');
+    await page.evaluate(()=>{
+      document.getElementById('orderEventDate').value='2027-01-02';
+      document.getElementById('orderEventStartTime').value='12:00';
+      document.getElementById('orderProjectAssignees').value='a';
+      document.querySelector('[name=orderInstallationType]').checked=true;
+      window.syncCrmOrderScheduleDefaults();
+    });
+    await submit('#crmOrderModal form');
+    await page.waitForSelector('#crm-col-WON #deal-card-'+id);
+  }
+  await win('DISCUSSION');
+  assert.deepEqual((await writes()).slice(-1),[['order','DISCUSSION',['a'],false]]);
+  await page.evaluate(()=>{
+    window.hrRuntimeMode='production'; // offline stub, no network
+    window.MogamCrmDashboard.mount(document.querySelector('#crm-react-root'),{...payload,deals:payload.deals.slice()});
+  });
+  await page.waitForSelector('#crm-col-DISCUSSION #deal-card-NEGOTIATION');
+  await win('NEGOTIATION');
+  assert.deepEqual((await writes()).slice(-2),[['order','NEGOTIATION',['a'],false],['webhook']]);
+  assert.ok(await page.evaluate(()=>events.some(([kind,message])=>kind==='warning'&&message.startsWith('Project saved'))));
+  assert.deepEqual(errors,[]);
+  console.log('PASS order creation, financial redaction, no staging webhook, committed order survives follow-up failure');
+} finally {await browser.close();}

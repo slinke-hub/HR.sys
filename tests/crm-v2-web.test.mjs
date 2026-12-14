@@ -102,7 +102,14 @@ try {
   await page.click('.v2-switch button:last-child');
   await page.waitForSelector('.v2-list');
   assert.equal(await count('.v2-list article'),9);
-  await page.select('.v2-controls > select','1');
+  await page.select('[data-action-filter]','documents');
+  assert.equal(await count('.v2-list article'),1);
+  assert.equal(await count('#deal-card-2 .v2-docs'),1);
+  await page.select('[data-action-filter]','closing');
+  assert.equal(await count('.v2-list article'),1);
+  assert.equal(await count('#deal-card-5 option[value=WON]'),1);
+  await page.select('[data-action-filter]','');
+  await page.select('[data-owner-filter]','1');
   assert.equal(await count('.v2-list article'),3);
   await page.click('.v2-controls button[title]');
   await page.click('.v2-controls > button[aria-pressed]');

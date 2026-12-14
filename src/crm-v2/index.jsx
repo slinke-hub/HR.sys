@@ -2,12 +2,13 @@ import React, { useMemo, useRef, useState } from 'react';
 import { ArrowRightLeft, CalendarDays, CheckCircle2, CircleDollarSign, Columns3, Download,
   FileUp, GripVertical, List, Pencil, Plus, Search, Target, Trash2, UserPlus, Users, X } from 'lucide-react';
 import { mount as mountDashboard, unmount, localizedEmployeeName, ClientCreatorBadge, crmDateInRiyadh, money } from '../crm-dashboard.jsx';
-import { destinations, groupDeals, searchKey, stageLabel, stages, visibleStage } from './pipeline.mjs';
+import { destinations, followUp, groupDeals, searchKey, stageLabel, stages, visibleStage } from './pipeline.mjs';
 import './workspace.css';
 
 const copy = {
   en: {
     title: 'Sales pipeline', search: 'Search deals, clients or people', everyone: 'All owners', mine: 'My deals',
+    next: 'Next action', any: 'All actions', documents: 'Quote & proposal', closing: 'Closing decision',
     board: 'Board', list: 'List', reset: 'Clear filters', overdue: 'Overdue', client: 'Client',
     move: 'Move deal', docs: 'Submit quote & proposal', ready: 'Closing options available',
     noMatches: 'No deals match these filters.', review: 'Needs review', empty: 'No deals',
@@ -17,6 +18,7 @@ const copy = {
   },
   ar: {
     title: 'مسار الصفقات', search: 'ابحث عن صفقة أو عميل أو موظف', everyone: 'جميع المسؤولين', mine: 'صفقاتي',
+    next: 'الإجراء التالي', any: 'كل الإجراءات', documents: 'عرض السعر والمقترح', closing: 'قرار الإغلاق',
     board: 'اللوحة', list: 'القائمة', reset: 'مسح الفلاتر', overdue: 'متأخرة', client: 'العميل',
     move: 'نقل الصفقة', docs: 'تقديم عرض السعر والمقترح', ready: 'خيارات الإغلاق متاحة',
     noMatches: 'لا توجد صفقات مطابقة للفلاتر.', review: 'تحتاج مراجعة', empty: 'لا توجد صفقات',
@@ -91,9 +93,9 @@ function Card({ deal, lang, text, t, canMove, canOpenDetails, canDeleteDeals, ca
         <option value="" disabled>{t.move}</option>
         {options.map(key => <option value={key} key={key}>{stageLabel(key, lang)}</option>)}
       </select></label>}
-      {canEdit && stage !== 'LOST' && <button type="button" disabled={pending} aria-label={text.editDeal + ' · ' + client}
+      {canEdit && stage !== 'LOST' && followUp(deal.stage) !== 'review' && <button type="button" disabled={pending} aria-label={text.editDeal + ' · ' + client}
         title={text.editDeal} onClick={() => window.showCRMDealModal?.(id)}><Pencil size={14}/></button>}
-      {canDeleteDeals && <button type="button" disabled={pending} aria-label={text.deleteDeal + ' · ' + client}
+      {canDeleteDeals && followUp(deal.stage) !== 'review' && <button type="button" disabled={pending} aria-label={text.deleteDeal + ' · ' + client}
         title={text.deleteDeal} onClick={() => window.deleteCrmDeal?.(id)}><Trash2 size={14}/></button>}
     </div>
   </article>;
@@ -103,6 +105,7 @@ function Workspace({ payload, lang, text, deals, canOpenDetails, canViewFinancia
   openExportRange, onDealStageChange, query, setQuery }) {
   const t = copy[lang];
   const [owner, setOwner] = useState('');
+  const [action, setAction] = useState('');
   const [overdue, setOverdue] = useState(false);
   const [list, setList] = useState(false);
   const [message, setMessage] = useState('');
@@ -112,22 +115,29 @@ function Workspace({ payload, lang, text, deals, canOpenDetails, canViewFinancia
   const today = crmDateInRiyadh(new Date());
   const formatter = useMemo(() => new Intl.DateTimeFormat(lang === 'ar' ? 'ar-SA-u-ca-gregory' : 'en-GB',
     { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Asia/Riyadh' }), [lang]);
-  const canEdit = payload.canInteractCrm === true;
-  const canMove = canEdit && payload.canChangeStage === true;
+  const canInteract = payload.canInteractCrm === true;
+  const canEdit = canInteract && payload.canEditDeal === true;
+  const canMove = canInteract && payload.canChangeStage === true;
   const open = deals.filter(isOpen);
   const won = deals.filter(d => visibleStage(d.stage) === 'WON').length;
   const closed = won + deals.filter(d => visibleStage(d.stage) === 'LOST').length;
   const people = new Map(deals.flatMap(owners).map(p => [String(p.id), localizedEmployeeName(p, lang)]));
   const needle = searchKey(query);
-  const filtered = deals.filter(deal => {
+  const matches = deals.filter(deal => {
     if (overdue && !isOverdue(deal, today)) return false;
     const ids = ownerIds(deal);
     if (owner === 'unassigned' ? ids.length : owner && !ids.includes(owner)) return false;
     return !needle || searchKey([deal.title, deal.clientName, deal.details, deal.technical_description,
       deal.event_type, ...owners(deal).flatMap(p => [localizedEmployeeName(p, 'ar'), localizedEmployeeName(p, 'en')])].join(' ')).includes(needle);
   });
+  const counts = { documents: 0, closing: 0, review: 0 };
+  for (const deal of matches) {
+    const key = followUp(deal.stage);
+    if (key) counts[key]++;
+  }
+  const filtered = action ? matches.filter(d => followUp(d.stage) === action) : matches;
   const { groups, review } = groupDeals(filtered);
-  const reset = () => { setQuery(''); setOwner(''); setOverdue(false); setMessage(''); };
+  const reset = () => { setQuery(''); setOwner(''); setAction(''); setOverdue(false); setMessage(''); };
   const move = async (deal, target) => {
     const id = String(deal.id);
     if (!canMove || !target || pending.current.has(id) || target === visibleStage(deal.stage)) return;
@@ -156,8 +166,8 @@ function Workspace({ payload, lang, text, deals, canOpenDetails, canViewFinancia
       <h1>{t.title} <span dir="ltr">CRM V2</span></h1>
       <div className="v2-tools">
         {payload.canExportCrmDeals === true && <button type="button" onClick={openExportRange}><Download size={16}/>{text.exportDeals}</button>}
-        {canEdit && <><button type="button" onClick={() => window.showCRMClientModal?.()}><UserPlus size={16}/>{text.addClient}</button>
-          <button type="button" data-crm-new-deal className="v2-primary" onClick={() => window.showCRMDealModal?.()}><Plus size={17}/>{text.newDeal}</button></>}
+        {canInteract && <button type="button" onClick={() => window.showCRMClientModal?.()}><UserPlus size={16}/>{text.addClient}</button>}
+        {canEdit && <button type="button" data-crm-new-deal className="v2-primary" onClick={() => window.showCRMDealModal?.()}><Plus size={17}/>{text.newDeal}</button>}
       </div>
     </div>
     <div className="v2-metrics">
@@ -169,14 +179,18 @@ function Workspace({ payload, lang, text, deals, canOpenDetails, canViewFinancia
     <div className="v2-controls">
       <label className="v2-search"><Search size={17}/><input type="search" placeholder={t.search} aria-label={t.search}
         value={query} onChange={e => setQuery(e.target.value)}/></label>
-      <select aria-label={t.owner} value={owner} onChange={e => setOwner(e.target.value)}>
+      <select data-owner-filter aria-label={t.owner} value={owner} onChange={e => setOwner(e.target.value)}>
         <option value="">{t.everyone}</option>
         {payload.profile?.id && <option value={payload.profile.id}>{t.mine}</option>}
         <option value="unassigned">{text.unassigned}</option>
         {[...people].filter(([id, name]) => name && id !== String(payload.profile?.id)).map(([id, name]) => <option key={id} value={id}>{name}</option>)}
       </select>
+      <select data-action-filter aria-label={t.next} value={action} onChange={e => setAction(e.target.value)}>
+        <option value="">{t.any}</option>
+        {Object.entries(counts).map(([key, count]) => <option key={key} value={key}>{t[key]} ({count})</option>)}
+      </select>
       <button type="button" aria-pressed={overdue} onClick={() => setOverdue(!overdue)}><CalendarDays size={15}/>{t.overdue}</button>
-      {(query || owner || overdue) && <button type="button" onClick={reset} aria-label={t.reset} title={t.reset}><X size={16}/></button>}
+      {(query || owner || action || overdue) && <button type="button" onClick={reset} aria-label={t.reset} title={t.reset}><X size={16}/></button>}
       <span role="status">{filtered.length} / {deals.length} {t.count}</span>
       <div className="v2-switch">
         <button type="button" aria-pressed={!list} onClick={() => setList(false)}><Columns3 size={15}/>{t.board}</button>

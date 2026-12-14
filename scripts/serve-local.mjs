@@ -3,12 +3,16 @@ import { readFile, stat } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { createBrotliCompress, createGzip } from 'node:zlib';
 import { extname, resolve, sep } from 'node:path';
-import { renderRuntimeDbBundle } from './runtime-db-bundle.mjs';
+import { renderRuntimeDbBundle, resolveBuildOutput } from './runtime-db-bundle.mjs';
 
 const host = '127.0.0.1';
 const port = Number(process.env.HR_SYS_PORT || 4173);
-const webRoot = resolve(import.meta.dirname, '..', 'www');
 const projectRoot = resolve(import.meta.dirname, '..');
+const crmPreview = process.env.HR_SYS_CRM_PREVIEW === '1';
+if (crmPreview && (process.env.HR_SYS_RUNTIME !== 'staging' || !process.env.HR_SYS_BUILD_OUTPUT)) {
+  throw new Error('CRM preview requires an isolated staging output.');
+}
+const webRoot = crmPreview ? resolveBuildOutput(projectRoot, 'www') : resolve(projectRoot, 'www');
 const stagingRef = 'jcfyyxsuspukcmybyhjj';
 const productionRef = 'bbbetcdioiaozdjkvwxu';
 
@@ -94,7 +98,9 @@ const mimeTypes = new Map([
 ]);
 
 function setSecurityHeaders(response) {
-  response.setHeader('Content-Security-Policy', contentSecurityPolicy);
+  response.setHeader('Content-Security-Policy', crmPreview
+    ? contentSecurityPolicy.split(' ').filter(token => !token.includes(productionRef)).join(' ')
+    : contentSecurityPolicy);
   response.setHeader('X-Content-Type-Options', 'nosniff');
   response.setHeader('X-Frame-Options', 'DENY');
   response.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
@@ -204,6 +210,7 @@ const server = createServer(async (request, response) => {
   }
 });
 
+export { server };
 server.listen(port, host, () => {
   console.log(`MUQAM HR local server: http://${host}:${port}`);
 });

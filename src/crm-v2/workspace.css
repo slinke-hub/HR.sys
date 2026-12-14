@@ -110,7 +110,7 @@
   .v2-metric:nth-child(odd) { border: none; }
   .v2-metric strong { font-size: 17px; }
   .v2-search { max-width: none; flex-basis: 100%; }
-  .v2-controls > select { max-width: 50%; }
+  .v2-controls > select { flex: 1 1 calc(50% - 4px); width: calc(50% - 4px); min-width: 0; max-width: none; padding-inline: 8px; }
   .v2-controls [role=status] { margin-inline-start: 0; padding: 0; }
   .v2-switch { margin-inline-start: auto; }
   .v2-lane { flex-basis: min(305px,88%); }
