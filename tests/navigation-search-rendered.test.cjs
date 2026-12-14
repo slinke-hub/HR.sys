@@ -16,6 +16,7 @@ async function run(page, lang, theme, width) {
     await page.evaluate(async (lang, theme) => {
         currentUser = { id: 'test-employee' };
         currentUserRole = 'EMPLOYEE';
+        currentUserProfile = { id: currentUser.id, role: currentUserRole, full_name: 'Test Employee', is_active: true };
         currentView = 'dashboard';
         currentLang = window.currentLang = lang;
         document.documentElement.dir = lang === 'ar' ? 'rtl' : 'ltr';
@@ -111,7 +112,9 @@ async function run(page, lang, theme, width) {
     await page.keyboard.type('DoCuMeNts');
     assert.deepEqual(await visiblePages(), ['documents']);
     await page.keyboard.press('Enter');
-    await page.waitForSelector('#viewContainer .document-upload-launcher');
+    await page.waitForSelector('#viewContainer #docCenter .dc-primary', { visible: true });
+    await page.click('#docCenter .dc-primary');
+    await page.waitForSelector('#employeeDocumentUploadModal.active #empDocName', { visible: true });
     await page.waitForSelector('#appNavigationDrawerOverlay', { hidden: true });
     assert.equal(new URL(page.url()).searchParams.get('view'), 'documents');
     console.log('PASS', lang, theme, width);

@@ -53,6 +53,7 @@
     <link rel="stylesheet" href="css/attendance.css?v=2026121404">
     <link rel="stylesheet" href="css/leave.css?v=2026121405">
     <link rel="stylesheet" href="css/payroll.css?v=2026121406">
+    <link rel="stylesheet" href="css/documents.css?v=2026121407">
     <style>
         @media (hover: none) and (pointer: coarse) {
             [draggable="true"] {
@@ -1420,76 +1421,6 @@
         </div>
     </div>
 
-    <!-- Document View / Edit Modal -->
-    <div class="modal" id="employeeDocumentModal" role="dialog" aria-modal="true" aria-labelledby="employeeDocumentModalTitle">
-        <div class="modal-content fade-in-up" style="max-width: 860px;">
-            <div class="modal-header">
-                <h2 id="employeeDocumentModalTitle" data-i18n="ui_document_details2">Document Details</h2>
-                <button type="button" class="icon-btn" onclick="closeEmployeeDocumentModal()" aria-label="Close">
-                    <i data-lucide="x"></i>
-                </button>
-            </div>
-            <form id="employeeDocumentForm" autocomplete="off" onsubmit="handleEmployeeDocumentEdit(event)">
-                <input type="hidden" id="employeeDocumentRecordId">
-                <div style="display:grid; grid-template-columns:repeat(auto-fit,minmax(220px,1fr)); gap:1rem;">
-                    <div class="form-group">
-                        <label class="form-label" data-i18n="doc_document_id">Document ID</label>
-                        <input type="text" id="employeeDocumentDisplayId" class="form-control" readonly>
-                    </div>
-                    <div class="form-group">
-                        <label class="form-label" data-i18n="doc_document_name">Document Name</label>
-                        <input type="text" id="employeeDocumentName" class="form-control" required>
-                    </div>
-                    <div class="form-group">
-                        <label class="form-label" data-i18n="doc_owner_name">Owner Name</label>
-                        <input type="text" id="employeeDocumentOwnerName" class="form-control" required>
-                    </div>
-                    <div class="form-group">
-                        <label class="form-label"><span data-i18n="doc_owner_email">Owner Email</span> <small class="optional-field-label" data-i18n="ph_optional">Optional</small></label>
-                        <input type="email" id="employeeDocumentOwnerEmail" class="form-control">
-                    </div>
-                    <div class="form-group">
-                        <label class="form-label" data-i18n="doc_responsible_name">Responsible Name</label>
-                        <input type="text" id="employeeDocumentResponsibleName" class="form-control" required>
-                    </div>
-                    <div class="form-group">
-                        <label class="form-label" data-i18n="doc_responsible_email">Responsible Email</label>
-                        <input type="email" id="employeeDocumentResponsibleEmail" class="form-control" required>
-                    </div>
-                    <div class="form-group">
-                        <label class="form-label" data-i18n="doc_expiry_date">Expiry Date</label>
-                        <input type="date" id="employeeDocumentExpiryDate" class="form-control" oninput="updateEmployeeDocumentModalExpiryPreview()" required>
-                    </div>
-                    <div class="form-group">
-                        <label class="form-label" data-i18n="doc_days_left">Days Left</label>
-                        <input type="number" id="employeeDocumentDaysLeft" class="form-control" readonly>
-                    </div>
-                    <div class="form-group">
-                        <label class="form-label" data-i18n="status">Status</label>
-                        <input type="text" id="employeeDocumentStatus" class="form-control" readonly>
-                    </div>
-                    <div class="form-group">
-                        <label class="form-label" data-i18n="doc_notified_30_days">Notified 30 Days</label>
-                        <input type="text" id="employeeDocumentNotified" class="form-control" readonly>
-                    </div>
-                    <div class="form-group">
-                        <label class="form-label"><span data-i18n="doc_owner_phone">Owner Phone</span> <small class="optional-field-label" data-i18n="ph_optional">Optional</small></label>
-                        <input type="tel" id="employeeDocumentOwnerPhone" class="form-control">
-                    </div>
-                </div>
-                <div class="form-actions" style="margin-top:1.5rem; display:flex; justify-content:flex-end; gap:0.75rem; flex-wrap:wrap;">
-                    <button type="button" id="employeeDocumentLegacyFileButton" class="btn btn-secondary" onclick="openLegacyEmployeeDocumentFile()" style="display:none;">
-                        <i data-lucide="external-link"></i> <span data-i18n="doc_open_stored_file">Open Stored File</span>
-                    </button>
-                    <button type="button" class="btn btn-secondary" onclick="printEmployeeDocument(document.getElementById('employeeDocumentRecordId').value)">
-                        <i data-lucide="printer"></i> <span data-i18n="doc_action_print">Print</span>
-                    </button>
-                    <button type="button" class="btn btn-secondary" onclick="closeEmployeeDocumentModal()" data-i18n="html_cancel">Close</button>
-                    <button type="submit" id="employeeDocumentSaveButton" class="btn btn-primary" data-i18n="html_save_changes">Save Changes</button>
-                </div>
-            </form>
-        </div>
-    </div>
 
     <!-- Secure Admin Password Reset Modal -->
     <div class="modal" id="adminPasswordResetModal" role="dialog" aria-modal="true" aria-labelledby="adminPasswordResetTitle">
@@ -1576,7 +1507,7 @@
                         <input type="text" id="employeeDocumentStatus" class="form-control" readonly>
                     </div>
                     <div class="form-group">
-                        <label class="form-label" data-i18n="doc_notified_30_days">Notified 30 Days</label>
+                        <label class="form-label" for="employeeDocumentNotified"></label>
                         <input type="text" id="employeeDocumentNotified" class="form-control" readonly>
                     </div>
                     <div class="form-group">
@@ -1642,18 +1573,19 @@
     <script defer src="js/document-ocr.js?v=2026091503"></script>
     <script defer src="js/runtime-config-resolver.js?v=2026100201"></script>
     <script defer src="runtime-config.js"></script>
-    <script defer src="js/db.js?v=2026121406"></script>
+    <script defer src="js/db.js?v=2026121407"></script>
     <script defer src="js/shared-services.js?v=2026121201"></script>
     <script defer src="js/data.js?v=2026121404"></script>
     <script defer src="js/contract.js?v=2026121317"></script>
     <script defer src="js/payroll.js?v=2026121406"></script>
+    <script defer src="js/documents.js?v=2026121407"></script>
     <script defer src="js/crm-dashboard.bundle.js?v=2026121314"></script>
     <script defer src="js/hr-suite-beta.js?v=2026090901"></script>
     <script defer src="js/enterprise-beta.js"></script>
     <script defer src="js/whatsapp-inbox.js?v=2026121317"></script>
     <script defer src="js/attendance.js?v=2026121404"></script>
     <script defer src="js/leave.js?v=2026121405"></script>
-    <script defer src="js/app.js?v=2026121406"></script>
+    <script defer src="js/app.js?v=2026121407"></script>
 
     <!-- Payroll Log Sales Modal -->
     <div class="modal" id="payrollLogSalesModal">

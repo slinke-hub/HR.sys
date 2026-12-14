@@ -12,6 +12,7 @@ function clearSessionViewState() {
     window.resetAttendanceSession?.();
     window.resetLeaveSession?.();
     window.resetPayrollSession?.();
+    window.resetDocumentsSession?.();
     window.closeEmployeeDetailsCard?.();
     window.currentAdminUsers = [];
     window.stopEmployeesRadar?.();
@@ -263,6 +264,10 @@ function getAppHistoryUrl(viewId) {
     const url = new URL(window.location.href);
     if (viewId && viewId !== 'login') url.searchParams.set('view', viewId);
     else url.searchParams.delete('view');
+    if (viewId !== 'documents') {
+        url.searchParams.delete('documentStatus');
+        url.searchParams.delete('documentType');
+    }
     return `${url.pathname}${url.search}${url.hash}`;
 }
 
@@ -3664,7 +3669,11 @@ async function renderDashboard() {
         const fetchPromises = [dashboardDocumentsQuery];
 
         if (currentUserRole === 'ADMIN') {
-            fetchPromises.push(window.supabaseClient.from('contracts').select('end_date'));
+            fetchPromises.push((async()=>{
+                const result=await window.supabaseClient.from('contracts').select('end_date,is_archived');
+                return ['42703','PGRST204'].includes(result.error?.code)
+                    ? window.supabaseClient.from('contracts').select('end_date') : result;
+            })());
         }
 
         const results = await Promise.all(fetchPromises);
@@ -3721,12 +3730,14 @@ async function renderDashboard() {
             const contracts = results[1].data || [];
             const expiringContracts = contracts.filter(c => {
                 const days = getDocumentExpiryInfo(c.end_date).daysLeft;
-                return days !== null && days >= 0 && days <= 30;
+                return !c.is_archived && days !== null && days > 0 && days <= 30;
             });
             if (expiringContracts.length > 0) {
                 alerts += `
                     <div class="dashboard-alert dashboard-alert-warning">
-                        <strong>${t('contract_expiring')}:</strong> ${expiringContracts.length}
+                        <a href="?view=documents&documentStatus=expiring&documentType=contract" onclick="event.preventDefault(); openDocumentsByExpiryStatus('expiring','contract')">
+                            <strong>${t('contract_expiring')}</strong> · ${expiringContracts.length}
+                        </a>
                     </div>
                 `;
             }
@@ -7402,6 +7413,11 @@ function applyRecognizedDocumentValue(input, value) {
 }
 
 window.autoPopulateEmployeeDocumentMetadata = async function (file) {
+    const session = documentCenter.openState();
+    if (!session) return;
+    const operation = session.ocr = {};
+    const active = () => documentCenter.valid(session) && operation===session.ocr &&
+        document.getElementById('empDocFile')?.files?.[0]===file;
     const extractor = window.EmployeeDocumentRecognition;
     if (!file || !extractor?.extract) {
         setEmployeeDocumentRecognitionStatus('doc_recognition_manual', 'manual');
@@ -7417,12 +7433,13 @@ window.autoPopulateEmployeeDocumentMetadata = async function (file) {
     try {
         const result = await extractor.extract(file, {
             documentType: document.getElementById('empDocName')?.value || '',
-            onProgress: progress => setEmployeeDocumentRecognitionStatus(
+            onProgress: progress => active() && setEmployeeDocumentRecognitionStatus(
                 progress.phase === 'pdf' ? 'doc_recognition_reading' : 'doc_recognition_scanning',
                 'working',
                 progress.progress
             )
         });
+        if (!active()) return;
         const ownerApplied = applyRecognizedDocumentValue(ownerNameInput, result.ownerName);
         const expiryApplied = applyRecognizedDocumentValue(expirationDateInput, result.expirationDate);
         if (expiryApplied) window.updateDocumentExpiryPreview();
@@ -7438,10 +7455,10 @@ window.autoPopulateEmployeeDocumentMetadata = async function (file) {
             setEmployeeDocumentRecognitionStatus('doc_recognition_preserved_manual', 'manual');
         }
     } catch (error) {
-        console.warn('Employee document recognition was unavailable:', error);
+        if (!active()) return;
         setEmployeeDocumentRecognitionStatus('doc_recognition_failed', 'manual');
     } finally {
-        if (saveButton?.isConnected) saveButton.disabled = false;
+        if (active() && saveButton?.isConnected) saveButton.disabled = false;
     }
 };
 
@@ -7450,6 +7467,16 @@ window.openEmployeeDocumentFilePicker = function () {
 };
 
 window.updateEmployeeDocumentFileName = async function (event) {
+    const session=documentCenter.openState();
+    if (!session || session.uploading) return;
+    session.ocr=null;
+    document.getElementById('empDocSaveButton').disabled=false;
+    for (const id of ['empOwnerName','empExpiryDate']) {
+        const field=document.getElementById(id);
+        if (field.value===field.dataset.recognizedValue) field.value='';
+        delete field.dataset.recognizedValue;
+    }
+    window.updateDocumentExpiryPreview();
     const fileInput = event.target;
     const fileNameElement = document.getElementById('empDocFileName');
     const files = Array.from(fileInput.files || []);
@@ -7519,6 +7546,8 @@ window.handleEmployeeDocumentTypeChange = async function () {
 
 window.handleEmployeeDocSave = async function (e) {
     e.preventDefault();
+    const session=documentCenter.openState();
+    if (!session || session.uploading || document.getElementById('empDocSaveButton')?.disabled) return;
     const fileInput = document.getElementById('empDocFile');
     const files = Array.from(fileInput?.files || []);
 
@@ -7540,11 +7569,22 @@ window.handleEmployeeDocSave = async function (e) {
     if (saveButton) saveButton.disabled = true;
     if (uploadButton) uploadButton.disabled = true;
 
+    session.uploading=true;
+    let successCount = 0;
+    const controls=Array.from(fileInput.form.elements).filter(el=>!el.disabled);
+    controls.forEach(el=>el.disabled=true);
     try {
-        let successCount = 0;
+        for (const file of files) {
+            const bytes=new Uint8Array(await file.slice(0,12).arrayBuffer());
+            if (!documentCenter.valid(session)) return;
+            if (!documentCenter.signature(bytes,getEmployeeDocumentFileType(file))) {
+                return showToast(t('toast_document_file_type_invalid'),'warning');
+            }
+        }
         for (const file of files) {
             const fileType = getEmployeeDocumentFileType(file);
             const rawFileBase64 = await readEmployeeDocumentFile(file);
+            if (!documentCenter.valid(session)) return;
             const fileBase64 = String(rawFileBase64).replace(/^data:[^;]*;/, `data:${fileType};`);
 
             // If multiple files, append original filename to documentName to differentiate
@@ -7564,30 +7604,36 @@ window.handleEmployeeDocSave = async function (e) {
                 notified30Days: true
             };
 
-            const uploadResult = await db.uploadEmployeeDocument(currentUser.id, documentRecord);
+            if (!documentRecord.ownerName || !documentRecord.documentName || !documentRecord.expirationDate) throw new Error();
+            const uploadResult = await db.uploadEmployeeDocument(session.user, documentRecord);
+            if (!documentCenter.valid(session)) return;
             if (!uploadResult.success) {
                 throw uploadResult.error || new Error(t('toast_error_saving_document'));
             }
+            successCount++;
             const expiryInfo = getDocumentExpiryInfo(documentRecord.expirationDate);
             if (expiryInfo.daysLeft !== null && expiryInfo.daysLeft <= 30) {
                 const notificationResult = await db.notifyEmployeeDocumentExpiry(uploadResult.data.id);
-                if (notificationResult.success && (notificationResult.data?.failures || 0) === 0) {
+                if (!documentCenter.valid(session)) return;
+                if (notificationResult.success && notificationResult.data?.failures===0 && notificationResult.data?.emailsSent>0) {
                     showToast(t('toast_document_expiry_notification_sent'), "success");
-                } else {
+                } else if (!notificationResult.success || notificationResult.data?.failures>0) {
                     showToast(t('toast_document_expiry_notification_failed'), "warning");
                 }
             }
 
-            successCount++;
         }
 
-        showToast(`${successCount} document(s) saved successfully.`, "success");
+        showToast((currentLang==='ar'?'تم حفظ المستندات':'Documents saved')+' · '+successCount,'success');
 
         renderView('documents');
     } catch (error) {
-        console.error('handleEmployeeDocSave Error:', error);
-        showToast(error?.message || t('toast_error_saving_document'), 'danger');
+        if (!documentCenter.valid(session)) return;
+        showToast(t('toast_error_saving_document')+' · '+successCount+'/'+files.length, 'danger');
+        if (successCount) renderView('documents',true);
     } finally {
+        session.uploading=false;
+        controls.forEach(el=>el.disabled=false);
         if (saveButton?.isConnected) saveButton.disabled = false;
         if (uploadButton?.isConnected) uploadButton.disabled = false;
     }
@@ -7605,8 +7651,7 @@ function getDocumentExpiryInfo(expirationDate) {
     const year = Number(yearValue);
     const month = Number(monthValue);
     const day = Number(dayValue);
-    const now = new Date();
-    const todayUtc = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
+    const todayUtc = Date.parse(getRiyadhDateISO()+'T00:00:00Z');
     const expiryUtc = Date.UTC(year, month - 1, day);
     const isValidDate = new Date(expiryUtc).getUTCFullYear() === year
         && new Date(expiryUtc).getUTCMonth() === month - 1
@@ -7625,16 +7670,18 @@ function getDocumentExpiryInfo(expirationDate) {
 
 function normalizeDocumentStatusFilter(status) {
     const normalizedStatus = String(status || '').trim().toLowerCase();
-    return ['expired', 'expiring'].includes(normalizedStatus) ? normalizedStatus : '';
+    return ['expired', 'expiring', 'active', 'undated'].includes(normalizedStatus) ? normalizedStatus : '';
 }
 
-window.openDocumentsByExpiryStatus = function (status) {
+window.openDocumentsByExpiryStatus = function (status, type='') {
     const normalizedStatus = normalizeDocumentStatusFilter(status);
     if (!normalizedStatus) return;
 
     const url = new URL(window.location.href);
     url.searchParams.set('view', 'documents');
     url.searchParams.set('documentStatus', normalizedStatus);
+    if (type==='contract') url.searchParams.set('documentType',type);
+    else url.searchParams.delete('documentType');
     const nextState = { ...(window.history.state || {}), [APP_HISTORY_VIEW_KEY]: 'documents' };
     window.history.pushState(nextState, '', `${url.pathname}${url.search}${url.hash}`);
     appHistoryInitialized = true;
@@ -7665,14 +7712,11 @@ window.updateDocumentExpiryPreview = function () {
 };
 
 function getEmployeeDocumentRecord(documentId) {
-    return (window.currentEmployeeDocuments || []).find(documentRecord => documentRecord.id === documentId) || null;
+    return documentCenter.get(documentId);
 }
 
 function canManageEmployeeDocument(documentRecord) {
-    if (!documentRecord || !currentUser) return false;
-    if (currentUserRole === 'ADMIN') return true;
-    if (documentRecord.employee_id === currentUser.id) return true;
-    return currentUserRole === 'MANAGER' || currentUserRole === 'SUPERVISOR';
+    return !!documentRecord && getEmployeeDocumentRecord(documentRecord.id)===documentRecord;
 }
 
 window.updateEmployeeDocumentModalExpiryPreview = () => {
@@ -7712,7 +7756,8 @@ function openEmployeeDocumentModal(documentId, editMode) {
     document.getElementById('employeeDocumentResponsibleName').value = documentRecord.responsible_name || EMPLOYEE_DOCUMENT_DEFAULT_RESPONSIBLE.name;
     document.getElementById('employeeDocumentResponsibleEmail').value = documentRecord.responsible_email || EMPLOYEE_DOCUMENT_DEFAULT_RESPONSIBLE.email;
     document.getElementById('employeeDocumentExpiryDate').value = documentRecord.expiration_date || '';
-    document.getElementById('employeeDocumentNotified').value = t('doc_yes');
+    document.getElementById('employeeDocumentNotified').value = documentCenter.delivery(documentRecord);
+    modal.querySelector('label[for="employeeDocumentNotified"]').textContent = currentLang==='ar'?'بريد انتهاء الصلاحية':'Expiry email';
     document.getElementById('employeeDocumentOwnerPhone').value = documentRecord.owner_phone || '';
     window.updateEmployeeDocumentModalExpiryPreview();
 
@@ -7735,8 +7780,7 @@ window.closeEmployeeDocumentModal = () => {
     if (modal) modal.classList.remove('show');
 };
 
-window.openLegacyEmployeeDocumentFile = async () => {
-    const documentId = document.getElementById('employeeDocumentRecordId').value;
+window.openLegacyEmployeeDocumentFile = async (documentId = document.getElementById('employeeDocumentRecordId').value) => {
     const documentRecord = getEmployeeDocumentRecord(documentId);
     if (!documentRecord) {
         showToast(t('doc_not_found'), 'danger');
@@ -7750,7 +7794,8 @@ window.openLegacyEmployeeDocumentFile = async () => {
     }
     fileWindow.opener = null;
 
-    const result = await db.fetchEmployeeDocumentFile(documentId);
+    const result = await db.fetchEmployeeDocumentFile(documentId,documentRecord.employee_id);
+    if (!canManageEmployeeDocument(documentRecord)) { fileWindow.close(); return; }
     const dataUrl = result.data?.doc_base64;
     if (!result.success || !dataUrl) {
         fileWindow.close();
@@ -7767,7 +7812,8 @@ window.openLegacyEmployeeDocumentFile = async () => {
             'image/gif',
             'image/webp'
         ]);
-        if (!match || !allowedStoredTypes.has(match[1].toLowerCase())) {
+        if (!match || match[2].length>6990508 || !allowedStoredTypes.has(match[1].toLowerCase()) ||
+            (result.data.doc_type && result.data.doc_type.toLowerCase()!==match[1].toLowerCase())) {
             throw new Error('Unsupported stored file type');
         }
 
@@ -7776,6 +7822,7 @@ window.openLegacyEmployeeDocumentFile = async () => {
         for (let index = 0; index < binary.length; index += 1) {
             bytes[index] = binary.charCodeAt(index);
         }
+        if (!documentCenter.signature(bytes,match[1].toLowerCase())) throw new Error('Invalid document');
         const fileUrl = URL.createObjectURL(new Blob([bytes], { type: match[1] }));
         fileWindow.location.replace(fileUrl);
         setTimeout(() => URL.revokeObjectURL(fileUrl), 60000);
@@ -7808,7 +7855,9 @@ window.handleEmployeeDocumentEdit = async event => {
     const saveButton = document.getElementById('employeeDocumentSaveButton');
     saveButton.disabled = true;
     try {
+        if (!documentRecord.documentName || !documentRecord.ownerName || !documentRecord.responsibleName) throw new Error(t('doc_update_failed'));
         const result = await db.updateEmployeeDocument(documentId, documentRecord);
+        if (!canManageEmployeeDocument(currentRecord)) return;
         if (!result.success) throw result.error || new Error(t('doc_update_failed'));
         window.closeEmployeeDocumentModal();
         showToast(t('doc_update_success'), 'success');
@@ -7828,7 +7877,9 @@ window.deleteEmployeeDocument = documentId => {
     }
 
     window.showConfirmModal(t('doc_delete_title'), t('doc_delete_confirm'), async () => {
+        if (!canManageEmployeeDocument(documentRecord)) return;
         const result = await db.deleteEmployeeDocument(documentId);
+        if (!canManageEmployeeDocument(documentRecord)) return;
         if (result.success) {
             showToast(t('doc_delete_success'), 'success');
             renderView('documents');
@@ -7868,73 +7919,21 @@ window.printEmployeeDocument = documentId => {
     window.printWithLetterhead(escapeHTML(documentRecord.doc_name || t('doc_print_title')), printContent);
 };
 
-function renderEmployeeDocumentRow(documentRecord) {
-    const expiryInfo = getDocumentExpiryInfo(documentRecord.expiration_date);
-    const expirationDate = documentRecord.expiration_date
-        ? new Date(`${documentRecord.expiration_date}T00:00:00`).toLocaleDateString()
-        : '-';
-
-    return `
-        <tr>
-            <td data-label="${escapeHTML(t('doc_document_id'))}">${escapeHTML(String(documentRecord.document_id || '-'))}</td>
-            <td data-label="${escapeHTML(t('doc_document_name'))}">${escapeHTML(documentRecord.doc_name || '-')}</td>
-            <td data-label="${escapeHTML(t('doc_owner_name'))}">${escapeHTML(documentRecord.owner_name || '-')}</td>
-            <td data-label="${escapeHTML(t('doc_owner_email'))}" class="document-email-cell">${escapeHTML(documentRecord.owner_email || '-')}</td>
-            <td data-label="${escapeHTML(t('doc_responsible_name'))}">${escapeHTML(documentRecord.responsible_name || '-')}</td>
-            <td data-label="${escapeHTML(t('doc_responsible_email'))}" class="document-email-cell">${escapeHTML(documentRecord.responsible_email || '-')}</td>
-            <td data-label="${escapeHTML(t('doc_expiry_date'))}">${expirationDate}</td>
-            <td data-label="${escapeHTML(t('doc_days_left'))}">${expiryInfo.daysLeft === null ? '-' : expiryInfo.daysLeft}</td>
-            <td data-label="${escapeHTML(t('status'))}"><span class="status-badge ${expiryInfo.statusClass}">${escapeHTML(expiryInfo.status || '-')}</span></td>
-            <td data-label="${escapeHTML(t('doc_owner_phone'))}">${escapeHTML(documentRecord.owner_phone || '-')}</td>
-            <td data-label="${escapeHTML(t('ui_actions'))}" class="employee-document-actions">
-                <div class="employee-document-action-buttons">
-                    <button type="button" class="btn-secondary" style="padding:0.4rem;" onclick="viewEmployeeDocument('${escapeHTML(documentRecord.id)}')" title="${t('doc_action_view')}" aria-label="${t('doc_action_view')}"><i data-lucide="eye" style="width:14px;height:14px;"></i></button>
-                    <button type="button" class="btn-secondary" style="padding:0.4rem;" onclick="editEmployeeDocument('${escapeHTML(documentRecord.id)}')" title="${t('doc_action_edit')}" aria-label="${t('doc_action_edit')}"><i data-lucide="edit-2" style="width:14px;height:14px;"></i></button>
-                    <button type="button" class="btn-secondary" style="padding:0.4rem;" onclick="printEmployeeDocument('${escapeHTML(documentRecord.id)}')" title="${t('doc_action_print')}" aria-label="${t('doc_action_print')}"><i data-lucide="printer" style="width:14px;height:14px;"></i></button>
-                    <button type="button" class="btn-secondary" style="padding:0.4rem; color:var(--color-danger);" onclick="deleteEmployeeDocument('${escapeHTML(documentRecord.id)}')" title="${t('doc_action_delete')}" aria-label="${t('doc_action_delete')}"><i data-lucide="trash-2" style="width:14px;height:14px;"></i></button>
-                </div>
-            </td>
-        </tr>
-    `;
+function matchesDocumentExpiry(documentStatusFilter,daysLeft) {
+    if (documentStatusFilter === 'expired') return daysLeft !== null && daysLeft <= 0;
+    if (documentStatusFilter === 'expiring') return daysLeft !== null && daysLeft > 0 && daysLeft <= 30;
+    if (documentStatusFilter === 'active') return daysLeft !== null && daysLeft > 30;
+    return daysLeft === null;
 }
 
 async function renderDocuments() {
-    const isManagerOrAdmin = currentUserRole === 'ADMIN' || (currentUserRole === 'MANAGER' || currentUserRole === 'SUPERVISOR') || currentUserRole === 'SUPERVISOR';
-    let docs = await db.fetchDocuments(isManagerOrAdmin ? null : currentUser.id);
-    let uploadedDocs = await db.fetchEmployeeDocuments(isManagerOrAdmin ? null : currentUser.id);
-
-    if (isManagerOrAdmin && currentUserRole !== 'ADMIN') {
-        const users = await db.fetchUsers();
-        const teamIds = users.filter(u => u.manager_id === currentUser.id).map(u => u.id);
-        teamIds.push(currentUser.id);
-        docs = docs.filter(d => teamIds.includes(d.employee_id));
-        uploadedDocs = uploadedDocs.filter(d => teamIds.includes(d.employee_id));
-    }
-
-    window.currentEmployeeDocuments = uploadedDocs;
-    const documentStatusFilter = normalizeDocumentStatusFilter(new URLSearchParams(window.location.search).get('documentStatus'));
-    const visibleUploadedDocs = uploadedDocs.filter(documentRecord => {
-        if (!documentStatusFilter) return true;
-        const daysLeft = getDocumentExpiryInfo(documentRecord.expiration_date).daysLeft;
-        if (documentStatusFilter === 'expired') return daysLeft !== null && daysLeft <= 0;
-        return daysLeft !== null && daysLeft > 0 && daysLeft <= 30;
-    });
-
-    return `
-        <div class="page-header fade-in-up">
-            <div>
-                <h1 class="page-title">${t('nav_documents')}</h1>
-                <p class="page-subtitle">${t('doc_sub')}</p>
-            </div>
-        </div>
-        <div class="dashboard-grid fade-in-up">
-            <div class="card col-span-12 document-upload-launcher">
-                <button type="button" class="btn-primary" onclick="document.getElementById('employeeDocumentUploadModal').classList.add('active')"><i data-lucide="plus"></i> ${t('doc_add_new') || 'Add New'}</button>
-            </div>
+    const center = await documentCenter.load();
+    if (!center || !documentCenter.openState()) return center;
+    return center + `
             <!-- Upload Official Document -->
             <div class="modal" id="employeeDocumentUploadModal">
               <div class="modal-content document-upload-modal-content">
-                <button type="button" class="icon-btn modal-close-btn" aria-label="Close" onclick="document.getElementById('employeeDocumentUploadModal').classList.remove('active')"><i data-lucide="x"></i></button>
+                <button type="button" class="icon-btn modal-close-btn" aria-label="${t('html_cancel')}" onclick="document.getElementById('employeeDocumentUploadModal').classList.remove('active')"><i data-lucide="x"></i></button>
                 <div class="card-title">${t('doc_upload_title')}</div>
                 <form autocomplete="off" onsubmit="handleEmployeeDocSave(event)">
                     <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 1rem;">
@@ -7946,12 +7945,13 @@ async function renderDocuments() {
                             <label class="form-label" for="empDocName">${t('doc_document_type')}</label>
                             <select id="empDocName" class="form-control" onchange="handleEmployeeDocumentTypeChange()" required>
                                 <option value="" selected disabled>${t('doc_select_type')}</option>
-                                <option value="Iqaman">Iqaman</option>
-                                <option value="Passport">Passport</option>
-                                <option value="CR File">CR File</option>
-                                <option value="License">License</option>
-                                <option value="Employee's Working License">Employee's Working License</option>
-                                <option value="Subscription">Subscription</option>
+                                <option value="Iqaman">${currentLang==='ar'?"الإقامة":"Iqama"}</option>
+                                <option value="Contract">${currentLang==='ar'?'عقد':'Contract'}</option>
+                                <option value="Passport">${currentLang==='ar'?"جواز السفر":"Passport"}</option>
+                                <option value="CR File">${currentLang==='ar'?"السجل التجاري":"CR File"}</option>
+                                <option value="License">${currentLang==='ar'?"رخصة":"License"}</option>
+                                <option value="Employee's Working License">${currentLang==='ar'?"رخصة عمل الموظف":"Employee's Working License"}</option>
+                                <option value="Subscription">${currentLang==='ar'?"اشتراك":"Subscription"}</option>
                             </select>
                         </div>
                         <div class="form-group">
@@ -7983,10 +7983,6 @@ async function renderDocuments() {
                             <input type="text" id="empStatus" class="form-control" readonly>
                         </div>
                         <div class="form-group">
-                            <label class="form-label">${t('doc_notified_30_days')}</label>
-                            <input type="text" class="form-control" value="${t('doc_yes')}" readonly>
-                        </div>
-                        <div class="form-group">
                             <label class="form-label">${t('doc_owner_phone')} <small class="optional-field-label">${t('ph_optional')}</small></label>
                             <input type="tel" id="empOwnerPhone" class="form-control">
                         </div>
@@ -8009,32 +8005,6 @@ async function renderDocuments() {
                 </form>
               </div>
             </div>
-            
-
-            <div class="card col-span-12">
-                <div class="employee-document-table-heading">
-                    <div>
-                        <div class="card-title">${currentUserRole === 'ADMIN' ? t('doc_all_uploaded') : t('doc_my_uploaded')}</div>
-                        ${documentStatusFilter ? `<p class="employee-document-filter-summary">${t('doc_showing_filter')}: <strong>${documentStatusFilter === 'expired' ? t('docs_expired') : t('docs_expiring')}</strong> (${visibleUploadedDocs.length})</p>` : ''}
-                    </div>
-                    <div class="employee-document-status-filters" role="group" aria-label="${t('doc_filter_by_status')}">
-                        <button type="button" class="btn-secondary ${!documentStatusFilter ? 'active' : ''}" onclick="setEmployeeDocumentStatusFilter('')">${t('doc_filter_all')}</button>
-                        <button type="button" class="btn-secondary ${documentStatusFilter === 'expired' ? 'active' : ''}" onclick="setEmployeeDocumentStatusFilter('expired')">${t('docs_expired')}</button>
-                        <button type="button" class="btn-secondary ${documentStatusFilter === 'expiring' ? 'active' : ''}" onclick="setEmployeeDocumentStatusFilter('expiring')">${t('docs_expiring')}</button>
-                    </div>
-                </div>
-                <div class="table-responsive employee-documents-table-wrap">
-                    <table class="data-table employee-documents-table">
-                        <thead><tr><th>${t('doc_document_id')}</th><th>${t('doc_document_name')}</th><th>${t('doc_owner_name')}</th><th>${t('doc_owner_email')}</th><th>${t('doc_responsible_name')}</th><th>${t('doc_responsible_email')}</th><th>${t('doc_expiry_date')}</th><th>${t('doc_days_left')}</th><th>${t('status')}</th><th>${t('doc_owner_phone')}</th><th>${t('ui_actions')}</th></tr></thead>
-                        <tbody>
-                            ${visibleUploadedDocs.length === 0 ? `<tr class="employee-documents-empty"><td colspan="11" style="text-align: center; color: var(--color-text-secondary); padding: 1rem;">${documentStatusFilter ? t('doc_no_matching_status') : t('doc_no_uploaded')}</td></tr>` : visibleUploadedDocs.map(renderEmployeeDocumentRow).join('')}
-                        </tbody>
-                    </table>
-                </div>
-            </div>
-
-            <!-- Removed HR Letter Requests (moved to Employee Requests page) -->
-        </div>
     `;
 }
 
@@ -13665,6 +13635,10 @@ window.renderView = async function (viewId, isBack = false) {
     document.body.classList.remove('crm-dashboard-active');
     if (currentView === 'employees' || viewId === 'employees') window.currentAdminUsers = [];
     if (currentView === 'time' && viewId !== 'time') attendanceLog.clear();
+    if (currentView === 'documents' || viewId === 'documents') {
+        window.resetDocumentsSession?.();
+        delete window.viewHTMLCache.documents;
+    }
     if (currentView === 'payroll' || viewId === 'payroll') {
         window.resetPayrollSession?.();
         delete window.viewHTMLCache.payroll;
@@ -13770,7 +13744,10 @@ window.renderView = async function (viewId, isBack = false) {
             case 'schedule': content = await renderSchedule(); break;
             case 'notifications': content = await renderNotifications(); break;
             case 'performance': content = await renderPerformance(); break;
-            case 'documents': content = await renderDocuments(); break;
+            case 'documents':
+                content = await renderDocuments();
+                if (!content) return;
+                break;
             case 'profile': content = await renderProfile(); break;
             case 'projects': content = await renderProjects(); break;
             case 'project-command-center': content = await renderProjectCommandCenter(); break;
@@ -13829,7 +13806,7 @@ window.renderView = async function (viewId, isBack = false) {
             window.closeMobileNavigation({ restoreFocus: false });
         }
         console.log("renderView: updating viewContainer.innerHTML for", viewId);
-        if (!['employees','profile','time','payroll'].includes(viewId) && !uncachedRequestViews.has(viewId)) window.viewHTMLCache[viewId] = content;
+        if (!['employees','profile','time','payroll','documents'].includes(viewId) && !uncachedRequestViews.has(viewId)) window.viewHTMLCache[viewId] = content;
         // Always update the view with the fresh content!
         viewContainer.innerHTML = content;
         applyFeatureAccessControls(viewContainer);
@@ -13862,7 +13839,7 @@ window.renderView = async function (viewId, isBack = false) {
         console.log("renderView: done updating DOM.");
     } else {
         console.log("renderView: skipped DOM update because currentView changed.");
-        if (!['employees','profile','time','payroll'].includes(viewId) && !uncachedRequestViews.has(viewId)) window.viewHTMLCache[viewId] = content;
+        if (!['employees','profile','time','payroll','documents'].includes(viewId) && !uncachedRequestViews.has(viewId)) window.viewHTMLCache[viewId] = content;
     }
 
     // Show Back only when the app has an in-app parent or the current URL is
@@ -20706,7 +20683,7 @@ document.addEventListener('keydown', function (event) {
 const pageFilterSelector = 'table.data-table tbody tr, .card, .task-card, .list-group-item, .project-card, .client-card';
 function getPageFilterItems() {
     const root = document.getElementById('viewContainer');
-    if (root?.querySelector('.people-directory, #attendanceWorkspace, #leaveWorkspace, #payrollWorkspace, .lv-report, #myRequests')) return [];
+    if (root?.querySelector('.people-directory, #attendanceWorkspace, #leaveWorkspace, #payrollWorkspace, #docCenter, .lv-report, #myRequests')) return [];
     return [...(root?.querySelectorAll(pageFilterSelector) || [])].filter(item => {
         if (item.tagName === 'TR' && item.cells.length === 1 && item.cells[0].colSpan > 1) return false;
         return !item.querySelector(pageFilterSelector) && item.getClientRects().length > 0;

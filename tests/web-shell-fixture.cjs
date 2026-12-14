@@ -12,7 +12,7 @@ const database = `${riyadhDate}\nconst db = {
     fetchUserPermissions: async () => ['dashboard', 'requests', 'documents', 'time', 'projects'],
     fetchAllRolePermissions: async () => [{role:'EMPLOYEE', allowed_pages:['tasks']}],
     fetchDocuments: async () => [],
-    fetchEmployeeDocuments: async () => []
+    fetchDocumentRegister: async () => []
 };`;
 
 async function loadShell(page) {

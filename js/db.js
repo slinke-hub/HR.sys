@@ -3074,38 +3074,66 @@ const db = {
     // ==========================================
     // EMPLOYEE DOCUMENTS UPLOAD
     // ==========================================
-    async fetchEmployeeDocuments(employeeId = null) {
-        if (!supabaseClient) return [];
-        try {
-            let query = supabaseClient
-                .from('employee_documents')
-                .select('id, document_id, employee_id, doc_name, doc_type, owner_name, owner_email, responsible_name, responsible_email, expiration_date, notified_30_days, owner_phone, status, last_notification_status, last_notified_at, last_notification_error, created_at')
-                .order('created_at', { ascending: false });
-            if (employeeId) {
-                query = query.eq('employee_id', employeeId);
+    // Scope metadata at the database boundary. Binary files are fetched only on demand.
+    async fetchDocumentRegister(source, employeeIds) {
+        if (!supabaseClient || (employeeIds !== null && (!Array.isArray(employeeIds) || !employeeIds.length))) return null;
+        const docFields = 'id,document_id,employee_id,doc_name,doc_type,owner_name,owner_email,responsible_name,responsible_email,expiration_date,owner_phone,last_notification_status,last_notified_at,last_notification_error';
+        const configs = {
+            documents: ['employee_documents', docFields, ',employee_document_reviews(id,decision,submitted_by,reviewed_at,reason)'],
+            contracts: ['contracts', 'id,employee_id,end_date,contract_type', ',is_archived'],
+            reminders: ['reminders', 'id,renewal_key,due_date,user_id', '']
+        };
+        if (!Object.hasOwn(configs,source)) return null;
+        const [table,columns,extra] = configs[source];
+        if (source==='reminders' && employeeIds?.length!==1) return null;
+        const read = async extended=>{
+            const result = [];
+            const groups = [];
+            if (employeeIds===null) groups.push(null);
+            else for (let i=0;i<employeeIds.length;i+=75) groups.push(employeeIds.slice(i,i+75));
+            for (const group of groups) {
+                let offset = 0;
+                for (;;) {
+                    let query = supabaseClient.from(table).select(columns+(extended?extra:''),{count:'exact'}).order('id');
+                    if (source==='reminders') query = query.eq('user_id',group[0]).eq('status','pending').not('renewal_key','is',null);
+                    else if (group) query = query.in('employee_id',group);
+                    if (extended && source==='documents') query = query.is('employee_document_reviews.superseded_at',null);
+                    if (extended && source==='contracts') query = query.or('is_archived.is.null,is_archived.eq.false');
+                    const {data,error,count} = await query.range(offset,offset+249);
+                    if (error) throw error;
+                    if (!Array.isArray(data) || !Number.isInteger(count)) return null;
+                    result.push(...data);
+                    offset += data.length;
+                    if (offset===count) break;
+                    if (!data.length || offset>count) return null;
+                }
             }
-            const { data, error } = await query;
-            if (error) throw error;
-            return (Array.isArray(data) ? data.map(applyI18nGetters) : applyI18nGetters(data));
-        } catch (error) {
-            console.error("fetchEmployeeDocuments Error:", error);
-            return [];
+            return result;
+        };
+        try { return await read(true); }
+        catch (error) {
+            // Older installations can still display the register without reviews.
+            if (extra && ['PGRST200','PGRST204','42703','42P01'].includes(error?.code)) {
+                try { return await read(false); } catch { return null; }
+            }
+            return null;
         }
     },
-    async fetchEmployeeDocumentFile(documentId) {
-        if (!supabaseClient) return { success: false, error: new Error('Supabase not initialized') };
+    async reviewEmployeeDocument(documentId,version,decision,reason) {
         try {
-            const { data, error } = await supabaseClient
-                .from('employee_documents')
-                .select('doc_base64, doc_type, doc_name')
-                .eq('id', documentId)
-                .single();
-            if (error) throw error;
-            return { success: true, data };
-        } catch (error) {
-            console.error('fetchEmployeeDocumentFile Error:', error);
-            return { success: false, error };
-        }
+            const {data,error} = await supabaseClient.rpc('review_employee_document',{
+                p_document:documentId,p_version:version,p_decision:decision,p_reason:reason
+            });
+            return !error && data===true;
+        } catch { return false; }
+    },
+    async fetchEmployeeDocumentFile(documentId, employeeId) {
+        if (!supabaseClient || !documentId || !employeeId) return {success:false};
+        try {
+            const {data,error} = await supabaseClient.from('employee_documents')
+                .select('doc_base64,doc_type').eq('id',documentId).eq('employee_id',employeeId).single();
+            return {success:!error && !!data,data};
+        } catch { return {success:false}; }
     },
     async uploadEmployeeDocument(employeeId, documentRecord) {
         if (!supabaseClient) return { success: false };
