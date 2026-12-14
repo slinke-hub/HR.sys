@@ -3,7 +3,8 @@ const path = require('path');
 
 const root = path.resolve(__dirname, '..');
 const migration = fs.readFileSync(path.join(root, 'supabase', 'migrations', '20260928120000_notification_backend_services.sql'), 'utf8');
-const applyScript = fs.readFileSync(path.join(root, 'supabase', 'staging', 'apply-notification-backend-services.ps1'), 'utf8');
+const staging = process.env.HR_STAGING_FIXTURES || path.join(root, 'supabase', 'staging');
+const applyScript = fs.readFileSync(path.join(staging, 'apply-notification-backend-services.ps1'), 'utf8');
 const db = fs.readFileSync(path.join(root, 'js', 'db.js'), 'utf8');
 const shared = fs.readFileSync(path.join(root, 'src', 'shared', 'notification-contract.ts'), 'utf8');
 const services = fs.readFileSync(path.join(root, 'src', 'shared', 'domain-services.ts'), 'utf8');

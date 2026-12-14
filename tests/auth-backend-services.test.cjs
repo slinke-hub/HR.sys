@@ -6,12 +6,13 @@ const path = require('node:path');
 const root = path.join(__dirname, '..');
 const read = file => fs.readFileSync(path.join(root, file), 'utf8');
 
-const sql = read('supabase/staging/auth_backend_services.sql');
+const sql = read('supabase/migrations/20260930100000_auth_backend_services.sql');
 const db = read('js/db.js');
 const app = read('js/app.js');
 const bridge = read('js/shared-services.js');
 const contract = read('src/shared/auth-contract.ts');
-const readinessScript = read('supabase/staging/auth-readiness-test.ps1');
+const staging = process.env.HR_STAGING_FIXTURES || path.join(root, 'supabase', 'staging');
+const readinessScript = fs.readFileSync(path.join(staging, 'auth-readiness-test.ps1'), 'utf8');
 
 for (const fn of ['admin_get_user_email', 'admin_update_user_credentials', 'admin_reset_user_password', 'admin_set_user_lock']) {
   assert.match(sql, new RegExp(`CREATE OR REPLACE FUNCTION public\\.${fn}`));

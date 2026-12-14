@@ -6,9 +6,21 @@ let currentView = 'login';
 let loginMode = 'login';
 let currentUser = null;
 let viewSessionEpoch = 0;
+let pageAccessRefreshPromise = null;
 const pristineTaskPanelMarkup = document.getElementById('taskSidePanel')?.innerHTML || '';
 function clearSessionViewState() {
     viewSessionEpoch += 1;
+    pageAccessRefreshPromise = null;
+    window.businessFinancialAccess = { userId: null, allowed: false };
+    window.companyEmployeeNameDirectory = [];
+    window.companyEmployeeNamesById = {};
+    window.allUserPermsData = [];
+    window.adminPageAccessRoleData = [];
+    window.adminPageAccessWorkspaceState = null;
+    window.adminPageAccessFilterState = null;
+    window.originalUserRole = null;
+    document.getElementById('revertRoleBtn')?.remove();
+    window.sidebarDepartmentsCache = null;
     window.appRolePermissionsCache = [];
     window.appUserPermissions = [];
     window.appUserDisabledFeatures = [];
@@ -38,6 +50,18 @@ function clearSessionViewState() {
     window.taskV2SelectedProject = 'all';
     window.taskV2HealthFilter = 'all';
     window.MogamCrmDashboard?.unmount?.();
+    document.querySelectorAll?.('.modal').forEach(modal => {
+        modal.classList.remove('show', 'active');
+        modal.style.removeProperty('display');
+        modal.querySelectorAll('form').forEach(form => form.reset());
+        modal.querySelectorAll('#adminPasswordResetUserId').forEach(input => input.value = '');
+        modal.querySelectorAll('#adminPasswordResetUserName').forEach(label => label.textContent = '');
+        modal.querySelectorAll('input[type="password"], input[autocomplete="new-password"]').forEach(input => {
+            input.value = '';
+            input.type = 'password';
+        });
+    });
+    document.getElementById('payslipContent')?.replaceChildren();
     const panel = document.getElementById('taskSidePanel');
     if (panel) {
         panel.innerHTML = pristineTaskPanelMarkup;
@@ -365,12 +389,14 @@ const isExecutiveAdminProfile = (profile = currentUserProfile) => {
     });
 };
 async function primeExecutiveEmployeeNameDirectory(profile = currentUserProfile) {
+    const epoch = viewSessionEpoch;
     if (!isExecutiveAdminProfile(profile)) {
         window.companyEmployeeNameDirectory = [];
         window.companyEmployeeNamesById = {};
         return [];
     }
     const profiles = await db.fetchAllProfiles(true);
+    if (epoch !== viewSessionEpoch) return [];
     window.companyEmployeeNameDirectory = profiles || [];
     window.companyEmployeeNamesById = Object.fromEntries((profiles || []).map(employee => [String(employee.id), employee]));
     return profiles || [];
@@ -384,7 +410,9 @@ async function ensureBusinessFinancialAccess(force = false) {
     const userId = currentUser?.id || null;
     if (!userId) return false;
     if (!force && window.businessFinancialAccess.userId === userId) return window.businessFinancialAccess.allowed === true;
+    const epoch = viewSessionEpoch;
     const allowed = await db.canViewBusinessFinancials();
+    if (epoch !== viewSessionEpoch || userId !== currentUser?.id) return false;
     window.businessFinancialAccess = { userId, allowed: allowed === true };
     return allowed === true;
 }
@@ -891,13 +919,16 @@ window.handleAdminPasswordReset = async (event) => {
     }
 
     const submitButton = document.getElementById('adminPasswordResetSubmit');
+    const epoch = viewSessionEpoch;
     submitButton.disabled = true;
     try {
         const result = await db.resetUserPassword(userId, newPassword);
+        if (epoch !== viewSessionEpoch) return;
         if (!result.success) throw result.error || new Error(t('toast_failed_to_reset_password'));
         window.closeAdminPasswordResetModal();
         showToast(t('password_reset_success'), 'success');
     } catch (error) {
+        if (epoch !== viewSessionEpoch) return;
         showToast(error?.message || t('toast_failed_to_reset_password'), 'danger');
     } finally {
         submitButton.disabled = false;
@@ -2876,50 +2907,51 @@ window.handlePostCommunityMessage = async (e) => {
     }
 };
 
-window.handleLogout = async function () {
-    clearSessionViewState();
-    try {
-        await db.logout();
-    } catch (error) {
-        console.error("Logout error:", error);
-    }
-
-    stopRecentLoginsRealtime();
-    stopNotificationsRealtime();
-    // Preserve custom translations and other important local preferences across logins
-    const customI18n = localStorage.getItem('custom_i18n');
-    const pwaPrompt = localStorage.getItem('pwaPromptDismissed');
-    const appLang = localStorage.getItem('app_lang');
-
-    localStorage.clear();
-
-    if (customI18n) localStorage.setItem('custom_i18n', customI18n);
-    if (pwaPrompt) localStorage.setItem('pwaPromptDismissed', pwaPrompt);
-    if (appLang) localStorage.setItem('app_lang', appLang);
-    sessionStorage.clear();
-
-    // Clear Payroll Modals and Forms for security
-    const payrollForms = ['payrollLogSalesForm', 'payrollLogAbsenceForm', 'payrollNewLoanForm'];
-    payrollForms.forEach(id => {
-        const form = document.getElementById(id);
-        if (form) form.reset();
-    });
-    const payslipModal = document.getElementById('payslipModal');
-    if (payslipModal) {
-        const payslipContent = document.getElementById('payslipContent');
-        if (payslipContent) payslipContent.innerHTML = '';
-    }
-
+function resetToLogin() {
     currentUser = null;
     currentUserRole = null;
     currentUserProfile = null;
-    window.businessFinancialAccess = { userId: null, allowed: false };
     currentView = 'login';
     viewHistory = [];
     appHistoryInitialized = false;
     document.querySelector('.sidebar').style.display = 'none';
     document.querySelector('.topbar').style.display = 'none';
-    await renderView('login');
+    document.getElementById('topbarAvatar')?.removeAttribute('src');
+    document.querySelectorAll('#topbarName, .topbar .user-role').forEach(el => el.textContent = '');
+    clearSessionViewState();
+    stopRecentLoginsRealtime();
+    stopNotificationsRealtime();
+    stopTasksRealtime();
+    stopDashboardKpiRealtime();
+    stopProjectPortfolioRealtime();
+    stopCrmAnalyticsRealtime();
+    sessionStorage.clear();
+    return renderView('login');
+}
+
+let lastAuthUserId = null;
+window.handleLogout = async function () {
+    // Remove private content immediately even if sign-out stalls.
+    const previousId = currentUser?.id;
+    const loginView = resetToLogin();
+    try {
+        await db.logout();
+    } catch (error) {
+        console.error("Logout error:", error);
+    }
+    // A newer session can already own storage in another tab.
+    if (!currentUser && (!lastAuthUserId || lastAuthUserId === previousId)) {
+        const preferences = ['custom_i18n', 'pwaPromptDismissed', 'app_lang']
+            .map(key => [key, localStorage.getItem(key)]);
+        localStorage.clear();
+        for (const [key, value] of preferences) if (value) localStorage.setItem(key, value);
+    }
+    await loginView;
+};
+
+function acceptsSessionProfile(result, userId) {
+    return Boolean(userId && !result?.error && result?.profile?.id === userId &&
+        (!result.user || result.user.id === userId) && result.profile.is_active !== false);
 }
 
 // The admin overview uses the same staged decision as Leave and Approvals.
@@ -2930,7 +2962,12 @@ window.handleLeaveAction = (id, decision) => window.handleRequestAction('leave_r
 async function getCurrentDepartmentName() {
     const profile = currentUserProfile || currentUser || {};
     if (!profile.department_id) return '';
-    window.sidebarDepartmentsCache ||= await db.fetchDepartments();
+    if (!window.sidebarDepartmentsCache) {
+        const epoch = viewSessionEpoch;
+        const departments = await db.fetchDepartments();
+        if (epoch !== viewSessionEpoch) return '';
+        window.sidebarDepartmentsCache = departments || [];
+    }
     return window.sidebarDepartmentsCache.find(department => department.id === profile.department_id)?.name || '';
 }
 
@@ -3054,21 +3091,21 @@ function applyFeatureAccessControls(root = document) {
 }
 window.applyFeatureAccessControls = applyFeatureAccessControls;
 
-let pageAccessRefreshPromise = null;
 async function canCurrentUserAccessView(viewId) {
     if (hasExplicitPageGrant(viewId)) return true;
     if (!currentUser?.id || isAdminRole(currentUserRole || currentUserProfile?.role)) return false;
 
     // Admins may grant access while another employee session is still open.
     // Refresh once on a denied check so the new grant takes effect immediately.
+    const epoch = viewSessionEpoch;
     if (!pageAccessRefreshPromise) {
         pageAccessRefreshPromise = Promise.all([
             window.loadUserPermissions(currentUser.id),
             window.loadRolePermissions()
-        ]).finally(() => { pageAccessRefreshPromise = null; });
+        ]).finally(() => { if (epoch === viewSessionEpoch) pageAccessRefreshPromise = null; });
     }
     await pageAccessRefreshPromise;
-    return hasExplicitPageGrant(viewId);
+    return epoch === viewSessionEpoch && hasExplicitPageGrant(viewId);
 }
 
 window.updateSidebarVisibility = async function () {
@@ -3138,10 +3175,12 @@ window.handleLoginSubmit = async function (e) {
     loginBtn.disabled = true;
     lucide.createIcons();
 
+    const attemptEpoch = viewSessionEpoch;
     const { user, error } = await db.login(email, password);
 
     loginBtn.innerHTML = originalBtnText;
     loginBtn.disabled = false;
+    if (attemptEpoch !== viewSessionEpoch) return;
 
     if (error || !user) {
         console.error("Login Error:", error);
@@ -3150,34 +3189,37 @@ window.handleLoginSubmit = async function (e) {
         return;
     }
 
-    await db.resetLoginLockout(email);
-
+    if (lastAuthUserId && lastAuthUserId !== user.id) return resetToLogin();
     clearSessionViewState();
     currentUser = user;
     const loginEpoch = viewSessionEpoch;
+    await db.resetLoginLockout(email);
+    if (loginEpoch !== viewSessionEpoch) return;
 
     // Update last_login
     await db.updateLastLogin(user.id);
+    if (loginEpoch !== viewSessionEpoch) return;
 
     const profileResult = db.getCurrentUserProfile
         ? await db.getCurrentUserProfile()
         : { profile: await db.getUserProfile(user.id), error: null };
+    if (loginEpoch !== viewSessionEpoch || currentUser?.id !== user.id) return;
     const profile = profileResult?.profile || null;
-    if (profileResult?.error || !profile) {
-        await db.logout();
-        currentUser = null;
-        currentUserProfile = null;
-        currentUserRole = null;
-        const locked = profileResult?.error?.code === 'PROFILE_INACTIVE';
+    if (!acceptsSessionProfile(profileResult, user.id)) {
+        const locked = profile?.is_active === false || profileResult?.error?.code === 'PROFILE_INACTIVE';
+        if (profileResult?.user?.id && profileResult.user.id !== user.id) return resetToLogin();
+        await window.handleLogout();
+        if (currentUser) return;
         showToast(locked ? 'This account is locked. Please contact an administrator.' : 'Your HR.sys profile could not be loaded. Please contact an administrator.', 'danger');
-        await renderView('login');
         return;
     }
     {
         await syncLegacyLocalProfilePhoto(profile);
+        if (loginEpoch !== viewSessionEpoch) return;
         currentUserProfile = profile;
         currentUserRole = isExecutiveAdminProfile(profile) ? 'ADMIN' : profile.role;
         await primeExecutiveEmployeeNameDirectory(profile);
+        if (loginEpoch !== viewSessionEpoch) return;
         applyPreferredTheme(profile);
         updateTopbarProfile(profile);
         // Check for Birthday
@@ -3189,10 +3231,12 @@ window.handleLoginSubmit = async function (e) {
 
                 // Check if we already posted it today to prevent duplicates
                 const chat = await db.fetchCommunityChat();
+                if (loginEpoch !== viewSessionEpoch) return;
                 const alreadyPosted = chat.some(m => m.user_id === user.id && m.is_birthday_alert && new Date(m.created_at).toDateString() === today.toDateString());
 
                 if (!alreadyPosted) {
                     await db.postCommunityMessage(user.id, bdayMessage, true);
+                    if (loginEpoch !== viewSessionEpoch) return;
                     showToast(t('birthday_msg'), 'success');
                 }
             }
@@ -6060,6 +6104,9 @@ function initCharts() {
 
 // Render Admin Hub
 window.previewRole = function (role) {
+    if (!currentUser?.id || !isAdminRole(currentUserRole) ||
+        !['EMPLOYEE', 'SUPERVISOR', 'MANAGER'].includes(role)) return;
+    const epoch = viewSessionEpoch;
     if (!window.originalUserRole) window.originalUserRole = currentUserRole;
     currentUserRole = role;
     window.updateSidebarVisibility();
@@ -6085,6 +6132,7 @@ window.previewRole = function (role) {
         btn.style.alignItems = 'center';
 
         btn.onclick = function () {
+            if (epoch !== viewSessionEpoch || !window.originalUserRole) return;
             currentUserRole = window.originalUserRole;
             window.originalUserRole = null;
             document.body.removeChild(btn);
@@ -6555,6 +6603,7 @@ async function renderAdmin() {
 }
 
 async function renderAdminPageAccess() {
+    const epoch = viewSessionEpoch;
     if (!isAdminRole(currentUserRole)) return `<div class="page-header"><h1 class="page-title">${t('analy_unauth') || 'Unauthorized'}</h1></div>`;
 
     const [perms, allUserPerms, allProfiles, depts] = await Promise.all([
@@ -6563,6 +6612,7 @@ async function renderAdminPageAccess() {
         db.fetchAllProfiles(),
         db.fetchDepartments(false, true)
     ]);
+    if (epoch !== viewSessionEpoch || !isAdminRole(currentUserRole)) return '';
 
     const localize = (english, arabic) => currentLang === 'ar' ? arabic : english;
     const availableViews = [
@@ -6913,7 +6963,7 @@ window.handleCreateUser = async function (e) {
     const employeeId = '';
     const fullName = document.getElementById('newFullName').value;
     const email = document.getElementById('newEmail').value.trim().toLowerCase();
-    const password = document.getElementById('newPassword').value;
+    const password = document.querySelector('#addUserForm #newPassword').value;
     const role = 'EMPLOYEE';
     const jobTitle = '';
     const fullNameAr = document.getElementById('newFullNameAr').value;
@@ -8146,10 +8196,10 @@ async function renderProfile() {
                     <div class="card-title">${t('prof_security')}</div>
                     <form autocomplete="off" class="profile-password" onsubmit="handleUpdatePassword(event)">
                         <div class="form-group" style="flex: 1; margin-bottom: 0; position: relative;">
-                            <label class="form-label" for="newPassword">${t('prof_new_pass')}</label>
-                            <input type="password" autocomplete="new-password" id="newPassword" class="form-control" required minlength="6" style="padding-right: 40px;">
-                            <button type="button" class="password-toggle-btn" aria-label="${peopleLabel('Show or hide password', 'إظهار كلمة المرور أو إخفاؤها')}" onclick="togglePasswordVisibility('newPassword')">
-                                <i data-lucide="eye" id="newPassword-eye-icon" style="width: 20px; height: 20px;"></i>
+                            <label class="form-label" for="profileNewPassword">${t('prof_new_pass')}</label>
+                            <input type="password" autocomplete="new-password" id="profileNewPassword" class="form-control" required minlength="6" style="padding-right: 40px;">
+                            <button type="button" class="password-toggle-btn" aria-label="${peopleLabel('Show or hide password', 'إظهار كلمة المرور أو إخفاؤها')}" onclick="togglePasswordVisibility('profileNewPassword')">
+                                <i data-lucide="eye" id="profileNewPassword-eye-icon" style="width: 20px; height: 20px;"></i>
                             </button>
                         </div>
                         <button type="submit" class="btn-secondary" style="transition: all 0.2s;">${t('prof_update_pass')}</button>
@@ -8261,14 +8311,20 @@ window.handleUpdatePassword = async function (e) {
         return;
     }
     
-    const newPwd = document.getElementById('newPassword').value;
+    const epoch = viewSessionEpoch;
+    const viewer = currentUser?.id;
+    const input = e.target.querySelector('input[autocomplete="new-password"]');
+    if (!viewer || !input) return;
+    const newPwd = input.value;
     const { success, error } = await db.updateUserPassword(newPwd);
+    if (epoch !== viewSessionEpoch || currentUser?.id !== viewer) return;
     if (success) {
         showToast(t('toast_password_updated_successfully'), "success");
-        document.getElementById('newPassword').value = '';
+        input.value = '';
         
         // Increment count
-        await db.incrementPasswordChangeCount(currentUser.id);
+        await db.incrementPasswordChangeCount(viewer);
+        if (epoch !== viewSessionEpoch || currentUser?.id !== viewer) return;
         if (currentUserProfile) {
             currentUserProfile.password_changes_count = (currentUserProfile.password_changes_count || 0) + 1;
         }
@@ -18542,46 +18598,35 @@ async function initApp() {
         });
     };
 
-    // Check for existing session
-    const { data: { session } } = await db.getSession();
-
-    // Listen for session expiration or logout
+    // Listen before reading the session so a sign-out during startup wins.
+    const restoreEpoch = viewSessionEpoch;
     db.onAuthStateChange((event, session) => {
-        if (event === 'SIGNED_OUT' || !session) {
-            clearSessionViewState();
-            stopNotificationsRealtime();
-            stopTasksRealtime();
-            currentUser = null;
-            currentUserRole = null;
-            currentUserProfile = null;
-            viewHistory = [];
-            appHistoryInitialized = false;
-            document.querySelector('.sidebar').style.display = 'none';
-            document.querySelector('.topbar').style.display = 'none';
-            currentView = 'login';
-            renderView('login');
+        lastAuthUserId = event === 'SIGNED_OUT' ? null : session?.user?.id || null;
+        if (event === 'SIGNED_OUT' || (currentUser && currentUser.id !== lastAuthUserId)) {
+            // Never sign out a replacement user who authenticated in another tab.
+            void resetToLogin();
         }
     });
-
-    if (session && session.user) {
+    const { data: { session } } = await db.getSession();
+    if (restoreEpoch !== viewSessionEpoch) return;
+    if (session?.user?.id) {
+        if (lastAuthUserId && session.user.id !== lastAuthUserId) return resetToLogin();
         currentUser = session.user;
         const profileResult = db.getCurrentUserProfile
             ? await db.getCurrentUserProfile()
             : { profile: await db.getUserProfile(currentUser.id), error: null };
+        if (restoreEpoch !== viewSessionEpoch || currentUser?.id !== session.user.id) return;
         const profile = profileResult?.profile || null;
-        if (profileResult?.error || !profile) {
-            await db.logout();
-            currentUser = null;
-            currentUserProfile = null;
-            currentUserRole = null;
-            currentView = 'login';
-            await renderView('login');
-            return;
+        if (!acceptsSessionProfile(profileResult, session.user.id)) {
+            if (profileResult?.user?.id && profileResult.user.id !== session.user.id) return resetToLogin();
+            return window.handleLogout();
         }
         await syncLegacyLocalProfilePhoto(profile);
+        if (restoreEpoch !== viewSessionEpoch) return;
         currentUserProfile = profile;
         currentUserRole = isExecutiveAdminProfile(profile) ? 'ADMIN' : profile.role;
         await primeExecutiveEmployeeNameDirectory(profile);
+        if (restoreEpoch !== viewSessionEpoch) return;
         applyPreferredTheme(profile);
 
         updateTopbarProfile(profile);
@@ -18606,8 +18651,11 @@ async function initApp() {
         if (approvalsNav) approvalsNav.style.display = canUseApprovals ? 'flex' : 'none';
         
         await window.loadRolePermissions();
+        if (restoreEpoch !== viewSessionEpoch) return;
         await window.loadUserPermissions(currentUser.id);
+        if (restoreEpoch !== viewSessionEpoch) return;
         await window.updateSidebarVisibility();
+        if (restoreEpoch !== viewSessionEpoch) return;
 
         const restorableViews = new Set([
             'dashboard', 'time', 'leave', 'requests', 'archived',
@@ -18628,7 +18676,9 @@ async function initApp() {
         if (restoredNav && restoredNav.style.display === 'none') currentView = 'dashboard';
 
         await startNotificationsRealtime();
+        if (restoreEpoch !== viewSessionEpoch) return;
         await startTasksRealtime();
+        if (restoreEpoch !== viewSessionEpoch) return;
         subscribeToTranslations();
     } else {
         currentView = 'login';
@@ -18636,6 +18686,7 @@ async function initApp() {
 
     await renderView(currentView);
 
+    if (restoreEpoch !== viewSessionEpoch) return;
     if (currentUser && currentView !== 'login') {
         const startupParams = new URLSearchParams(window.location.search);
         const startupTaskId = startupParams.get('task');
@@ -18644,6 +18695,7 @@ async function initApp() {
         const startupProjectTodoId = startupParams.get('todo');
         if (startupProjectId && startupProjectTodoId) {
             setTimeout(async () => {
+                if (restoreEpoch !== viewSessionEpoch) return;
                 try {
                     await window.openProjectTodoNotification(startupProjectId, startupProjectTodoId, { navigate: false });
                 } catch (e) {
@@ -18652,6 +18704,7 @@ async function initApp() {
             }, 350);
         } else if (startupTaskId) {
             setTimeout(async () => {
+                if (restoreEpoch !== viewSessionEpoch) return;
                 try {
                     await window.openTaskNotification(startupTaskId);
                 } catch (e) {
