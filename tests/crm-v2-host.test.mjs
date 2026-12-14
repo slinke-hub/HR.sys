@@ -93,8 +93,9 @@ try {
   assert.match(await page.$eval('#crmPresentationRequestHelp',e=>e.textContent),/JPEG/);
   await page.evaluate(()=>closeCrmPresentationRequestModal());
   assert.equal((await writes()).length,2);
-  await page.click('#deal-card-DISCUSSION .v2-docs');
+  await move('DISCUSSION','WON');
   await page.waitForSelector('#crmPresentationRequestModal.show');
+  assert.equal(await page.$('#crmOrderModal.show'),null);
   await page.evaluate(()=>{
     for (const field of document.querySelectorAll('#presentationQuoteFile, [data-proposal-file]')) {
       const files = new DataTransfer();
@@ -117,6 +118,10 @@ try {
   await page.evaluate(()=>{closeCrmPresentationRequestModal();openCrmPresentationRequest('QUOTE_PROPOSAL','other');});
   assert.ok(await page.$('#crmPresentationRequestModal.show'));
   await page.evaluate(()=>finishUpload({success:true}));
+  await page.waitForSelector('#crmOrderModal.show');
+  assert.equal(await page.$eval('#orderDealId',e=>e.value),'DISCUSSION');
+  assert.ok(await page.$('#crm-col-DISCUSSION #deal-card-DISCUSSION'));
+  await page.evaluate(()=>closeCRMOrderModal());
   await page.waitForSelector('#deal-card-DISCUSSION option[value=WON]');
   assert.deepEqual((await writes()).slice(2),[['upload','DISCUSSION','fixture',['QUOTATION','PROPOSAL'],true],['submit','DISCUSSION']]);
   console.log('PASS quote and proposal submission preserves files, stable intent during upload, Discussion grouping');
@@ -179,4 +184,52 @@ try {
   assert.equal(await page.$eval('#crmLostDealReason',el=>el.textContent),'Example loss');
   assert.deepEqual(errors,[]);
   console.log('PASS live deal and lost summary handlers with an inactive creator and separate client creator');
+
+  // Exercise the actual five-step details control, including both closing forms.
+  await page.evaluate(()=>{
+    document.querySelector('#crmLostDealSummaryModal').classList.remove('show');
+    window.stageWrites=[];
+    db.updateDealStage=async(id,stage)=>{stageWrites.push([id,stage]);return {success:true};};
+  });
+  await page.addScriptTag({content:section(app,'const crmWebPipeline =','function dealEmployeeName(')});
+  const openDetails=async raw=>{
+    await page.evaluate(async stage=>{payload.deals[0].stage=stage;await openDealWorkflowModal('sample');},raw);
+    await page.waitForSelector('#dealWorkflowModal.show');
+  };
+  const step=n=>'#dealLifecycleStepper button:nth-child('+n+')';
+  const choose=async n=>{
+    await page.click(step(n));
+    await page.waitForSelector('#dealWorkflowStageSave:enabled');
+    await page.click('#dealWorkflowStageSave');
+  };
+  await openDetails('LEAD');
+  assert.ok(await page.$(step(4)+':disabled'));
+  await choose(2);
+  assert.deepEqual(await page.evaluate(()=>stageWrites),[['sample','QUALIFICATION']]);
+  for (const source of ['LEAD','QUALIFICATION','DISCUSSION','NEGOTIATION','PITCH','PROPOSAL']){
+    await openDetails(source);
+    await choose(5);
+    await page.waitForSelector('#lostReasonModal.show');
+    assert.equal(await page.$eval('#lostOldStage',e=>e.value),source);
+    assert.equal(await page.$('#dealWorkflowModal.show'),null);
+    await page.evaluate(()=>closeLostReasonModal());
+  }
+  await openDetails('DISCUSSION');
+  await choose(4);
+  await page.waitForSelector('#crmPresentationRequestModal.show');
+  assert.equal(await page.$eval('#crmPresentationRequestForm',e=>e.dataset.continueToOrder),'1');
+  await page.evaluate(()=>closeCrmPresentationRequestModal());
+  await openDetails('NEGOTIATION');
+  await page.click(step(4));
+  await page.click(step(3));
+  assert.ok(await page.$('#dealWorkflowStageSave:disabled'));
+  await choose(4);
+  await page.waitForSelector('#crmOrderModal.show');
+  assert.equal(await page.$eval('#orderDealId',e=>e.value),'sample');
+  await page.evaluate(()=>closeCRMOrderModal());
+  await openDetails('WON');
+  assert.equal(await page.$('#dealLifecycleStepper button:enabled'),null);
+  assert.deepEqual(await page.evaluate(()=>stageWrites),[['sample','QUALIFICATION']]);
+  assert.deepEqual(errors,[]);
+  console.log('PASS deal details, Lead, all open loss paths, document and order routing, Won stays closed');
 } finally {await browser.close();}
