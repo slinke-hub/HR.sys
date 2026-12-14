@@ -56,6 +56,7 @@
     <link rel="stylesheet" href="css/documents.css?v=2026121407">
     <link rel="stylesheet" href="css/performance.css?v=2026121408">
     <link rel="stylesheet" href="css/recruitment.css?v=2026121409">
+    <link rel="stylesheet" href="css/assistant.css?v=2026121410">
     <style>
         @media (hover: none) and (pointer: coarse) {
             [draggable="true"] {
@@ -143,6 +144,9 @@
                 </div>
 
                 <div class="topbar-actions">
+                    <button type="button" id="hrAssistantButton" class="icon-btn" aria-haspopup="dialog" aria-controls="hrAssistant" hidden>
+                        <i data-lucide="sparkles" aria-hidden="true"></i>
+                    </button>
                     <button type="button" class="header-language-switcher" onclick="window.toggleLanguage()" data-i18n-title="nav_language" aria-label="Switch language" title="Switch language">
                         <i data-lucide="languages"></i>
                     </button>
@@ -1575,7 +1579,7 @@
     <script defer src="js/document-ocr.js?v=2026091503"></script>
     <script defer src="js/runtime-config-resolver.js?v=2026100201"></script>
     <script defer src="runtime-config.js"></script>
-    <script defer src="js/db.js?v=2026121409"></script>
+    <script defer src="js/db.js?v=2026121410"></script>
     <script defer src="js/shared-services.js?v=2026121201"></script>
     <script defer src="js/data.js?v=2026121404"></script>
     <script defer src="js/contract.js?v=2026121317"></script>
@@ -1589,7 +1593,9 @@
     <script defer src="js/whatsapp-inbox.js?v=2026121317"></script>
     <script defer src="js/attendance.js?v=2026121404"></script>
     <script defer src="js/leave.js?v=2026121405"></script>
-    <script defer src="js/app.js?v=2026121409"></script>
+    <script defer src="js/assistant-topics.js?v=2026121410"></script>
+    <script defer src="js/assistant.js?v=2026121410"></script>
+    <script defer src="js/app.js?v=2026121410"></script>
 
     <!-- Payroll Log Sales Modal -->
     <div class="modal" id="payrollLogSalesModal">

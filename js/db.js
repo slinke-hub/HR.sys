@@ -1525,6 +1525,14 @@ const db = {
         }
     },
     // ==========================================
+    async fetchAssistantSummary(topic, viewerId) {
+        if (!supabaseClient || !viewerId || !['annual','sick','attendance','requests'].includes(topic)) return null;
+        try {
+            const {data,error} = await supabaseClient.rpc('my_assistant_summary',{p_topic:topic});
+            if (error || data?.viewer !== viewerId || data.topic !== topic || data.day !== getRiyadhDateISO()) return null;
+            return data;
+        } catch { return null; }
+    },
     // Recruitment lists deliberately omit contact details and interview notes.
     async fetchRecruitment(scope,viewerId) {
         if (!supabaseClient || !viewerId || !['company','own'].includes(scope)) return null;

@@ -9,12 +9,17 @@ let viewSessionEpoch = 0;
 const pristineTaskPanelMarkup = document.getElementById('taskSidePanel')?.innerHTML || '';
 function clearSessionViewState() {
     viewSessionEpoch += 1;
+    window.appRolePermissionsCache = [];
+    window.appUserPermissions = [];
+    window.appUserDisabledFeatures = [];
+    window.appUserDisabledPages = [];
     window.resetAttendanceSession?.();
     window.resetLeaveSession?.();
     window.resetPayrollSession?.();
     window.resetDocumentsSession?.();
     window.resetPerformanceSession?.();
     window.resetRecruitmentSession?.();
+    window.hrAssistant?.reset();
     window.closeEmployeeDetailsCard?.();
     window.currentAdminUsers = [];
     window.stopEmployeesRadar?.();
@@ -2913,6 +2918,8 @@ window.appUserDisabledFeatures = [];
 window.appUserDisabledPages = [];
 
 const APP_FEATURE_CATALOG = [
+    { id: 'hr_assistant', label: 'HR assistant', labelAr: 'مساعد الموارد البشرية', group: 'Shared' },
+    { id: 'assistant_personal', label: 'Assistant · personal summaries', labelAr: 'المساعد · الملخصات الشخصية', group: 'Shared' },
     { id: 'dashboard_kpis', label: 'Dashboard KPI cards', labelAr: 'بطاقات مؤشرات لوحة التحكم', group: 'Dashboard' },
     { id: 'dashboard_announcements', label: 'Dashboard announcements', labelAr: 'إعلانات لوحة التحكم', group: 'Dashboard' },
     { id: 'dashboard_employees_radar', label: 'Employees Radar', labelAr: 'رادار الموظفين', group: 'Dashboard' },
@@ -2934,10 +2941,13 @@ const APP_FEATURE_CATALOG = [
 window.appFeatureCatalog = APP_FEATURE_CATALOG;
 
 window.loadRolePermissions = async function() {
+    const epoch = viewSessionEpoch;
     try {
         const perms = await db.fetchAllRolePermissions();
+        if (epoch !== viewSessionEpoch) return;
         window.appRolePermissionsCache = perms || [];
     } catch (e) {
+        if (epoch !== viewSessionEpoch) return;
         console.error("Failed to load role permissions", e);
         window.appRolePermissionsCache = [];
     }
@@ -2945,8 +2955,10 @@ window.loadRolePermissions = async function() {
 
 window.loadUserPermissions = async function(userId) {
     if (!userId) return;
+    const epoch = viewSessionEpoch;
     try {
         const userPerms = await db.fetchUserPermissions(userId);
+        if (epoch !== viewSessionEpoch || currentUser?.id !== userId) return;
         if (Array.isArray(userPerms)) {
             window.appUserPermissions = userPerms;
             window.appUserDisabledFeatures = [];
@@ -2957,6 +2969,7 @@ window.loadUserPermissions = async function(userId) {
             window.appUserDisabledPages = userPerms?.disabledPages || [];
         }
     } catch (e) {
+        if (epoch !== viewSessionEpoch || currentUser?.id !== userId) return;
         console.error("Failed to load user permissions", e);
         window.appUserPermissions = [];
         window.appUserDisabledFeatures = [];
@@ -3037,6 +3050,7 @@ async function canCurrentUserAccessView(viewId) {
 }
 
 window.updateSidebarVisibility = async function () {
+    window.hrAssistant?.sync();
     const normalizedRole = String(currentUserRole || currentUserProfile?.role || '').toUpperCase();
     const adminNav = document.querySelector('.sidebar-nav .nav-item[data-view=\'admin\']');
     const headerNavAdmin = document.getElementById('headerNavAdmin');
@@ -3115,6 +3129,7 @@ window.handleLoginSubmit = async function (e) {
 
     clearSessionViewState();
     currentUser = user;
+    const loginEpoch = viewSessionEpoch;
 
     // Update last_login
     await db.updateLastLogin(user.id);
@@ -3159,6 +3174,10 @@ window.handleLoginSubmit = async function (e) {
         }
     }
 
+    // Load the same page and feature controls on fresh sign-in as on session restore.
+    if (loginEpoch !== viewSessionEpoch || currentUser?.id !== user.id) return;
+    await Promise.all([window.loadRolePermissions(), window.loadUserPermissions(user.id)]);
+    if (loginEpoch !== viewSessionEpoch || currentUser?.id !== user.id) return;
     // Show sidebar and topbar again
     document.querySelector('.sidebar').style.display = '';
     document.querySelector('.topbar').style.display = 'flex';
@@ -13408,6 +13427,7 @@ const performanceViews = new Set(['performance','appraisals_beta','lms_beta']);
 window.renderView = async function (viewId, isBack = false) {
     const renderSessionEpoch = viewSessionEpoch;
     if (!viewId) return;
+    window.hrAssistant?.reset();
     window.closeEmployeeDetailsCard?.();
     window.toggleHeaderSearch?.(false);
     if (viewId === 'null') {
@@ -13464,6 +13484,7 @@ window.renderView = async function (viewId, isBack = false) {
         currentView = 'dashboard';
     }
     if (renderSessionEpoch !== viewSessionEpoch) return;
+    window.hrAssistant?.sync();
     // Give every in-app page a real browser history entry. Android's system
     // Back button and mobile browser Back controls can now traverse app views.
     if (!isBack) syncAppBrowserHistory(viewId, viewId === 'login');
