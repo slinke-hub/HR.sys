@@ -10009,7 +10009,7 @@ html[dir="rtl"] select.form-control[multiple]:not([hidden]) { background-positio
 .archived-tasks-header .page-title { display:flex; align-items:center; gap:.65rem; }
 .archived-tasks-header .page-title svg { width:28px; height:28px; color:var(--color-primary); }
 .archived-tasks-card { padding:0; overflow:hidden; }
-.archived-task-filters { display:grid; grid-template-columns:minmax(220px,1.5fr) minmax(170px,1fr) minmax(170px,1fr) auto; align-items:end; gap:.75rem; padding:1rem; border-bottom:1px solid var(--color-border); }
+.archived-task-filters { display:grid; align-items:end; gap:.75rem; padding:1rem; border-bottom:1px solid var(--color-border); }
 .archived-task-filter-field { display:flex; flex-direction:column; gap:.35rem; min-width:0; color:var(--color-text-secondary); font-size:.75rem; font-weight:700; }
 .archived-task-filter-field > div { position:relative; }
 .archived-task-search svg { position:absolute; inset-inline-start:.8rem; top:50%; width:17px; height:17px; transform:translateY(-50%); color:var(--color-text-secondary); pointer-events:none; }
@@ -10022,10 +10022,32 @@ html[dir="rtl"] select.form-control[multiple]:not([hidden]) { background-positio
 .archived-task-open:hover { color:var(--color-primary-hover, var(--color-primary)); }
 .archived-task-open:focus-visible { outline:2px solid var(--focus-ring, var(--color-primary)); outline-offset:3px; border-radius:2px; }
 .archived-task-table tbody tr[hidden] { display:none; }
+.archived-task-filters { grid-template-columns: minmax(0,1.4fr) minmax(0,1.4fr) minmax(145px,1fr) minmax(120px,1fr) auto; }
+.archived-task-filter-field input { min-width:0; width:100%; }
+.archive-bin { margin-block-end:1rem; border:1px solid var(--border-default); border-radius:12px; background:var(--bg-surface); }
+.archive-bin summary { padding:.85rem 1rem; cursor:pointer; color:var(--text-secondary); font-weight:600; }
+.archive-bin [data-removed] { max-height:42vh; overflow:auto; padding:0 1rem 1rem; }
+.archive-bin [data-removed] > div { padding:.7rem 0; display:flex; align-items:center; justify-content:space-between; gap:1rem; border-top:1px solid var(--border-default); overflow-wrap:anywhere; }
+.archive-bin small { display:block; margin-top:.25rem; color:var(--text-secondary); }
+.archived-task-table .archive-delete { color:var(--danger); border:1px solid var(--border-default); background:var(--bg-surface); padding:.45rem .75rem; border-radius:.6rem; cursor:pointer; font-weight:600; }
+.archived-task-table .archive-delete:hover { background:var(--action-danger-bg); color:var(--action-danger-text); }
+.archived-task-table .archive-delete:focus-visible { outline:2px solid var(--focus-ring); outline-offset:2px; }
+@media (max-width:1100px) {
+  .archived-task-filters { grid-template-columns:repeat(2,minmax(0,1fr)); }
+}
 @media (max-width: 640px) {
   .archived-task-filters { grid-template-columns:1fr; align-items:stretch; }
   .archived-task-filters select, .archived-task-search, .archived-task-filter-field { width:100%; min-width:0; }
   .archived-task-count { align-self:flex-end; }
+  .archived-task-table-wrap .archived-task-table { min-width:0; width:100%; }
+  .archived-task-table thead { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); }
+  .archived-task-table tbody, .archived-task-table tbody .archived-task-row:not([hidden]) { display:block; }
+  .archived-task-table .archived-task-row { padding:.75rem 1rem; border-bottom:1px solid var(--border-default); }
+  .archived-task-table .archived-task-row > td { display:flex; justify-content:space-between; gap:.75rem; min-width:0; padding:.45rem 0; border:0; white-space:normal; overflow-wrap:anywhere; text-align:end; }
+  .archived-task-table .archived-task-row > td::before { content:attr(data-label); flex:none; color:var(--text-secondary); font-weight:600; }
+  .archived-task-table .archived-task-row .archived-task-open { text-align:end; }
+  .archived-task-table .archive-delete { min-height:44px; }
+  .archived-task-table tbody tr[hidden] { display:none !important; }
 }
 
 /* Universal compact modal shell for small phones. Long forms scroll inside

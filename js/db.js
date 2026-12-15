@@ -5609,19 +5609,41 @@ const db = {
             return [];
         }
     },
+    async fetchArchivePeople() {
+        const { data, error } = await supabaseClient.from('profiles')
+            .select('id,emp_index,full_name,display_name_ar').order('emp_index');
+        if (error) return [];
+        return (data || []).map(applyI18nGetters);
+    },
+    async fetchArchiveBin() {
+        const { data, error } = await supabaseClient.rpc('admin_archive_bin');
+        if (error || !Array.isArray(data)) throw error || new Error('Invalid archive response');
+        return data;
+    },
+    async changeArchiveEntry(taskId, archivedAt, action, removalId) {
+        const { data, error } = await supabaseClient.rpc('admin_change_archived_task', {
+            p_task_id: taskId, p_archived_at: archivedAt, p_action: action, p_removal_id: removalId
+        });
+        if (error || !data) throw error || new Error('Archive change was not confirmed');
+        return data;
+    },
     async fetchArchivedTasks() {
-        if (!supabaseClient) return [];
+        if (!supabaseClient) return null;
         try {
-            const { data, error } = await supabaseClient
-                .from('tasks')
-                .select('*')
-                .not('archived_at', 'is', null)
-                .order('archived_at', { ascending: false });
-            if (error) throw error;
-            return Array.isArray(data) ? data.map(applyI18nGetters) : [];
+            const rows = [];
+            const pageSize = 1000;
+            for (;;) {
+                const { data, error } = await supabaseClient.from('tasks').select('*')
+                    .not('archived_at', 'is', null)
+                    .order('archived_at', { ascending: false }).order('id')
+                    .range(rows.length, rows.length + pageSize - 1);
+                if (error) throw error;
+                rows.push(...data);
+                if (data.length < pageSize) return rows.map(applyI18nGetters);
+            }
         } catch (error) {
             console.error("fetchArchivedTasks Error:", error);
-            return [];
+            return null;
         }
     },
     // The database function returns one latest attendance state per employee
