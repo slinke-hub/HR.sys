@@ -43,7 +43,7 @@ const { loadShell } = require('./web-shell-fixture.cjs');
                 };
                 await asRole('MANAGER');
             }, lang);
-            assert.equal(await page.$('#archiveBin, .archive-delete'), null);
+            assert.equal(await page.$('#archiveBin, .archive-delete, .archive-pick, #archiveSelectAll'), null);
             await page.evaluate(() => asRole('ADMIN'));
             const field = async (key,value) => page.$eval('#archivedTask'+key,(el,v)=>{
                 el.value=v;
@@ -77,6 +77,53 @@ const { loadShell } = require('./web-shell-fixture.cjs');
             assert.deepEqual(await page.evaluate(()=>calls),[
                 ['a','2026-12-08T08:00:00Z','delete',null],['a','2026-12-08T08:00:00Z','restore','version']
             ]);
+            await page.evaluate(async () => {
+                const current = await db.fetchArchivedTasks();
+                current.push({ ...current[0], id:'c', title:'Another task', title_i18n:{} });
+                window.batches = [];
+                db.fetchArchivedTasks = async () => current.filter(t=>!batches.flat().some(b=>b.task_id===t.id));
+                db.deleteArchivedTasks = async items => { batches.push(items); return items.length; };
+                await renderView();
+            });
+            const selected = () => page.$$eval('.archive-pick:checked', boxes => boxes.map(box => box.value));
+            const bulk = '#archiveDeleteSelected';
+            assert.equal(await page.$eval(bulk, el=>el.disabled),true);
+            assert.ok(await page.$eval('.archive-bulk', el=>el.scrollWidth<=el.clientWidth+1));
+            await page.click('.archive-pick[value=a]');
+            assert.equal(await page.$eval('#archiveSelectAll',el=>el.indeterminate),true);
+            await page.click('#archiveClear');
+            assert.deepEqual(await selected(),[]);
+            await page.click('#archiveSelectAll');
+            assert.deepEqual(await selected(),['a','b','c']);
+            await field('Status','completed');
+            assert.deepEqual(await selected(),['a','c']);
+            await page.click(bulk);
+            assert.match(await page.$eval('#confirmModalTitle',el=>el.innerText),/2/);
+            await page.evaluate(()=>closeConfirmModal());
+            assert.equal(await page.evaluate(()=>batches.length),0);
+            await page.click(bulk);
+            await page.evaluate(()=>{
+                document.querySelector('.archive-pick[value=c]').closest('tr').classList.add('page-filter-excluded');
+                syncArchiveSelection();
+            });
+            await page.click('#confirmModal.show #confirmModalBtn');
+            assert.equal(await page.evaluate(()=>batches.length),0);
+            assert.deepEqual(await selected(),['a']);
+            await page.evaluate(()=>{
+                document.querySelector('.archive-pick[value=c]').closest('tr').classList.remove('page-filter-excluded');
+                syncArchiveSelection();
+            });
+            await page.click('#archiveSelectAll');
+            assert.deepEqual(await selected(),['a','c']);
+            await page.click(bulk);
+            await page.click('#confirmModal.show #confirmModalBtn');
+            await page.waitForFunction(()=>batches.length===1 && document.querySelector('#archivedTaskVisibleCount').textContent==='0');
+            assert.deepEqual(await page.evaluate(()=>batches),[[
+                { task_id:'a',archived_at:'2026-12-08T08:00:00Z' },
+                { task_id:'c',archived_at:'2026-12-08T08:00:00Z' }
+            ]]);
+            assert.equal(await field('Status',''), '1');
+            assert.equal(await page.$eval('.archive-pick',el=>el.value),'b');
             assert.deepEqual(errors,[]);
             await page.close();
             console.log('PASS archive filters and recovery',lang,width);
