@@ -30,7 +30,7 @@ try {
   await page.evaluate(()=>{
     const noop=()=>{};
     const deal = stage=>({id:stage,stage,crm_clients:{name:stage+' test'},title:'Training'});
-    const deals=['DISCUSSION','NEGOTIATION'].map(deal);
+    const deals=[...['DISCUSSION','NEGOTIATION','QUALIFICATION'].map(deal),{...deal('QUALIFICATION'),id:'drag'}];
     const context = {
       currentUser:{id:'fixture'}, currentLang:'en', viewSessionEpoch:1,
       crmWebPipeline:window.MogamCrmDashboard.pipeline, hrRuntimeMode:'staging',
@@ -38,7 +38,9 @@ try {
       updateTranslations:noop, applyBusinessFinancialVisibility:noop, dealEmployeeName:u=>u.full_name,
       requireFeature:()=>true, canCurrentUserUseFeature:()=>true, escapeHTML:String, t:x=>x, taskDetailText:en=>en,
       showToast:(message,type)=>window.events.push([type,message]), events:[], writes:[], isMq08Profile:()=>false,
+      dealLifecycleLabel:key=>key,
       db:{
+        updateDealStage:async(id,stage)=>{window.savedMove=[id,stage];return {success:true};},
         fetchDeals:async()=>deals, fetchProjectAssignmentEmployees:async()=>[{id:'a',full_name:'Test employee'}],
         markDealLost:async(id,reason)=>{writes.push(['lost',id,reason]);return new Promise(done=>{window.finishLoss=done;});},
         replaceDealPresentationAttachments:async(id,actor,entries,options)=>{
@@ -68,6 +70,37 @@ try {
   const move=(id,target)=>page.select('#deal-card-'+id+' select',target);
   const writes=()=>page.evaluate(()=>window.writes);
   const submit=selector=>page.$eval(selector,form=>form.requestSubmit());
+  await move('QUALIFICATION','DISCUSSION');
+  await page.waitForSelector('#crmPresentationRequestModal.show');
+  assert.deepEqual(await page.evaluate(()=>savedMove),['QUALIFICATION','DISCUSSION']);
+  assert.equal(await page.$eval('#presentationRequestDealId',e=>e.value),'QUALIFICATION');
+  assert.match(await page.$eval('#crmPresentationRequestHelp',e=>e.textContent),/optional/);
+  await page.click('#skipCrmDocuments');
+  await page.waitForSelector('#crm-col-DISCUSSION #deal-card-QUALIFICATION');
+  assert.equal(await page.$('.modal.show'),null);
+  assert.deepEqual(await writes(),[]);
+  await page.setViewport({width:360,height:740});
+  await page.evaluate(()=>{
+    document.documentElement.dir='rtl';
+    window.currentLang='ar';
+    window.taskDetailText=(en,ar)=>ar;
+    const dataTransfer=new DataTransfer();
+    const drag=(selector,type)=>document.querySelector(selector).dispatchEvent(
+      new DragEvent(type,{bubbles:true,cancelable:true,dataTransfer}));
+    drag('#deal-card-drag','dragstart');
+    drag('#crm-col-DISCUSSION','drop');
+  });
+  await page.waitForSelector('#crmPresentationRequestModal.show');
+  assert.equal(await page.$eval('#presentationRequestDealId',e=>e.value),'drag');
+  assert.equal(await page.$eval('#skipCrmDocuments',e=>e.textContent),'تخطي الآن');
+  assert.ok(await page.$eval('.crm-upload-actions',el=>el.scrollWidth<=el.clientWidth));
+  await page.click('#skipCrmDocuments');
+  await page.waitForSelector('#crm-col-DISCUSSION #deal-card-drag');
+  await page.evaluate(()=>{document.documentElement.dir='ltr';window.currentLang='en';window.taskDetailText=en=>en;});
+  await page.setViewport({width:1024,height:768});
+  assert.deepEqual(await writes(),[]);
+  console.log('PASS Discussion opens the optional upload prompt from the menu and RTL drag-and-drop, and skipping keeps the saved stage');
+
   await move('NEGOTIATION','LOST');
   await page.waitForSelector('#lostReasonModal.show');
   await page.type('#lostReasonText','    ');
@@ -124,6 +157,7 @@ try {
   await submit('#crmPresentationRequestForm');
   await submit('#crmPresentationRequestForm');
   await page.waitForFunction(()=>!!window.finishUpload);
+  assert.ok(await page.$('#skipCrmDocuments:disabled'));
   await page.evaluate(()=>{closeCrmPresentationRequestModal();openCrmPresentationRequest('QUOTE_PROPOSAL','other');});
   assert.ok(await page.$('#crmPresentationRequestModal.show'));
   await page.evaluate(()=>finishUpload({success:true}));
@@ -225,6 +259,11 @@ try {
   await openDetails('QUALIFICATION');
   await choose(3);
   await page.waitForSelector('#dealWorkflowModal.show',{hidden:true});
+  await page.waitForSelector('#crmPresentationRequestModal.show');
+  assert.equal(await page.$eval('#presentationRequestDealId',e=>e.value),'sample');
+  assert.ok(await page.$('#presentationQuoteFile'));
+  assert.ok(await page.$('#presentationProposalSection:not([hidden]) [data-proposal-file]'));
+  await page.click('#skipCrmDocuments');
   assert.equal(await page.$('.modal.show'),null);
   await openDetails('DISCUSSION');
   await choose(4);
