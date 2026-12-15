@@ -17418,14 +17418,6 @@ window.openCrmPresentationRequest = function (requestType, dealId = null, option
     const selectedDealId = dealId || document.getElementById('presentationChoiceDealId').value;
     pendingCrmPresentationAdvanceToNegotiation = options.advanceToNegotiation === true;
     window.closeCrmPresentationChoiceModal();
-    const skip = document.getElementById('skipCrmDocuments');
-    if (skip) {
-        skip.hidden = !(crmWebPipeline && pendingCrmPresentationAdvanceToNegotiation);
-        if (!skip.hidden) {
-            skip.className = 'btn btn-secondary';
-            skip.textContent = taskDetailText('Skip for now', 'تخطي الآن');
-        }
-    }
     document.getElementById('presentationRequestDealId').value = selectedDealId;
     document.getElementById('presentationRequestType').value = normalizedType;
     const proposalSection = document.getElementById('presentationProposalSection');
@@ -17439,7 +17431,7 @@ window.openCrmPresentationRequest = function (requestType, dealId = null, option
         ? (t('crm_quote_and_proposal') || 'Quote and proposal')
         : (t('crm_quote_only') || 'Quote');
     document.getElementById('crmPresentationRequestHelp').textContent = crmWebPipeline && pendingCrmPresentationAdvanceToNegotiation
-        ? taskDetailText('You can submit the quotation on its own or skip this step and upload later.', 'يمكنك تقديم عرض السعر وحده أو تخطي هذه الخطوة ورفع الملفات لاحقًا.')
+        ? taskDetailText('You can submit the quotation on its own.', 'يمكنك تقديم عرض السعر وحده.')
         : pendingCrmPresentationAdvanceToNegotiation
         ? taskDetailText('Upload the required Quote & Proposal files to move this deal to Negotiation and assign the Design task to MQ-08.', 'ارفع ملفات عرض السعر والمقترح المطلوبة لنقل الصفقة إلى التفاوض وإسناد مهمة التصميم إلى MQ-08.')
         : taskDetailText('Create the Quote & Proposal task for Design.', 'إنشاء مهمة عرض السعر والمقترح للتصميم.');
@@ -17579,8 +17571,6 @@ window.handleCrmPresentationRequestSubmit = async function (event) {
         if (uploadStatusText) uploadStatusText.textContent = message;
         if (uploadProgress) uploadProgress.value = Math.max(0, Math.min(100, percent));
     };
-    const skip = document.getElementById('skipCrmDocuments');
-    if (skip) skip.disabled = true;
     button.disabled = true;
     setUploadStatus(taskDetailText('Preparing secure upload…', 'جارٍ تجهيز الرفع الآمن…'));
     if (submitLabel) submitLabel.textContent = taskDetailText('Uploading…', 'جارٍ الرفع…');
@@ -17650,7 +17640,6 @@ window.handleCrmPresentationRequestSubmit = async function (event) {
         showToast(error?.message || t('crm_approval_start_failed') || 'Unable to start approval.', 'danger');
     } finally {
         button.disabled = false;
-        if (skip) skip.disabled = false;
         if (submitLabel) submitLabel.textContent = originalSubmitLabel;
     }
 };

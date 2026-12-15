@@ -77,10 +77,11 @@ try {
   await page.waitForSelector('#crmPresentationRequestModal.show');
   assert.deepEqual(await page.evaluate(()=>savedMove),['QUALIFICATION','DISCUSSION']);
   assert.equal(await page.$eval('#presentationRequestDealId',e=>e.value),'QUALIFICATION');
-  assert.match(await page.$eval('#crmPresentationRequestHelp',e=>e.textContent),/quotation on its own/);
+  assert.equal(await page.$eval('#crmPresentationRequestHelp',e=>e.textContent),'You can submit the quotation on its own.');
   assert.match(await page.$eval('#presentationProposalSection .form-label',e=>e.textContent),/optional/);
   assert.doesNotMatch(await page.$eval('#presentationProposalSection',e=>e.textContent),/\*/);
-  await page.click('#skipCrmDocuments');
+  assert.equal(await page.$('#skipCrmDocuments'),null);
+  await page.click('#crmPresentationRequestModal .modal-header button');
   await page.waitForSelector('#crm-col-DISCUSSION #deal-card-QUALIFICATION');
   assert.equal(await page.$('.modal.show'),null);
   assert.deepEqual(await writes(),[]);
@@ -97,16 +98,17 @@ try {
   });
   await page.waitForSelector('#crmPresentationRequestModal.show');
   assert.equal(await page.$eval('#presentationRequestDealId',e=>e.value),'drag');
-  assert.equal(await page.$eval('#skipCrmDocuments',e=>e.textContent),'تخطي الآن');
+  assert.equal(await page.$eval('#crmPresentationRequestHelp',e=>e.textContent),'يمكنك تقديم عرض السعر وحده.');
   assert.match(await page.$eval('#presentationProposalSection .form-label',e=>e.textContent),/اختياري/);
   assert.doesNotMatch(await page.$eval('#presentationProposalSection',e=>e.textContent),/\*/);
-  assert.ok(await page.$eval('.crm-upload-actions',el=>el.scrollWidth<=el.clientWidth));
-  await page.click('#skipCrmDocuments');
+  assert.ok(await page.$eval('#sendPresentationApprovalBtn',el=>el.scrollWidth<=el.clientWidth));
+  assert.equal(await page.$('#skipCrmDocuments'),null);
+  await page.click('#crmPresentationRequestModal .modal-header button');
   await page.waitForSelector('#crm-col-DISCUSSION #deal-card-drag');
   await page.evaluate(()=>{document.documentElement.dir='ltr';window.currentLang='en';window.taskDetailText=en=>en;});
   await page.setViewport({width:1024,height:768});
   assert.deepEqual(await writes(),[]);
-  console.log('PASS Discussion opens the optional upload prompt from the menu and RTL drag-and-drop, and skipping keeps the saved stage');
+  console.log('PASS Discussion opens the optional upload prompt from the menu and RTL drag-and-drop, and closing keeps the saved stage');
 
   await move('NEGOTIATION','LOST');
   await page.waitForSelector('#lostReasonModal.show');
@@ -130,7 +132,7 @@ try {
   await page.click('#deal-card-DISCUSSION .v2-docs');
   await page.waitForSelector('#crmPresentationRequestModal.show');
   assert.doesNotMatch(await page.$eval('#crmPresentationRequestHelp',e=>e.textContent),/Negotiation|Presentation/);
-  assert.match(await page.$eval('#crmPresentationRequestHelp',e=>e.textContent),/quotation on its own/);
+  assert.equal(await page.$eval('#crmPresentationRequestHelp',e=>e.textContent),'You can submit the quotation on its own.');
   await page.evaluate(()=>closeCrmPresentationRequestModal());
   assert.equal((await writes()).length,2);
   await move('DISCUSSION','WON');
@@ -157,7 +159,7 @@ try {
   await submit('#crmPresentationRequestForm');
   await submit('#crmPresentationRequestForm');
   await page.waitForFunction(()=>!!window.finishUpload);
-  assert.ok(await page.$('#skipCrmDocuments:disabled'));
+  assert.ok(await page.$('#sendPresentationApprovalBtn:disabled'));
   await page.evaluate(()=>{closeCrmPresentationRequestModal();openCrmPresentationRequest('QUOTE_PROPOSAL','other');});
   assert.ok(await page.$('#crmPresentationRequestModal.show'));
   await page.evaluate(()=>finishUpload({success:true}));
@@ -294,7 +296,8 @@ try {
   assert.equal(await page.$eval('#presentationRequestDealId',e=>e.value),'sample');
   assert.ok(await page.$('#presentationQuoteFile'));
   assert.ok(await page.$('#presentationProposalSection:not([hidden]) [data-proposal-file]'));
-  await page.click('#skipCrmDocuments');
+  assert.equal(await page.$('#skipCrmDocuments'),null);
+  await page.click('#crmPresentationRequestModal .modal-header button');
   assert.equal(await page.$('.modal.show'),null);
   await openDetails('DISCUSSION');
   await choose(4);

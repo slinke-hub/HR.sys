@@ -166,14 +166,7 @@
   #crmMoveBackDialog button { width:100%; }
 }
 
-#crmPresentationRequestForm .crm-upload-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10px;
-}
-#crmPresentationRequestForm .crm-upload-actions button {
-  flex: 1 1 170px;
+#sendPresentationApprovalBtn {
   min-height: 44px;
   white-space: normal;
 }
-#skipCrmDocuments[hidden] { display: none; }
