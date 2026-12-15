@@ -17428,14 +17428,18 @@ window.openCrmPresentationRequest = function (requestType, dealId = null, option
     }
     document.getElementById('presentationRequestDealId').value = selectedDealId;
     document.getElementById('presentationRequestType').value = normalizedType;
-    document.getElementById('presentationProposalSection').hidden = normalizedType !== 'QUOTE_PROPOSAL';
+    const proposalSection = document.getElementById('presentationProposalSection');
+    proposalSection.hidden = normalizedType !== 'QUOTE_PROPOSAL';
+    const optional = crmWebPipeline && pendingCrmPresentationAdvanceToNegotiation;
+    proposalSection.querySelector('.form-label').dataset.i18n = optional ? 'crm_optional_proposal_files' : 'crm_proposal_files';
+    proposalSection.querySelector('small').dataset.i18n = optional ? 'crm_optional_proposal_help' : 'crm_proposal_files_help';
     if (normalizedType === 'QUOTE_PROPOSAL') window.resetProposalImageRows();
     else document.getElementById('presentationProposalDescriptions').innerHTML = '';
     document.getElementById('crmPresentationRequestTitle').textContent = normalizedType === 'QUOTE_PROPOSAL'
         ? (t('crm_quote_and_proposal') || 'Quote and proposal')
         : (t('crm_quote_only') || 'Quote');
     document.getElementById('crmPresentationRequestHelp').textContent = crmWebPipeline && pendingCrmPresentationAdvanceToNegotiation
-        ? taskDetailText('Uploads are optional. You can add them later from the deal card. To submit now, attach a quote and at least one JPEG proposal image. Describe each proposal file.', 'رفع الملفات اختياري. يمكنك إضافتها لاحقًا من بطاقة الصفقة. للتقديم الآن، أرفق عرض السعر وصورة واحدة على الأقل للمقترح بصيغة JPEG مع وصف لكل ملف.')
+        ? taskDetailText('You can submit the quotation on its own or skip this step and upload later.', 'يمكنك تقديم عرض السعر وحده أو تخطي هذه الخطوة ورفع الملفات لاحقًا.')
         : pendingCrmPresentationAdvanceToNegotiation
         ? taskDetailText('Upload the required Quote & Proposal files to move this deal to Negotiation and assign the Design task to MQ-08.', 'ارفع ملفات عرض السعر والمقترح المطلوبة لنقل الصفقة إلى التفاوض وإسناد مهمة التصميم إلى MQ-08.')
         : taskDetailText('Create the Quote & Proposal task for Design.', 'إنشاء مهمة عرض السعر والمقترح للتصميم.');
@@ -17469,18 +17473,22 @@ let proposalImageRowCounter = 0;
 window.updateProposalImageRowControls = function () {
     const container = document.getElementById('presentationProposalDescriptions');
     const rows = Array.from(container?.querySelectorAll('[data-proposal-image-row]') || []);
+    const optional = crmWebPipeline && pendingCrmPresentationAdvanceToNegotiation;
     rows.forEach((row, index) => {
         const number = index + 1;
         const input = row.querySelector('[data-proposal-file]');
+        input.required = !optional;
+        row.querySelector('[data-proposal-description]').required = !optional;
+        row.querySelector('[data-proposal-file-label] span').textContent = (t('crm_proposal_file') || 'Proposal file') + (optional ? '' : ' *');
         const inputId = index === 0 ? 'presentationProposalFiles' : `presentationProposalFile-${row.dataset.proposalImageRow}`;
         input.id = inputId;
         row.querySelector('[data-proposal-file-label]')?.setAttribute('for', inputId);
         const fileTitle = row.querySelector('[data-proposal-file-title]');
         if (fileTitle) fileTitle.textContent = input.files?.[0]?.name || `${t('crm_proposal_file') || 'Proposal file'} ${number}`;
         const descriptionTitle = row.querySelector('[data-proposal-description-title]');
-        if (descriptionTitle) descriptionTitle.textContent = `${t('crm_proposal_file_description') || 'Proposal file description'} ${number} *`;
+        if (descriptionTitle) descriptionTitle.textContent = `${t('crm_proposal_file_description') || 'Proposal file description'} ${number}${optional ? '' : ' *'}`;
         const removeButton = row.querySelector('[data-remove-proposal-image]');
-        if (removeButton) removeButton.hidden = rows.length === 1;
+        if (removeButton) removeButton.hidden = rows.length === 1 && !(optional && input.files?.length);
     });
 };
 
@@ -17493,8 +17501,8 @@ window.addProposalImageRow = function (shouldScroll = true) {
             <div class="crm-proposal-file-preview"><i data-lucide="image"></i><strong data-proposal-file-title></strong></div>
             <button type="button" class="btn btn-icon crm-remove-proposal-image" data-remove-proposal-image onclick="removeProposalImageRow(this)" aria-label="${escapeHTML(t('crm_remove_proposal_file') || 'Remove file')}"><i data-lucide="trash-2"></i></button>
         </div>
-        <label data-proposal-file-label><span>${escapeHTML(t('crm_proposal_file') || 'Proposal file')} *</span><input class="form-control" type="file" accept="${CRM_PRESENTATION_FILE_ACCEPT}" data-proposal-file required onchange="updateProposalImageFileName(this)"></label>
-        <label><span data-proposal-description-title></span><textarea class="form-control" data-proposal-description rows="2" required></textarea></label>
+        <label data-proposal-file-label><span></span><input class="form-control" type="file" accept="${CRM_PRESENTATION_FILE_ACCEPT}" data-proposal-file onchange="updateProposalImageFileName(this)"></label>
+        <label><span data-proposal-description-title></span><textarea class="form-control" data-proposal-description rows="2"></textarea></label>
         <label class="attachment-sharing-choice"><input type="checkbox" data-proposal-project-visible><span>${escapeHTML(taskDetailText('Allow the project assignee to view and download this file', 'السماح للمكلّف بالمشروع بعرض هذا الملف وتنزيله'))}</span></label>
     </div>`);
     window.updateProposalImageRowControls();
@@ -17537,19 +17545,20 @@ window.handleCrmPresentationRequestSubmit = async function (event) {
     const dealId = document.getElementById('presentationRequestDealId').value;
     const requestType = document.getElementById('presentationRequestType').value;
     const quoteFile = document.getElementById('presentationQuoteFile').files[0];
+    const submittingDocs = !!crmWebPipeline && advanceToNegotiation;
     const proposalEntries = requestType === 'QUOTE_PROPOSAL'
         ? Array.from(form.querySelectorAll('[data-proposal-image-row]')).map(row => ({
             file: row.querySelector('[data-proposal-file]')?.files?.[0] || null,
             description: row.querySelector('[data-proposal-description]')?.value?.trim() || '',
             visibleToProjectAssignee: row.querySelector('[data-proposal-project-visible]')?.checked === true
-        }))
+        })).filter(entry => !submittingDocs || entry.file)
         : [];
     const proposalFiles = proposalEntries.map(entry => entry.file).filter(Boolean);
     if (!quoteFile) return showToast(t('crm_quote_required_message') || 'Upload the quote document.', 'warning');
-    if (requestType === 'QUOTE_PROPOSAL' && (!proposalEntries.length || proposalEntries.some(entry => !entry.file))) {
+    if (!submittingDocs && requestType === 'QUOTE_PROPOSAL' && (!proposalEntries.length || proposalEntries.some(entry => !entry.file))) {
         return showToast(t('crm_proposal_files_required') || 'Upload at least one proposal file.', 'warning');
     }
-    if (requestType === 'QUOTE_PROPOSAL' && proposalEntries.some(entry => !entry.description)) {
+    if (!submittingDocs && requestType === 'QUOTE_PROPOSAL' && proposalEntries.some(entry => !entry.description)) {
         return showToast(t('crm_proposal_descriptions_required') || 'Add a description for every proposal file.', 'warning');
     }
     const maximumBytes = 15 * 1024 * 1024;
@@ -17558,12 +17567,6 @@ window.handleCrmPresentationRequestSubmit = async function (event) {
     }
     if ([quoteFile, ...proposalFiles].some(file => !isAllowedCrmPresentationFile(file))) {
         return showToast(t('crm_presentation_files_only') || 'Quote and proposal files must be PDF, Excel, or JPEG.', 'warning');
-    }
-    // The optional document submission needs a described image. Design task requests also accept documents alone.
-    if (crmWebPipeline && advanceToNegotiation && !proposalFiles.some(file => getCrmPresentationFileType(file) === 'image/jpeg')) {
-        form.querySelector('[data-proposal-file]')?.focus();
-        return showToast(taskDetailText('Add at least one JPEG proposal image before submitting.',
-            'أضف صورة واحدة على الأقل للمقترح بصيغة JPEG قبل التقديم.'), 'warning');
     }
     const submitLabel = button.querySelector('span');
     const originalSubmitLabel = submitLabel?.textContent || taskDetailText('Create task', 'إنشاء المهمة');
@@ -17592,7 +17595,7 @@ window.handleCrmPresentationRequestSubmit = async function (event) {
             ...proposalEntries.map(entry => ({ ...entry, category: 'PROPOSAL' }))
         ];
         const replacement = await db.replaceDealPresentationAttachments(dealId, currentUser.id, replacementEntries, {
-            replaceProposal: requestType === 'QUOTE_PROPOSAL',
+            replaceProposal: proposalEntries.length > 0,
             preserveExisting: true,
             onProgress: progress => {
                 if (uploadEpoch !== viewSessionEpoch) return;
@@ -17610,7 +17613,6 @@ window.handleCrmPresentationRequestSubmit = async function (event) {
         });
         if (uploadEpoch !== viewSessionEpoch) return;
         if (!replacement.success) throw replacement.error || new Error(t('crm_upload_failed') || 'Upload failed');
-        const submittingDocs = crmWebPipeline && advanceToNegotiation;
         const progressLabel = submittingDocs
             ? taskDetailText('Submitting documents…', 'جارٍ تقديم المستندات…')
             : taskDetailText('Creating task…', 'جارٍ إنشاء المهمة…');
@@ -17632,8 +17634,8 @@ window.handleCrmPresentationRequestSubmit = async function (event) {
         window.setCrmDealStageLocally?.(dealId, nextStage);
         button.disabled = false;
         window.closeCrmPresentationRequestModal();
-        showToast(crmWebPipeline && advanceToNegotiation
-            ? taskDetailText('Quote and proposal submitted. Choose Won or Lost on the deal card.', 'تم تقديم عرض السعر والمقترح. اختر مكتسبة أو مفقودة من بطاقة الصفقة.')
+        showToast(submittingDocs
+            ? taskDetailText('Documents saved. Choose Won or Lost on the deal card.', 'تم حفظ المستندات. اختر مكتسبة أو مفقودة من بطاقة الصفقة.')
             : advanceToNegotiation
             ? taskDetailText('Deal moved to Negotiation. Quote & Proposal documents were submitted.', 'نُقلت الصفقة إلى التفاوض وتم تقديم مستندات عرض السعر والمقترح.')
             : taskDetailText('Quote & Proposal task created.', 'تم إنشاء مهمة عرض السعر والمقترح.'), 'success');
