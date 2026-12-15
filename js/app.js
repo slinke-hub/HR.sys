@@ -7781,7 +7781,27 @@ function openEmployeeDocumentModal(documentId, editMode) {
         return;
     }
 
+    const session = documentCenter.openState();
+    if (!session || session.edit?.busy) return;
     const modal = document.getElementById('employeeDocumentModal');
+    const version = documentRecord.employee_document_reviews?.[0]?.id;
+    session.edit = editMode ? { documentRecord, version } : null;
+    const ar = currentLang === 'ar';
+    const section = document.getElementById('dcReplace');
+    const file = document.getElementById('dcFile');
+    const keep = document.getElementById('dcKeep');
+    section.hidden = !editMode;
+    section.querySelector('label').textContent = ar ? 'استبدال الملف · اختياري' : 'Replace file · Optional';
+    document.getElementById('dcFileHelp').textContent = !version
+        ? (ar ? 'حدّث المستندات قبل استبدال الملف.' : 'Refresh documents before replacing the file.')
+        : (ar ? 'PDF أو PNG أو JPEG حتى ٥ ميجابايت. عند الحفظ سيحل الملف الجديد محل الحالي ويُرسل للمراجعة.'
+            : 'PDF, PNG or JPEG up to 5 MB. Saving a new file replaces the current one and starts a new review.');
+    file.value = '';
+    file.disabled = !editMode || !version;
+    keep.hidden = true;
+    keep.textContent = ar ? 'الاحتفاظ بالملف الحالي' : 'Keep current file';
+    keep.onclick = () => { file.value = ''; keep.hidden = true; file.focus(); };
+    file.onchange = () => { keep.hidden = !file.files.length; };
     const editableInputIds = [
         'employeeDocumentName',
         'employeeDocumentOwnerName',
@@ -7820,6 +7840,10 @@ window.viewEmployeeDocument = documentId => openEmployeeDocumentModal(documentId
 window.editEmployeeDocument = documentId => openEmployeeDocumentModal(documentId, true);
 
 window.closeEmployeeDocumentModal = () => {
+    const session = documentCenter.openState();
+    if (session?.edit?.busy) return;
+    if (session) session.edit = null;
+    document.getElementById('dcFile').value = '';
     const modal = document.getElementById('employeeDocumentModal');
     if (modal) modal.classList.remove('show');
 };
@@ -7881,7 +7905,10 @@ window.handleEmployeeDocumentEdit = async event => {
     event.preventDefault();
     const documentId = document.getElementById('employeeDocumentRecordId').value;
     const currentRecord = getEmployeeDocumentRecord(documentId);
-    if (!canManageEmployeeDocument(currentRecord)) {
+    const session = documentCenter.openState();
+    const edit = session?.edit;
+    if (edit?.busy) return;
+    if (!edit || edit.documentRecord !== currentRecord || !canManageEmployeeDocument(currentRecord)) {
         showToast(t('doc_action_not_allowed'), 'danger');
         return;
     }
@@ -7896,21 +7923,43 @@ window.handleEmployeeDocumentEdit = async event => {
         ownerPhone: document.getElementById('employeeDocumentOwnerPhone').value.trim()
     };
 
-    const saveButton = document.getElementById('employeeDocumentSaveButton');
-    saveButton.disabled = true;
+    const file = document.getElementById('dcFile').files[0];
+    const active = () => documentCenter.valid(session) && session.edit === edit;
+    const controls = Array.from(document.querySelectorAll('#employeeDocumentModal :is(input,button):enabled'));
+    edit.busy = true;
+    controls.forEach(el => el.disabled = true);
+    let result;
     try {
-        if (!documentRecord.documentName || !documentRecord.ownerName || !documentRecord.responsibleName) throw new Error(t('doc_update_failed'));
-        const result = await db.updateEmployeeDocument(documentId, documentRecord);
-        if (!canManageEmployeeDocument(currentRecord)) return;
-        if (!result.success) throw result.error || new Error(t('doc_update_failed'));
-        window.closeEmployeeDocumentModal();
-        showToast(t('doc_update_success'), 'success');
-        renderView('documents');
-    } catch (error) {
-        showToast(error?.message || t('doc_update_failed'), 'danger');
+        if (!documentRecord.documentName || !documentRecord.ownerName || !documentRecord.responsibleName)
+            return showToast(t('doc_update_failed'), 'warning');
+        if (file) {
+            const invalid = getEmployeeDocumentFileValidationError(file);
+            if (invalid || !edit.version) return showToast(t(invalid || 'doc_update_failed'), 'warning');
+            const type = getEmployeeDocumentFileType(file);
+            const bytes = new Uint8Array(await file.slice(0,12).arrayBuffer());
+            if (!active()) return;
+            if (!documentCenter.signature(bytes,type)) return showToast(t('toast_document_file_type_invalid'), 'warning');
+            const raw = await readEmployeeDocumentFile(file);
+            if (!active()) return;
+            const content = String(raw).replace(/^data:[^;]*;/, `data:${type};`);
+            result = await db.replaceEmployeeDocument(documentId, edit.version, documentRecord, type, content);
+        } else {
+            result = await db.updateEmployeeDocument(documentId, documentRecord);
+        }
+    } catch {
+        result = { success: false };
     } finally {
-        saveButton.disabled = false;
+        edit.busy = false;
+        if (active()) controls.forEach(el => el.disabled = false);
     }
+    if (!active()) return;
+    if (!result?.success) {
+        const stale = currentLang === 'ar' ? 'تغير المستند. حدّث الصفحة وراجع النسخة الجديدة.' : 'Document changed. Refresh and review the latest version.';
+        return showToast(result?.code === 'P1001' ? stale : t('doc_update_failed'), 'danger');
+    }
+    window.closeEmployeeDocumentModal();
+    showToast(t('doc_update_success'), 'success');
+    renderView('documents', true);
 };
 
 window.deleteEmployeeDocument = documentId => {
@@ -21236,6 +21285,7 @@ document.addEventListener('keydown', function (event) {
             return;
         }
         activeModals.forEach(modal => {
+            if (modal.id === 'employeeDocumentModal') return window.closeEmployeeDocumentModal();
             modal.classList.remove('active');
             modal.classList.remove('show');
         });

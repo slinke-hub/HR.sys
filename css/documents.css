@@ -56,3 +56,48 @@
   .dc-list article { grid-template-columns:minmax(0,1fr) auto; gap:.8rem .5rem }
   .dc-list article > div:nth-child(2) { text-align:end }
 }
+
+/* Document replacement and report selection */
+#dcReplace { margin-block-start:1rem; border:1px solid var(--border-default); border-radius:.9rem;
+  background:var(--bg-subtle); padding:1rem; overflow-wrap:anywhere }
+#dcReplace p, #dcReport p, #dcReportRows small, #dcReportRows bdi {
+  color:var(--text-secondary); font-size:.85rem; line-height:1.55 }
+#dcReplace p, #dcReport p { margin:.3rem 0 .8rem }
+#dcFile { max-width:100%; font:inherit; font-size:.9rem }
+#dcFile::file-selector-button {
+  padding:.65rem .85rem; margin-inline-end:.65rem; cursor:pointer; border-radius:.65rem;
+  border:1px solid var(--border-default); background:var(--bg-surface); color:var(--text-primary) }
+#dcReport { color:var(--text-primary); background:var(--bg-surface); margin:auto; width:min(38rem,94vw);
+  max-height:90dvh; border:1px solid var(--border-default); border-radius:1.15rem; padding:clamp(.9rem,3vw,1.5rem);
+  box-shadow:0 20px 65px #0003; overflow:auto; overflow-wrap:anywhere }
+#dcReport[open] { display:flex; flex-direction:column }
+#dcReport::backdrop { background:#0b162b88 }
+#dcReport h2 { font-size:1.25rem; margin:0 }
+#dcReportFind { flex:none; width:100% }
+#dcReport :is(footer,.dc-report-tools,label) { display:flex; gap:.7rem; align-items:center; font-size:.9rem }
+#dcReport :is(footer,.dc-report-tools) { flex-wrap:wrap; justify-content:space-between; padding-block:.65rem }
+#dcReport label { cursor:pointer }
+#dcReport input[type=checkbox] { flex:none; width:1.15rem; height:1.15rem; margin:0; accent-color:var(--brand-primary) }
+#dcReportRows { min-height:5rem; max-height:42dvh; overflow:auto; overscroll-behavior:contain;
+  border:1px solid var(--border-default); border-radius:.8rem }
+#dcReportRows label { padding:.75rem; min-height:3rem }
+#dcReportRows label + label { border-top:1px solid var(--border-default) }
+#dcReportRows label:hover { background:var(--bg-subtle) }
+#dcReportRows label:has(:checked) { background:var(--brand-primary-soft) }
+#dcReportRows span { min-width:0; flex:1 }
+#dcReportRows small { display:block }
+#dcReportRows bdi { max-width:32%; text-align:end }
+#dcReport footer { padding-bottom:0 }
+#dcReport footer span { margin-inline-end:auto; font-weight:600 }
+#dcReport #dcReportSave { background:var(--action-primary-bg); color:var(--action-primary-text)!important; border-color:transparent }
+#employeeDocumentModal .modal-content { background:var(--bg-surface)!important; animation:none!important; opacity:1 }
+#employeeDocumentModal .modal-header, #employeeDocumentForm .form-actions { position:static; background:var(--bg-surface) }
+#dcReport button:disabled { opacity:.55; cursor:default }
+#dcReport :focus-visible { outline:2px solid var(--brand-primary); outline-offset:2px }
+@media (max-width:480px) {
+  #dcReport footer span { width:100% }
+  #dcReport footer button { flex:auto }
+  #dcReport .dc-btn { padding-inline:.6rem }
+  #employeeDocumentForm > div:first-of-type { grid-template-columns:minmax(0,1fr)!important }
+  #employeeDocumentForm .form-actions button { flex:1 1 45%; white-space:normal }
+}

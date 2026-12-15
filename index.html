@@ -53,7 +53,7 @@
     <link rel="stylesheet" href="css/attendance.css?v=2026121404">
     <link rel="stylesheet" href="css/leave.css?v=2026121405">
     <link rel="stylesheet" href="css/payroll.css?v=2026121406">
-    <link rel="stylesheet" href="css/documents.css?v=2026121407">
+    <link rel="stylesheet" href="css/documents.css?v=2026121506">
     <link rel="stylesheet" href="css/performance.css?v=2026121408">
     <link rel="stylesheet" href="css/recruitment.css?v=2026121409">
     <link rel="stylesheet" href="css/assistant.css?v=2026121502">
@@ -1525,6 +1525,12 @@
                         <input type="tel" id="employeeDocumentOwnerPhone" class="form-control">
                     </div>
                 </div>
+                <section id="dcReplace" hidden>
+                    <label for="dcFile" class="form-label"></label>
+                    <p id="dcFileHelp"></p>
+                    <input id="dcFile" type="file" accept=".pdf,.png,.jpg,.jpeg" aria-describedby="dcFileHelp">
+                    <button type="button" class="dc-btn" id="dcKeep" hidden></button>
+                </section>
                 <div class="form-actions" style="margin-top:1.5rem; display:flex; justify-content:flex-end; gap:0.75rem; flex-wrap:wrap;">
                     <button type="button" id="employeeDocumentLegacyFileButton" class="btn btn-secondary" onclick="openLegacyEmployeeDocumentFile()" style="display:none;">
                         <i data-lucide="external-link"></i> <span data-i18n="doc_open_stored_file">Open Stored File</span>
@@ -1583,12 +1589,12 @@
     <script defer src="js/document-ocr.js?v=2026091503"></script>
     <script defer src="js/runtime-config-resolver.js?v=2026100201"></script>
     <script defer src="runtime-config.js"></script>
-    <script defer src="js/db.js?v=2026121505"></script>
+    <script defer src="js/db.js?v=2026121506"></script>
     <script defer src="js/shared-services.js?v=2026121201"></script>
     <script defer src="js/data.js?v=2026121501"></script>
     <script defer src="js/contract.js?v=2026121317"></script>
     <script defer src="js/payroll.js?v=2026121406"></script>
-    <script defer src="js/documents.js?v=2026121407"></script>
+    <script defer src="js/documents.js?v=2026121506"></script>
     <script defer src="js/crm-dashboard.bundle.js?v=2026121314"></script>
     <script defer src="js/hr-suite-beta.js?v=2026090901"></script>
     <script defer src="js/enterprise-beta.js?v=2026121409"></script>
@@ -1601,7 +1607,7 @@
     <script defer src="js/assistant-help.js?v=2026121424"></script>
     <script defer src="js/assistant.js?v=2026121502"></script>
     <script defer src="js/inbox.js?v=2026121411"></script>
-    <script defer src="js/app.js?v=2026121505"></script>
+    <script defer src="js/app.js?v=2026121506"></script>
 
     <!-- Payroll Log Sales Modal -->
     <div class="modal" id="payrollLogSalesModal">
