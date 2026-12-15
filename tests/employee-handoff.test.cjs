@@ -60,6 +60,40 @@ const { loadShell } = require('./web-shell-fixture.cjs');
             await page.click('#employeeHandoff [type=button]');
             await page.waitForSelector('#employeeHandoff', { hidden: true });
             assert.deepEqual(await page.evaluate(() => calls.at(-1)), ['empty']);
+            assert.deepEqual(await page.evaluate(async () => {
+                window.removals = [];
+                window.currentAdminUsers = [{ id: 'departing' }, { id: 'locked' }];
+                db.removeEmployee = async (...args) => {
+                    removals.push(args);
+                    if (args[1]) return { removed: true };
+                    return { ...sample, tasks: args[0] === 'locked' ? 0 : 1,
+                        deals: args[0] === 'locked' ? 0 : 1, contracts: 3 };
+                };
+                await handleDeleteUser('admin');
+                currentUserProfile.role = 'EMPLOYEE';
+                await handleDeleteUser('departing');
+                currentUserProfile.role = 'ADMIN';
+                return [removeUserButton('admin'), removeUserButton('locked').includes('trash-2'), removals.length];
+            }), ['', true, 0]);
+            await page.evaluate(() => handleDeleteUser('departing'));
+            assert.equal(await check(), true);
+            assert.deepEqual(await page.$eval('#employeeHandoff', d => [
+                d.scrollWidth <= d.clientWidth + 1, d.querySelector('h2').textContent,
+                d.querySelector('[data-work] p').textContent.includes('· 3')
+            ]), [true, lang === 'ar' ? 'إزالة الحساب' : 'Remove account', true]);
+            await choose();
+            await page.waitForSelector('#employeeHandoff', { hidden: true });
+            assert.deepEqual(await page.evaluate(() => removals.at(-1)), ['departing','new','staff','sales']);
+            assert.deepEqual(await page.evaluate(() => window.currentAdminUsers), [{ id: 'locked' }]);
+            await page.evaluate(() => handleDeleteUser('locked'));
+            assert.equal(await check(), false);
+            await page.click('#employeeHandoff [type=button]');
+            await page.waitForSelector('#employeeHandoff', { hidden: true });
+            assert.deepEqual(await page.evaluate(() => removals.at(-1)), ['locked']);
+            await page.evaluate(() => handleDeleteUser('locked'));
+            await page.click(submit);
+            await page.waitForSelector('#employeeHandoff', { hidden: true });
+            assert.deepEqual(await page.evaluate(() => removals.at(-1)), ['locked','new',null,null]);
             await page.evaluate(async () => {
                 db.employeeHandoff = async () => { throw Error('Unavailable'); };
                 await toggleUserLock('error', true);
@@ -69,7 +103,7 @@ const { loadShell } = require('./web-shell-fixture.cjs');
             await page.waitForSelector('#employeeHandoff', { hidden: true });
             await page.close();
         }
-        console.log('Employee handoff passed in English and Arabic');
+        console.log('Employee handoff and account removal passed in English and Arabic');
     } finally {
         await browser.close();
     }

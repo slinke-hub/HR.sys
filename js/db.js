@@ -572,21 +572,14 @@ const db = {
         if (error) throw error;
         return data;
     },
-    async deleteUser(userId) {
-        if (!supabaseClient) return { success: false, error: new Error('Supabase not initialized') };
-        try {
-            const { data, error } = await supabaseClient.rpc('archive_and_delete_employee', { target_user_id: userId });
-            if (error) throw error;
-            if (data && data.success === false) {
-                throw new Error(data.error_message || 'Database error occurred during deletion');
-            }
-            return { success: true, data };
-        } catch (error) {
-            console.error("Error deleting user:", error);
-            return { success: false, error };
-        }
+    async removeEmployee(userId, snapshot = null, tasksTo = null, dealsTo = null) {
+        const { data, error } = await supabaseClient.rpc('admin_remove_employee', {
+            p_employee: userId, p_snapshot: snapshot, p_tasks_to: tasksTo, p_deals_to: dealsTo
+        });
+        if (error) throw error;
+        return data;
     },
-    
+
     async incrementPasswordChangeCount(userId) {
         if (!supabaseClient) return { success: false, error: new Error('Supabase not initialized') };
         try {
@@ -1384,6 +1377,16 @@ const db = {
                 error = fallbackResult.error;
             }
             if (error) throw error;
+            if (includeInactive && Array.isArray(data)) {
+                // Filter only management lists. Historical lookups still resolve the original profile.
+                const removed = await supabaseClient.rpc('admin_removed_employee_ids');
+                if (removed.error || !Array.isArray(removed.data)) {
+                    data = data.filter(user => user.is_active === true);
+                } else {
+                    const ids = new Set(removed.data);
+                    data = data.filter(user => !ids.has(user.id));
+                }
+            }
             return (Array.isArray(data) ? data.map(applyI18nGetters) : applyI18nGetters(data));
         } catch (error) {
             console.error("fetchUsers Error:", error);
