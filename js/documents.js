@@ -17,11 +17,13 @@ const documentCenter = (() => {
     function reset() {
         state=null;
         $('docAction')?.remove();
+        $('dcReport')?.remove();
         $('docCenter')?.remove();
         $('employeeDocumentUploadModal')?.remove();
         const modal=$('employeeDocumentModal');
         modal?.classList.remove('show','active');
         modal?.querySelector('form')?.reset();
+        modal?.querySelectorAll('input,button').forEach(el=>{el.disabled=false;});
         modal?.querySelectorAll('input').forEach(el=>{el.value='';});
     }
     const openState = ()=>valid(state)?state:null;
@@ -121,7 +123,7 @@ const documentCenter = (() => {
             <div class="dc-head"><div><h2>${L('Document center','مركز المستندات')}</h2>
             <span>${scopeLabel} · ${date(getRiyadhDateISO())}</span></div>
             <div class="dc-actions">${button('reload()',L('Refresh','تحديث'))}
-            ${button('exportReport()',L('Export report','تصدير التقرير'))}
+            ${button('exportReport()',L('Download report','تنزيل التقرير'))}
             ${button('upload()',L('Upload document','رفع مستند'),true)}</div></div>
             ${warnings.length?notice(warnings.join(' · ')):''}
             <div class="dc-stats">${Object.entries(filters()).map(([k,label])=>
@@ -201,6 +203,81 @@ const documentCenter = (() => {
         if (s.partial) return showToast(L('Refresh missing records before exporting','حدّث السجلات غير المتاحة قبل التصدير'),'warning');
         const rows=selected(s);
         if (!rows.length) return showToast(L('No records to export','لا توجد سجلات للتصدير'),'info');
+        if ($('dcReport')?.open) return;
+        $('dcReport')?.remove();
+        const dialog=document.createElement('dialog');
+        dialog.id='dcReport';
+        dialog.setAttribute('aria-labelledby','dcReportTitle');
+        const searchLabel=L('Search name, document or ID','البحث بالاسم أو المستند أو الرقم');
+        dialog.innerHTML=`<h2 id="dcReportTitle">${L('Download report','تنزيل التقرير')}</h2>
+            <p>${L('Choose records from the filtered results for your Excel report. Files are excluded.',
+                'اختر السجلات من النتائج المصفّاة لتقرير Excel. لا يشمل التقرير الملفات المرفقة.')}</p>
+            <input type="search" class="form-control" id="dcReportFind" autocomplete="off" aria-label="${searchLabel}" placeholder="${searchLabel}">
+            <div class="dc-report-tools">
+                <label><input type="checkbox" id="dcReportAll"> ${L('Select all matches','تحديد كل النتائج')}</label>
+                <button class="dc-btn" type="button" id="dcReportClear">${L('Clear selection','إلغاء التحديد')}</button>
+            </div>
+            <div id="dcReportRows"></div>
+            <span id="dcReportError" role="alert"></span>
+            <footer><span role="status"></span>
+                <button class="dc-btn" type="button" id="dcReportCancel">${L('Cancel','إلغاء')}</button>
+                <button class="dc-btn dc-primary" type="button" id="dcReportSave" disabled>${L('Download Excel','تنزيل Excel')}</button>
+            </footer>`;
+        document.body.append(dialog);
+        const list=$('dcReportRows'), search=$('dcReportFind'), all=$('dcReportAll');
+        const save=$('dcReportSave'), clearSelection=$('dcReportClear');
+        const picked=new Set();
+        let matches=[];
+        const sync=()=>{
+            const checked=matches.filter(r=>picked.has(r)).length;
+            all.disabled=!matches.length;
+            all.checked=!!checked && checked===matches.length;
+            all.indeterminate=!!checked && checked<matches.length;
+            save.disabled=clearSelection.disabled=!picked.size;
+            dialog.querySelector('[role=status]').textContent=L(`${picked.size} selected`,`المحدد · ${picked.size}`);
+        };
+        const draw=()=>{
+            const q=search.value.trim().toLowerCase();
+            matches=rows.filter(r=>[r.name,r.owner,r.document_id,r.doc_name,types()[r.kind]]
+                .some(v=>String(v??'').toLowerCase().includes(q)));
+            list.innerHTML=matches.map((r,i)=>`<label>
+                <input type="checkbox" value="${i}" ${picked.has(r)?'checked':''}>
+                <span><strong>${esc(r.name)}</strong><small>${esc(r.owner)}${r.document_id?' · '+esc(r.document_id):''}</small></span>
+                <bdi>${r.days===null?'—':date(r.expiration_date)}</bdi></label>`).join('') ||
+                notice(L('No matching records','لا توجد سجلات مطابقة'));
+            sync();
+        };
+        search.oninput=()=>{ draw(); list.scrollTop=0; };
+        list.onchange=e=>{
+            const r=matches[Number(e.target.value)];
+            if (!r) return;
+            if (e.target.checked) picked.add(r); else picked.delete(r);
+            sync();
+        };
+        all.onchange=()=>{
+            for (const r of matches) {
+                if (all.checked) picked.add(r); else picked.delete(r);
+            }
+            draw();
+        };
+        clearSelection.onclick=()=>{ picked.clear(); draw(); };
+        $('dcReportCancel').onclick=()=>dialog.close();
+        dialog.onclose=()=>dialog.remove();
+        save.onclick=()=>{
+            if (!valid(s) || !dialog.open || !picked.size) return;
+            const chosen=selected(s).filter(r=>picked.has(r));
+            if (chosen.length!==picked.size) return dialog.close();
+            try {
+                writeReport(chosen);
+                dialog.close();
+            } catch {
+                $('dcReportError').textContent=L('Report download failed. Please try again.','تعذر تنزيل التقرير. حاول مجددًا.');
+            }
+        };
+        draw();
+        dialog.showModal();
+    }
+    function writeReport(rows) {
         const data=rows.map(r=>({
             [L('Source','المصدر')]:r.source==='contract'?decisions().contract:L('Upload','ملف مرفوع'),
             [t('doc_document_id')]:String(r.document_id||''),
@@ -214,7 +291,9 @@ const documentCenter = (() => {
         }));
         const book=XLSX.utils.book_new();
         const sheet=XLSX.utils.json_to_sheet(data);
-        sheet['!cols']=Object.keys(data[0]).map(()=>({wch:26}));
+        sheet['!cols']=[21,18,32,29,17,14,21,23,28].map(wch=>({wch}));
+        sheet['!autofilter']={ref:sheet['!ref']};
+        book.Workbook={Views:[{RTL:currentLang==='ar'}]};
         XLSX.utils.book_append_sheet(book,sheet,'Documents');
         XLSX.writeFile(book,`SYS-HR-documents-${getRiyadhDateISO()}.xlsx`);
     }

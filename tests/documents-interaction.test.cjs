@@ -104,9 +104,17 @@ async function capture(page,name) {
         assert.match(await list(),/Amal Said/);
         assert.doesNotMatch(await list(),/Dana/);
         await page.evaluate(()=>{
-            XLSX.writeFile=book=>{window.exported=XLSX.utils.sheet_to_json(book.Sheets.Documents);};
+            XLSX.writeFile=book=>{
+                const output=XLSX.read(XLSX.write(book,{type:'array',bookType:'xlsx'}),{type:'array'});
+                window.exported=XLSX.utils.sheet_to_json(output.Sheets.Documents);
+            };
             documentCenter.exportReport();
         });
+        assert.equal(await page.$$eval('#dcReportRows input',els=>els.length),1);
+        assert.equal(await page.$eval('#dcReportSave',el=>el.disabled),true);
+        await page.click('#dcReportAll');
+        await page.click('#dcReportSave');
+        await page.waitForSelector('#dcReport',{hidden:true});
         assert.equal(await page.evaluate(()=>exported.length),1);
         assert.doesNotMatch(await page.evaluate(()=>JSON.stringify(exported)),/private@example/);
         await page.click('.dc-list button');
@@ -120,6 +128,28 @@ async function capture(page,name) {
         assert.deepEqual(await counts(),[6,1,3,1,1]);
         assert.doesNotMatch(await list(),/Omar/);
         await capture(page,'manager-ar');
+        await page.click('#docCenter [onclick="documentCenter.exportReport()"]');
+        assert.equal(await page.$$eval('#dcReportRows input',els=>els.length),6);
+        assert.doesNotMatch(await page.$eval('#dcReportRows',e=>e.innerText),/Omar/);
+        await page.type('#dcReportFind','DOC-102');
+        await page.click('#dcReportAll');
+        await page.$eval('#dcReportFind',el=>{el.value='';el.dispatchEvent(new Event('input'));});
+        assert.equal(await page.$eval('#dcReportAll',el=>el.indeterminate),true);
+        await page.click('#dcReportClear');
+        assert.equal(await page.$eval('#dcReportSave',el=>el.disabled),true);
+        await page.click('#dcReportRows input');
+        await page.type('#dcReportFind','DOC-102');
+        await page.click('#dcReportRows input');
+        await page.$eval('#dcReportFind',el=>{el.value='';el.dispatchEvent(new Event('input'));});
+        assert.ok(await page.$eval('#dcReport',el=>el.scrollWidth<=el.clientWidth+1));
+        assert.ok(await page.$eval('#dcReportSave',el=>getComputedStyle(el).color!==getComputedStyle(el).backgroundColor));
+        await capture(page,'report-ar');
+        await page.click('#dcReportSave');
+        await page.waitForSelector('#dcReport',{hidden:true});
+        assert.equal(await page.evaluate(()=>exported.length),2);
+        assert.match(await page.evaluate(()=>JSON.stringify(exported)),/DOC-102/);
+        assert.doesNotMatch(await page.evaluate(()=>JSON.stringify(exported)),/DOC-105/);
+        assert.equal((await calls()).files.length,0);
         await page.select('#dcType','passport');
         await page.$eval('.dc-list button',el=>el.scrollIntoView({block:'center',behavior:'instant'}));
         await page.click('.dc-list button');
@@ -140,7 +170,42 @@ async function capture(page,name) {
         assert.equal(await page.$('#dcWhen'),null);
         await page.evaluate(()=>documentCenter.action(1));
         assert.equal(await page.$eval('#employeeDocumentNotified',e=>e.value),'Delivery issue');
+        assert.equal(await page.$eval('#dcReplace',el=>el.hidden),true);
         await page.evaluate(()=>closeEmployeeDocumentModal());
+        await page.evaluate(()=>{
+            window.edits=[];
+            db.replaceEmployeeDocument=async(...args)=>{edits.push(args);return {success:true};};
+            db.updateEmployeeDocument=async(...args)=>{edits.push(args);return {success:true};};
+            window.putFile=(content)=>{
+                const dt=new DataTransfer();
+                dt.items.add(new File([content],'new.pdf',{type:'application/pdf'}));
+                const el=document.getElementById('dcFile');
+                el.files=dt.files;
+                el.dispatchEvent(new Event('change'));
+            };
+            editEmployeeDocument('doc1');
+            putFile('invalid');
+        });
+        await page.evaluate(()=>handleEmployeeDocumentEdit({preventDefault(){}}));
+        assert.equal(await page.evaluate(()=>edits.length),0);
+        await page.evaluate(()=>putFile('%PDF-1.4'));
+        await page.$eval('#dcKeep',el=>el.scrollIntoView({block:'center',behavior:'instant'}));
+        await page.evaluate(()=>document.getElementById('toast-container')?.replaceChildren());
+        await capture(page,'replace-en');
+        await page.click('#dcKeep');
+        assert.equal(await page.$eval('#dcFile',el=>el.files.length),0);
+        await page.evaluate(()=>putFile('%PDF-1.4'));
+        await page.click('#employeeDocumentSaveButton');
+        await page.waitForSelector('#employeeDocumentModal.show',{hidden:true});
+        await page.waitForSelector('#dcFind');
+        assert.deepEqual(await page.evaluate(()=>[edits.length,...edits[0].slice(0,2),...edits[0].slice(3)]),
+            [1,'doc1','review1','application/pdf','data:application/pdf;base64,JVBERi0xLjQ=']);
+        await page.evaluate(()=>editEmployeeDocument('doc1'));
+        assert.equal(await page.$eval('#dcFile',el=>el.files.length),0);
+        await page.click('#employeeDocumentSaveButton');
+        await page.waitForSelector('#employeeDocumentModal.show',{hidden:true});
+        await page.waitForSelector('#dcFind');
+        assert.equal(await page.evaluate(()=>edits[1].length),2);
         await page.evaluate(async()=>{
             const realOpen=window.open;
             window.open=()=>({close(){window.fileClosed=true;}});

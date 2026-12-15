@@ -3270,6 +3270,16 @@ const db = {
             return { success: false, error };
         }
     },
+    async replaceEmployeeDocument(documentId, version, fields, fileType, fileBase64) {
+        try {
+            const { data, error } = await supabaseClient.rpc('replace_employee_document', {
+                p_document: documentId, p_version: version, p_fields: fields, p_type: fileType, p_file: fileBase64
+            });
+            return { success: !error && data === true, code: error?.code };
+        } catch {
+            return { success: false };
+        }
+    },
     async updateEmployeeDocument(documentId, documentRecord) {
         if (!supabaseClient) return { success: false, error: new Error('Supabase not initialized') };
         try {
