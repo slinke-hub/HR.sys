@@ -107,3 +107,19 @@ body.login-screen .app-container :is(.topbar,.sidebar) {display:none!important}
 @media(prefers-reduced-motion:reduce) {
   .view-container .fade-in-up,.sidebar-nav .nav-item,.notifications-dropdown,.in-action {animation:none!important;transition:none!important}
 }
+
+/* Keep both people labels legible in Focus, List and Board, including read-only cards. */
+#viewContainer .task-v2-shell .task-focus-people {
+    display:grid; gap:.25rem; min-width:0; line-height:1.45; font-size:.8rem;
+}
+#viewContainer .task-v2-shell .task-focus-people > span {
+    display:grid; grid-template-columns:14px auto minmax(0,1fr); align-items:baseline;
+    gap:.35rem; max-width:100%; text-align:start;
+}
+#viewContainer .task-v2-shell .task-focus-people svg { align-self:start; margin-top:.15rem }
+#viewContainer .task-v2-shell .task-focus-people strong {
+    white-space:normal; overflow-wrap:anywhere; min-width:0; color:var(--text-primary);
+}
+#viewContainer .task-v2-shell .task-card-people .task-assignee:disabled { opacity:1; cursor:default }
+#viewContainer .task-v2-shell .task-card-people .task-person-label { font-size:.75rem }
+#viewContainer .task-v2-shell .task-card-people strong { font-size:.82rem; color:var(--text-primary) }

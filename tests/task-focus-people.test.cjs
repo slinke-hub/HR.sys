@@ -7,7 +7,9 @@ const appSource = fs.readFileSync(path.join(__dirname, '..', 'js', 'app.js'), 'u
 const cssSource = fs.readFileSync(path.join(__dirname, '..', 'css', 'components.css'), 'utf8');
 const semanticCss = fs.readFileSync(path.join(__dirname, '..', 'css', 'component-semantic-migration.css'), 'utf8');
 
-assert.match(appSource, /const rowAssigneeNames = rowAssigneeProfiles\.map/);
+assert.match(appSource, /function taskCardPeople\(task\)/);
+assert.match(appSource, /class="task-focus-creator"/);
+assert.match(appSource, /escapeHTML\(rowCreatorName\)/);
 assert.match(appSource, /class="task-focus-people"/);
 assert.match(appSource, /class="task-focus-assignee"/);
 // The task table keeps the assignee under the title and removes duplicate

@@ -490,7 +490,7 @@ const canMarketingManagerEditTask = task => {
     const list = (window.taskListsCache || []).find(item => item.id === task.task_list_id);
     return isMarketingManagedTaskList(list);
 };
-const canEditTaskRecord = task => !!task && (isTaskAdmin() || task.created_by === currentUser?.id || canMarketingManagerEditTask(task));
+const canEditTaskRecord = task => !!task && (isTaskAdmin() || task.created_by === currentUser?.id || canMarketingManagerEditTask(task)) && task.can_open_task !== false;
 const canExecuteMq20ContactDiscussionTask = task => !!task
     && isMq20Profile()
     && task.crm_workflow_kind === 'CONTACT_DISCUSSION'
@@ -498,7 +498,7 @@ const canExecuteMq20ContactDiscussionTask = task => !!task
     && !!currentUser?.id
     && (task.assignee_id === currentUser.id || (Array.isArray(task.assignee_ids) && task.assignee_ids.includes(currentUser.id)));
 const canChangeTaskStageRecord = task => {
-    if (!task || isMq20Profile()) return false;
+    if (!task || task.can_open_task === false || isMq20Profile()) return false;
     const list = (window.taskListsCache || []).find(item => item.id === task.task_list_id);
     return canEditTaskRecord(task)
         || task.assignee_id === currentUser?.id
@@ -538,7 +538,12 @@ const canViewArchivedTaskRecord = task => !!task?.archived_at && !!currentUser?.
     || (Array.isArray(task.assignee_ids) && task.assignee_ids.includes(currentUser.id))
     || (Array.isArray(task.watchers) && task.watchers.includes(currentUser.id))
 );
-const canInteractWithTask = task => !!task && !task.archived_at && !isMq20Profile() && (canEditTaskRecord(task) || [task.assignee_id, task.supervisor_id, ...(Array.isArray(task.assignee_ids) ? task.assignee_ids : [])].includes(currentUser?.id) || (task.watchers || []).includes(currentUser?.id));
+const canInteractWithTask = task => !!task && !task.archived_at && !!currentUser?.id && !isMq20Profile()
+    && currentUserProfile?.is_active !== false && (task.can_open_task === true ||
+        (task.can_open_task == null && (isTaskAdmin() ||
+            (task.created_by === currentUser.id && task.crm_workflow_kind !== 'QUOTE_PROPOSAL') ||
+            task.assignee_id === currentUser.id || task.assignee_ids?.includes(currentUser.id) ||
+            task.supervisor_id === currentUser.id || task.watchers?.includes(currentUser.id))));
 const canOpenTaskDetails = task => !!task && !isMq20Profile() && (canInteractWithTask(task) || canViewArchivedTaskRecord(task) || (!!task.archived_at && canEditTaskRecord(task)));
 
 const canManageTaskDependencies = task => {
@@ -5151,8 +5156,9 @@ window.openTaskDetailsModal = async function (id) {
     }
     detailsTaskIdInput.value = task.id;
     document.getElementById('detailsTaskTitle').textContent = getLocalizedTaskTitle(task);
-    document.getElementById('detailsTaskAssignee').textContent = window.formatEmployeeName(task.assignee) || taskDetailText('Unassigned', 'غير معيّن');
-    document.getElementById('detailsTaskCreator').textContent = window.formatEmployeeName(task.creator) || taskDetailText('System', 'النظام');
+    const cardNames = task.card_people ? taskCardPeople(task) : null;
+    document.getElementById('detailsTaskAssignee').textContent = cardNames?.assigned || window.formatEmployeeName(task.assignee) || taskDetailText('Unassigned', 'غير معيّن');
+    document.getElementById('detailsTaskCreator').textContent = cardNames?.creator || window.formatEmployeeName(task.creator) || taskDetailText('System', 'النظام');
     document.getElementById('detailsTaskStatus').textContent = taskDetailValue(task.status, 'status');
     document.getElementById('detailsTaskPriority').textContent = taskDetailValue(task.priority, 'priority');
     document.getElementById('detailsTaskVisibility').textContent = taskDetailValue(task.visibility || 'public', 'visibility');
@@ -5756,9 +5762,7 @@ window.setTaskDetailInfoTab = function (tab) {
 };
 
 function canJoinTaskDiscussion(task) {
-    return !!currentUser && (!task.task_list_id ||
-        (window.taskListsCache || []).some(list => list.id === task.task_list_id && list.owner_id === currentUser.id) ||
-        task.assignee_id === currentUser.id || task.assignee_ids?.includes(currentUser.id) || task.watchers?.includes(currentUser.id));
+    return canInteractWithTask(task);
 }
 
 window.setTaskActivityTab = async function (tab) {
@@ -8801,8 +8805,8 @@ async function renderTasks() {
     
     const taskListsById = new Map((taskLists || []).map(list => [String(list.id), list]));
     let tasks = fetchedTasks.filter(t => !t.archived_at).map(t => {
-        const assignee = usersById.get(String(t.assignee_id)) || (t.assignee_id === currentUser?.id ? (currentUserProfile || currentUser) : null);
-        const creator = usersById.get(String(t.created_by)) || (t.created_by === currentUser?.id ? (currentUserProfile || currentUser) : null);
+        const assignee = usersById.get(String(t.assignee_id)) || t.assignee || (t.assignee_id === currentUser?.id ? (currentUserProfile || currentUser) : null);
+        const creator = usersById.get(String(t.created_by)) || t.creator || (t.created_by === currentUser?.id ? (currentUserProfile || currentUser) : null);
         const displayTitle = getLocalizedTaskTitle(t);
         const taskObj = {
             ...t,
@@ -8827,7 +8831,7 @@ async function renderTasks() {
 
     window.visibleTaskIds = tasks.filter(task => {
         if (isMq20Profile(viewerProfile)) return canExecuteMq20ContactDiscussionTask(task) || canViewTaskViaEmployeeGrant(task);
-        if (currentUserRole === 'ADMIN') return true;
+        if (task.can_open_task === true || currentUserRole === 'ADMIN') return true;
         if (canMarketingManagerEditTask(task)) return true;
         if (canViewTaskViaEmployeeGrant(task)) return true;
         if (task.created_by === currentUser.id) return true;
@@ -9202,6 +9206,27 @@ window.filterArchivedTasks = function () {
     window.syncArchiveSelection();
 };
 
+// Display names belong to this task only. Never add former staff to assignment pickers.
+function taskCardPeople(task) {
+    const ids = [...new Set([task.assignee_id, ...(Array.isArray(task.assignee_ids) ? task.assignee_ids : [])].filter(Boolean))];
+    const resolve = (id, fallback) => {
+        const profile = task.card_people?.find(person => person.id === id)
+            || window.taskAllUsersCache?.find(person => person.id === id)
+            || window.taskWatcherDirectoryCache?.find(person => person.id === id)
+            || (currentUserProfile?.id === id ? currentUserProfile : null)
+            || (fallback && (!fallback.id || fallback.id === id) ? fallback : null);
+        const english = profile?.full_name || profile?.full_name_en || profile?.display_name;
+        const arabic = profile?.display_name_ar || profile?.full_name_ar;
+        return String((currentLang === 'ar' ? arabic || english : english || arabic) || '').trim()
+            || taskDetailText('Name unavailable', 'الاسم غير متاح');
+    };
+    const assignees = ids.map(id => resolve(id, id === task.assignee_id ? task.assignee : null));
+    return {
+        assigned: assignees.join(currentLang === 'ar' ? '، ' : ', ') || taskDetailText('Unassigned', 'غير معيّن'),
+        creator: resolve(task.created_by, task.creator)
+    };
+}
+
 function renderTaskCard(task) {
     const taskList = (window.taskListsCache || []).find(list => list.id === task.task_list_id);
     const canManageTask = canEditTaskRecord(task) || (task.task_list_id
@@ -9213,17 +9238,11 @@ function renderTaskCard(task) {
     // through the pipeline.
     const canChangeTaskStage = canChangeTaskStageRecord(task);
     const canEditTask = canEditTaskRecord(task) && !isMq20Profile();
-    const canDeleteTask = !isMq20Profile() && (isTaskAdmin() || task.created_by === currentUser?.id
+    const canDeleteTask = task.can_open_task !== false && !isMq20Profile() && (isTaskAdmin() || task.created_by === currentUser?.id
         || (taskList?.can_delete_users || []).includes(currentUser?.id));
     const parentTask = task.parent_task_id ? window.taskCache?.[task.parent_task_id] : null;
     const priorityLabel = task.priority === 'urgent' ? 'Urgent' : `${task.priority || 'medium'}`.replace(/^./, value => value.toUpperCase());
-    const assigneeIds = Array.isArray(task.assignee_ids) && task.assignee_ids.length ? task.assignee_ids : [task.assignee_id].filter(Boolean);
-    const assignedUsers = (window.taskAllUsersCache || []).filter(user => assigneeIds.includes(user.id));
-    const assigneeName = window.formatEmployeeName(task.assignee) || (assignedUsers[0] ? window.formatEmployeeName(assignedUsers[0]) : '') || t('task_unknown') || 'Unassigned';
-    const assigneeProfiles = assignedUsers.length ? assignedUsers : [task.assignee].filter(Boolean);
-    const assigneeLabel = assigneeProfiles.map(user => window.formatEmployeeName(user)).filter(Boolean).join(', ') || assigneeName;
-    const creatorProfile = task.creator || (window.taskAllUsersCache || []).find(user => user.id === task.created_by);
-    const creatorName = window.formatEmployeeName(creatorProfile) || taskDetailText('Unknown', 'غير معروف');
+    const { assigned: assigneeLabel, creator: creatorName } = taskCardPeople(task);
     const isOverdue = task.status === 'late' || (task.due_date && !['completed', 'Approved'].includes(task.status) && new Date(`${task.due_date}T23:59:59`) < new Date());
     const dueLabel = task.due_date
         ? new Intl.DateTimeFormat(currentLang === 'ar' ? 'ar-SA' : 'en', { month: 'short', day: 'numeric' }).format(new Date(`${task.due_date}T12:00:00`))
@@ -9474,10 +9493,10 @@ async function renderTasksV2() {
     const taskRows = orderedFocusTasks.map(task => {
         const canManageTask = !isMq20Profile() && (canEditTaskRecord(task) || (task.task_list_id
             ? taskListsById.get(String(task.task_list_id))?.owner_id === currentUser?.id
-            : [task.assignee_id, task.supervisor_id].includes(currentUser?.id)));
+            : [task.assignee_id, task.supervisor_id].includes(currentUser?.id))) && task.can_open_task !== false;
         const canEditTask = canEditTaskRecord(task) && !isMq20Profile();
         const taskList = taskListsById.get(String(task.task_list_id));
-        const canDeleteTask = !isMq20Profile() && (isTaskAdmin() || task.created_by === currentUser?.id
+        const canDeleteTask = task.can_open_task !== false && !isMq20Profile() && (isTaskAdmin() || task.created_by === currentUser?.id
             || (taskList?.can_delete_users || []).includes(currentUser?.id));
         const prioColor = task.priority === 'high' || task.priority === 'urgent' ? 'var(--color-warning)' : (task.priority === 'critical' ? 'var(--color-danger)' : 'var(--color-text-secondary)');
         const isCompleted = task.status === 'completed';
@@ -9498,13 +9517,7 @@ async function renderTasksV2() {
         const daysUntilDue = task.due_date ? (new Date(`${task.due_date}T23:59:59`) - new Date()) / 86400000 : null;
         const isClosedTask = task.status === 'completed' || task.status === 'Approved';
         const isFocusTask = !isClosedTask && (task.status === 'Rejected' || task.priority === 'urgent' || task.priority === 'critical' || (daysUntilDue !== null && daysUntilDue <= 7));
-        const rowAssigneeIds = Array.isArray(task.assignee_ids) && task.assignee_ids.length ? task.assignee_ids : [task.assignee_id].filter(Boolean);
-        const rowAssignedUsers = rowAssigneeIds.map(id => usersById.get(String(id))).filter(Boolean);
-        const rowAssigneeProfiles = rowAssignedUsers.length ? rowAssignedUsers : [task.assignee].filter(Boolean);
-        const rowAssigneeNames = rowAssigneeProfiles.map(user => (window.formatEmployeeName(user) || '').trim()).filter(Boolean);
-        const rowAssigneeName = rowAssigneeNames.length
-            ? rowAssigneeNames.join(', ')
-            : taskDetailText('Unassigned', 'غير معيّن');
+        const { assigned: rowAssigneeName, creator: rowCreatorName } = taskCardPeople(task);
         const inlineStatusOptions = [
             ['todo', taskDetailText('To do', 'للعمل')],
             ['in_progress', taskDetailText('In progress', 'قيد التنفيذ')],
@@ -9531,6 +9544,7 @@ async function renderTasksV2() {
                         </h4>
                         <div class="task-focus-people" aria-label="${taskDetailText('Task people', 'أشخاص المهمة')}">
                             <span class="task-focus-assignee"><i data-lucide="user-round"></i><span>${taskDetailText('Assigned To:', 'مُعيّنة إلى:')}</span><strong>${escapeHTML(rowAssigneeName)}</strong></span>
+                            <span class="task-focus-creator"><i data-lucide="user-round-plus"></i><span>${taskDetailText('Created by', 'أنشأها')}</span><strong>${escapeHTML(rowCreatorName)}</strong></span>
                         </div>
                     </div>
                 </div>
@@ -10107,8 +10121,10 @@ function cacheTaskRecord(record) {
     if (!record?.id) return null;
     const users = window.taskAllUsersCache || [];
     const existing = window.taskCache?.[record.id] || {};
-    const assignee = users.find(user => user.id === record.assignee_id) || existing.assignee || null;
-    const creator = users.find(user => user.id === record.created_by) || existing.creator || null;
+    const assignee = users.find(user => user.id === record.assignee_id) || record.assignee
+        || (record.assignee_id === existing.assignee_id ? existing.assignee : null);
+    const creator = users.find(user => user.id === record.created_by) || record.creator
+        || (record.created_by === existing.created_by ? existing.creator : null);
     const cached = {
         ...existing,
         ...record,
@@ -10142,11 +10158,7 @@ function cacheTaskRecord(record) {
 
 function patchCachedTaskNodes(task) {
     if (!task?.id) return;
-    const assigneeIds = Array.isArray(task.assignee_ids) && task.assignee_ids.length ? task.assignee_ids : [task.assignee_id].filter(Boolean);
-    const assignedUsers = (window.taskAllUsersCache || []).filter(user => assigneeIds.includes(user.id));
-    const assigneeProfiles = assignedUsers.length ? assignedUsers : [task.assignee].filter(Boolean);
-    const assigneeName = assigneeProfiles.map(user => window.formatEmployeeName(user)).filter(Boolean).join(', ') || taskDetailText('Unassigned', 'غير معيّن');
-    const assigneeHTML = `<i data-lucide="users"></i><span class="task-assignee-full-name">${escapeHTML(assigneeName)}</span>`;
+    const people = taskCardPeople(task);
     document.querySelectorAll(`[data-task-id="${task.id}"]`).forEach(node => {
         if (!node.matches('.task-v2-row, .task-item-card')) return;
         node.dataset.projectId = task.project_id || 'none';
@@ -10169,10 +10181,12 @@ function patchCachedTaskNodes(task) {
         if (boardDue) boardDue.innerHTML = `<i data-lucide="calendar"></i>${escapeHTML(task.due_date || (t('task_no_date') || 'No date'))}`;
         const priority = node.querySelector('.task-priority-label');
         if (priority) priority.innerHTML = `<i></i>${escapeHTML(task.priority === 'urgent' ? 'Urgent' : String(task.priority || 'medium').replace(/^./, value => value.toUpperCase()))}`;
-        const focusAssignee = node.querySelector('.task-focus-assignee strong');
-        if (focusAssignee) focusAssignee.textContent = assigneeName;
-        const boardAssignee = node.querySelector('.task-pipeline-card-footer > .task-assignee');
-        if (boardAssignee) boardAssignee.innerHTML = assigneeHTML;
+        const assignee = node.querySelector('.task-focus-assignee strong, .task-assignee-full-name');
+        const creator = node.querySelector('.task-focus-creator strong, .task-creator-full-name');
+        if (assignee) assignee.textContent = people.assigned;
+        if (creator) creator.textContent = people.creator;
+        const by = node.querySelector('.task-card-creator');
+        if (by) by.title = taskDetailText('Created by', 'أنشأها') + ' · ' + people.creator;
         node.className = node.className.replace(/\bpriority-(?:low|medium|high|urgent|critical)\b/g, '').replace(/\s{2,}/g, ' ').trim();
         if (node.classList.contains('task-item-card')) node.classList.add(`priority-${task.priority || 'medium'}`);
     });
@@ -10267,13 +10281,14 @@ function taskV2FilterMatches(task, options = {}) {
         const projectObj = projectsById.get(String(task.project_id));
         const parentTask = task.parent_task_id ? taskCache[task.parent_task_id] : null;
         const privateList = taskListsById.get(String(task.task_list_id));
-        const searchable = [task.displayTitle, task.title, task.category, task.assignee?.full_name_en, task.assignee?.full_name, task.assignee?.display_name_ar, projectObj?.project_name, privateList?.name, parentTask?.displayTitle].filter(Boolean).join(' ').toLowerCase();
+        const people = (task.card_people || []).flatMap(p => [p.full_name, p.display_name_ar]);
+        const searchable = [task.displayTitle, task.title, task.category, ...people, task.assignee?.full_name_en, task.assignee?.full_name, task.assignee?.display_name_ar, projectObj?.project_name, privateList?.name, parentTask?.displayTitle].filter(Boolean).join(' ').toLowerCase();
         matchesSearch = searchable.includes(query);
     }
     const matchesStatus = (status === 'all') || (status === 'open' && task.status !== 'completed') || (task.status === status);
     const matchesPriority = (priority === 'all') || (task.priority === priority);
     const matchesCreator = creator === 'all' || String(task.created_by || '') === creator;
-    const taskAssigneeIds = Array.isArray(task.assignee_ids) && task.assignee_ids.length ? task.assignee_ids.map(String) : [String(task.assignee_id || '')];
+    const taskAssigneeIds = [task.assignee_id, ...(Array.isArray(task.assignee_ids) ? task.assignee_ids : [])].filter(Boolean).map(String);
     const matchesAssignee = assignee === 'all' || taskAssigneeIds.includes(assignee);
     const matchesDate = !dateFilter || String(task.due_date || '').slice(0, 10) === dateFilter;
     const isClosed = task.status === 'completed' || task.status === 'Approved';
@@ -11891,7 +11906,7 @@ window.openEditTaskModal = async function (id) {
         if (editTaskFilesProjectVisible) editTaskFilesProjectVisible.checked = false;
 
         const taskList = (window.taskListsCache || []).find(list => list.id === task.task_list_id);
-        const canDeleteTask = !isMq20Profile() && (isTaskAdmin() || task.created_by === currentUser?.id
+        const canDeleteTask = task.can_open_task !== false && !isMq20Profile() && (isTaskAdmin() || task.created_by === currentUser?.id
             || (taskList?.can_delete_users || []).includes(currentUser?.id));
         const deleteBtn = document.getElementById('editTaskDeleteBtn');
         if (deleteBtn) {
