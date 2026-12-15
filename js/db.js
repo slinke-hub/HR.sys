@@ -5620,6 +5620,11 @@ const db = {
         if (error || !Array.isArray(data)) throw error || new Error('Invalid archive response');
         return data;
     },
+    async deleteArchivedTasks(items) {
+        const { data, error } = await supabaseClient.rpc('admin_delete_archived_tasks', { p_items: items });
+        if (error || data !== items.length) throw error || new Error('Archive batch was not confirmed');
+        return data;
+    },
     async changeArchiveEntry(taskId, archivedAt, action, removalId) {
         const { data, error } = await supabaseClient.rpc('admin_change_archived_task', {
             p_task_id: taskId, p_archived_at: archivedAt, p_action: action, p_removal_id: removalId

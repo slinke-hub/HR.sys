@@ -8867,24 +8867,75 @@ window.deleteFromArchive = function (button) {
     if (task?.archiveReadAuthorized && task.archived_at) changeArchiveEntry(button, task, false);
 };
 
-function changeArchiveEntry(button, task, restore) {
+function selectedArchiveTasks() {
+    return [...document.querySelectorAll('.archived-task-row:not([hidden]):not(.page-filter-excluded) .archive-pick:checked')]
+        .map(box => window.taskCache?.[box.value])
+        .filter(task => task?.archiveReadAuthorized && task.archived_at);
+}
+
+window.syncArchiveSelection = function (selectAll) {
+    const master = document.getElementById('archiveSelectAll');
+    if (!master || !canManageArchive()) return;
+    let shown = 0;
+    let selected = 0;
+    document.querySelectorAll('.archived-task-row .archive-pick').forEach(box => {
+        const row = box.closest('tr');
+        if (row.hidden || row.classList.contains('page-filter-excluded')) {
+            box.checked = false;
+            return;
+        }
+        if (typeof selectAll === 'boolean') box.checked = selectAll;
+        shown++;
+        if (box.checked) selected++;
+    });
+    master.disabled = shown === 0;
+    master.checked = shown > 0 && selected === shown;
+    master.indeterminate = selected > 0 && selected < shown;
+    document.getElementById('archiveSelectedCount').textContent =
+        taskDetailText(selected + ' selected', 'تم تحديد ' + selected);
+    document.getElementById('archiveClear').disabled = !selected;
+    document.getElementById('archiveDeleteSelected').disabled = !selected;
+};
+
+window.deleteSelectedArchiveTasks = function (button) {
+    if (!canManageArchive() || button.disabled) return;
+    const selection = selectedArchiveTasks();
+    if (selection.length) changeArchiveEntry(button, null, false, selection);
+};
+
+function changeArchiveEntry(button, task, restore, selection = null) {
     const epoch = viewSessionEpoch;
     const valid = () => currentView === 'archived_tasks' && epoch === viewSessionEpoch &&
         button.isConnected && canManageArchive();
     if (!valid() || button.disabled) return;
-    const id = restore ? task.task_id : task.id;
-    const title = getLocalizedTaskTitle(task) || task.title;
-    const heading = restore ? taskDetailText('Restore to archive?', 'استعادة إلى الأرشيف؟')
+    const items = selection?.map(t => ({ task_id: t.id, archived_at: t.archived_at }));
+    const id = restore ? task.task_id : task?.id;
+    const title = selection ? selection.slice(0, 3).map(t => getLocalizedTaskTitle(t) || t.title).join(' · ') +
+        (selection.length > 3 ? ' …' : '') : getLocalizedTaskTitle(task) || task.title;
+    const heading = selection ? taskDetailText('Delete selected tasks (' + selection.length + ')?',
+        'حذف المهام المحددة (' + selection.length + ')؟') : restore ? taskDetailText('Restore to archive?', 'استعادة إلى الأرشيف؟')
         : taskDetailText('Delete archived task?', 'حذف المهمة المؤرشفة؟');
-    const message = restore
+    const message = selection
+        ? taskDetailText('This removes all selected tasks from everyone’s archive. Admins can restore them from Deleted tasks.',
+            'ستُحذف المهام المحددة من أرشيف الجميع. يمكن للمسؤولين استعادتها من المهام المحذوفة.')
+        : restore
         ? taskDetailText('The original archive permissions will apply.', 'ستُطبق صلاحيات الأرشيف الأصلية.')
         : taskDetailText('This removes the task from everyone’s archive. Admins can restore it from Deleted tasks.',
             'ستُحذف المهمة من أرشيف الجميع. يمكن للمسؤولين استعادتها من المهام المحذوفة.');
     window.showConfirmModal(heading, '“' + title + '”\n' + message, async () => {
         if (!valid() || button.disabled) return;
+        if (items) {
+            const current = selectedArchiveTasks();
+            if (items.length !== current.length || items.some((item,i) =>
+                item.task_id !== current[i].id || item.archived_at !== current[i].archived_at)) {
+                showToast(taskDetailText('Selection changed. Review it and try again.', 'تغير التحديد. راجعه وحاول مجددًا.'), 'warning');
+                return;
+            }
+        }
         button.disabled = true;
         try {
-            await db.changeArchiveEntry(id, task.archived_at, restore ? 'restore' : 'delete', restore ? task.removal_id : null);
+            if (items) await db.deleteArchivedTasks(items);
+            else await db.changeArchiveEntry(id, task.archived_at, restore ? 'restore' : 'delete', restore ? task.removal_id : null);
         } catch {
             if (valid()) {
                 button.disabled = false;
@@ -8894,11 +8945,13 @@ function changeArchiveEntry(button, task, restore) {
             return;
         }
         if (!valid()) return;
-        delete window.taskCache[id];
+        if (items) items.forEach(item => { delete window.taskCache[item.task_id]; });
+        else delete window.taskCache[id];
         const controls = ['archivedTaskSearch', 'archivedTaskEmployee', 'archivedTaskDate', 'archivedTaskStatus'];
         const filters = controls.map(key => document.getElementById(key)?.value || '');
         const keepBin = document.getElementById('archiveBin')?.open;
-        showToast(restore ? taskDetailText('Task restored to archive.', 'تمت استعادة المهمة إلى الأرشيف.')
+        showToast(items ? taskDetailText('Moved to Deleted tasks (' + items.length + ')', 'تم النقل إلى المهام المحذوفة (' + items.length + ')')
+            : restore ? taskDetailText('Task restored to archive.', 'تمت استعادة المهمة إلى الأرشيف.')
             : taskDetailText('Task moved to Deleted tasks.', 'تم نقل المهمة إلى المهام المحذوفة.'), 'success');
         await renderView('archived_tasks');
         if (epoch !== viewSessionEpoch || currentView !== 'archived_tasks') return;
@@ -8990,9 +9043,11 @@ async function renderArchivedTasks() {
         const canOpen = canOpenTaskDetails(window.taskCache[String(task.id)]);
         return `
             <tr class="archived-task-row" data-status="${escapeHTML(normalizedStatus)}" data-employee="${escapeHTML(employeeText)}" data-name="${escapeHTML(titles)}" data-date="${escapeHTML(archivedDate)}">
-                <td data-label="${escapeHTML(text.task)}">${canOpen
+                <td data-label="${escapeHTML(text.task)}"><div class="archive-task-label">
+                    ${admin ? `<input type="checkbox" class="archive-pick" value="${escapeHTML(task.id)}" aria-label="${taskDetailText('Select', 'تحديد')} · ${escapeHTML(title)}" onchange="window.syncArchiveSelection()">` : ''}
+                    ${canOpen
                     ? `<button type="button" class="archived-task-open" onclick="window.openArchivedTaskDetails('${escapeHTML(task.id)}')" aria-label="${escapeHTML(text.open)}: ${escapeHTML(title)}">${escapeHTML(title)}</button>`
-                    : `<strong>${escapeHTML(title)}</strong>`}</td>
+                    : `<strong>${escapeHTML(title)}</strong>`}</div></td>
                 <td data-label="${escapeHTML(text.assigned)}">${escapeHTML(assigneeNames.join(', ') || text.unassigned)}</td>
                 <td data-label="${escapeHTML(text.creator)}">${escapeHTML(creatorName)}</td>
                 <td data-label="${escapeHTML(text.status)}"><span class="status-badge success">${escapeHTML(statusLabel)}</span></td>
@@ -9030,6 +9085,13 @@ async function renderArchivedTasks() {
                 </select></label>
                 <span class="archived-task-count"><strong id="archivedTaskVisibleCount">${visibleArchivedTasks.length}</strong> / ${visibleArchivedTasks.length}</span>
             </div>
+            ${admin ? `<div class="archive-bulk" role="group" aria-label="${taskDetailText('Bulk actions', 'إجراءات جماعية')}">
+                <label><input id="archiveSelectAll" type="checkbox" onchange="window.syncArchiveSelection(this.checked)" ${visibleArchivedTasks.length ? '' : 'disabled'}>
+                    ${taskDetailText('Select all visible', 'تحديد كل المهام الظاهرة')}</label>
+                <span id="archiveSelectedCount" role="status">${taskDetailText('0 selected', 'تم تحديد 0')}</span>
+                <button type="button" class="btn-secondary btn-sm" id="archiveClear" disabled onclick="window.syncArchiveSelection(false)">${taskDetailText('Clear selection', 'إلغاء التحديد')}</button>
+                <button type="button" class="archive-delete" id="archiveDeleteSelected" disabled onclick="window.deleteSelectedArchiveTasks(this)">${taskDetailText('Delete selected', 'حذف المحدد')}</button>
+            </div>` : ''}
             <div class="table-responsive archived-task-table-wrap">
                 <table class="data-table archived-task-table">
                     <thead><tr><th>${escapeHTML(text.task)}</th><th>${escapeHTML(text.assigned)}</th><th>${escapeHTML(text.creator)}</th><th>${escapeHTML(text.status)}</th><th>${escapeHTML(text.due)}</th><th>${escapeHTML(text.archived)}</th>${admin ? `<th>${taskDetailText("Actions", "الإجراءات")}</th>` : ""}</tr></thead>
@@ -9069,6 +9131,7 @@ window.filterArchivedTasks = function () {
     if (count) count.textContent = String(visible);
     const empty = document.getElementById('archivedTasksFilteredEmpty');
     if (empty) empty.hidden = visible > 0 || rows.length === 0;
+    window.syncArchiveSelection();
 };
 
 function renderTaskCard(task) {
@@ -21177,6 +21240,7 @@ const pageFilterCount = document.getElementById('headerSearchCount');
 function resetPageFilter() {
     document.querySelectorAll('#viewContainer .page-filter-excluded').forEach(item => item.classList.remove('page-filter-excluded'));
     pageFilterCount.textContent = '';
+    if (currentView === 'archived_tasks') window.syncArchiveSelection();
 }
 
 function applyPageFilter() {
@@ -21186,6 +21250,7 @@ function applyPageFilter() {
     const items = getPageFilterItems();
     const excluded = items.filter(item => !normalizeSearchText(item.innerText).includes(query));
     excluded.forEach(item => item.classList.add('page-filter-excluded'));
+    if (currentView === 'archived_tasks') window.syncArchiveSelection();
     const count = items.length - excluded.length;
     pageFilterCount.textContent = currentLang === 'ar' ? `${count} من ${items.length}` : `${count} of ${items.length}`;
 }
