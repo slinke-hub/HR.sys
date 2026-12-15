@@ -21,7 +21,7 @@ export function stageLabel(value, lang) {
 }
 
 // These are UI affordances only. The existing workflow RPCs enforce access,
-// file submission, loss reasons, and project creation.
+// loss reasons and project creation.
 export function destinations(raw) {
   switch (raw) {
     case 'LEAD': return ['QUALIFICATION', 'LOST'];
@@ -47,8 +47,7 @@ export function groupDeals(deals) {
 // Work queues are filters, never new workflow states. A deal can need attention
 // even when it has a design task, so don't infer document status from the task.
 export function followUp(raw) {
-  if (raw === 'DISCUSSION') return 'documents';
-  if (raw === 'NEGOTIATION') return 'closing';
+  if (raw === 'DISCUSSION' || raw === 'NEGOTIATION') return 'closing';
   if (!visibleStage(raw) || visibleStage(raw) === 'DISCUSSION') return 'review';
   return null;
 }
