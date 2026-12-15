@@ -94,6 +94,15 @@ try {
   await page.evaluate(()=>closeCrmPresentationRequestModal());
   assert.equal((await writes()).length,2);
   await move('DISCUSSION','WON');
+  await page.waitForSelector('#crmOrderModal.show');
+  assert.deepEqual(await page.$$eval('.modal.show',els=>els.map(e=>e.id)),['crmOrderModal']);
+  assert.equal(await page.$eval('#orderDealId',e=>e.value),'DISCUSSION');
+  await page.evaluate(()=>closeCRMOrderModal());
+  assert.ok(await page.$('#crm-col-DISCUSSION #deal-card-DISCUSSION'));
+  assert.equal((await writes()).length,2);
+  console.log('PASS Won opens only Order Confirmation and cancel writes nothing');
+
+  await page.click('#deal-card-DISCUSSION .v2-docs');
   await page.waitForSelector('#crmPresentationRequestModal.show');
   assert.equal(await page.$('#crmOrderModal.show'),null);
   await page.evaluate(()=>{
@@ -118,10 +127,9 @@ try {
   await page.evaluate(()=>{closeCrmPresentationRequestModal();openCrmPresentationRequest('QUOTE_PROPOSAL','other');});
   assert.ok(await page.$('#crmPresentationRequestModal.show'));
   await page.evaluate(()=>finishUpload({success:true}));
-  await page.waitForSelector('#crmOrderModal.show');
-  assert.equal(await page.$eval('#orderDealId',e=>e.value),'DISCUSSION');
+  await page.waitForSelector('#crmPresentationRequestModal.show',{hidden:true});
+  assert.equal(await page.$('#crmOrderModal.show'),null);
   assert.ok(await page.$('#crm-col-DISCUSSION #deal-card-DISCUSSION'));
-  await page.evaluate(()=>closeCRMOrderModal());
   await page.waitForSelector('#deal-card-DISCUSSION option[value=WON]');
   assert.deepEqual((await writes()).slice(2),[['upload','DISCUSSION','fixture',['QUOTATION','PROPOSAL'],true],['submit','DISCUSSION']]);
   console.log('PASS quote and proposal submission preserves files, stable intent during upload, Discussion grouping');
@@ -214,11 +222,16 @@ try {
     assert.equal(await page.$('#dealWorkflowModal.show'),null);
     await page.evaluate(()=>closeLostReasonModal());
   }
+  await openDetails('QUALIFICATION');
+  await choose(3);
+  await page.waitForSelector('#dealWorkflowModal.show',{hidden:true});
+  assert.equal(await page.$('.modal.show'),null);
   await openDetails('DISCUSSION');
   await choose(4);
-  await page.waitForSelector('#crmPresentationRequestModal.show');
-  assert.equal(await page.$eval('#crmPresentationRequestForm',e=>e.dataset.continueToOrder),'1');
-  await page.evaluate(()=>closeCrmPresentationRequestModal());
+  await page.waitForSelector('#crmOrderModal.show');
+  assert.deepEqual(await page.$$eval('.modal.show',els=>els.map(e=>e.id)),['crmOrderModal']);
+  assert.equal(await page.$eval('#orderDealId',e=>e.value),'sample');
+  await page.evaluate(()=>closeCRMOrderModal());
   await openDetails('NEGOTIATION');
   await page.click(step(4));
   await page.click(step(3));
@@ -229,7 +242,7 @@ try {
   await page.evaluate(()=>closeCRMOrderModal());
   await openDetails('WON');
   assert.equal(await page.$('#dealLifecycleStepper button:enabled'),null);
-  assert.deepEqual(await page.evaluate(()=>stageWrites),[['sample','QUALIFICATION']]);
+  assert.deepEqual(await page.evaluate(()=>stageWrites),[['sample','QUALIFICATION'],['sample','DISCUSSION']]);
   assert.deepEqual(errors,[]);
   console.log('PASS deal details, Lead, all open loss paths, document and order routing, Won stays closed');
 } finally {await browser.close();}

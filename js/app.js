@@ -16261,8 +16261,7 @@ function updateDealWorkflowStageSaveState() {
     const label = button.querySelector('span');
     if (label) label.textContent = closing
         ? selectedStage === 'LOST' ? taskDetailText('Enter loss reason', 'أدخل سبب الخسارة')
-            : currentStage === 'DISCUSSION' ? taskDetailText('Continue to documents', 'متابعة إلى المستندات')
-                : taskDetailText('Continue to order', 'متابعة إلى الطلب')
+            : taskDetailText('Continue to order', 'متابعة إلى الطلب')
         : taskDetailText('Save stage', 'حفظ المرحلة');
     button.title = button.disabled && !changed
         ? taskDetailText('Select a different stage first.', 'اختر مرحلة مختلفة أولاً.')
@@ -16271,7 +16270,7 @@ function updateDealWorkflowStageSaveState() {
         if (closing) {
             hint.textContent = selectedStage === 'LOST'
                 ? taskDetailText('A reason is required to mark the deal as lost.', 'يلزم إدخال سبب لتسجيل خسارة الصفقة.')
-                : taskDetailText('The deal is won when you complete the documents and save the project order.', 'تُسجّل الصفقة كمكتسبة بعد استكمال المستندات وحفظ طلب المشروع.');
+                : taskDetailText('Confirm the project order to mark the deal as won. No files are required.', 'أكّد طلب المشروع لتسجيل الصفقة كمكتسبة. لا يلزم إرفاق ملفات.');
             return;
         }
         if (crmWebPipeline && !changed && !crmWebPipeline.destinations(context.deal.stage).some(stage => !['WON', 'LOST'].includes(stage))) {
@@ -16352,7 +16351,7 @@ window.saveDealWorkflowStage = async function () {
     showToast(`${t('toast_deal_moved_to') || 'Deal moved to'} ${dealLifecycleLabel(newStage)}`, 'success');
     closeDealWorkflowModal();
     void window.refreshCrmDashboardInBackground?.();
-    if (newStage === 'DISCUSSION') window.openCrmPresentationRequest?.('QUOTE_PROPOSAL', String(dealId), { advanceToNegotiation: !!crmWebPipeline });
+    if (!globalThis.MogamCrmDashboard?.pipeline && newStage === 'DISCUSSION') window.openCrmPresentationRequest?.('QUOTE_PROPOSAL', String(dealId), { advanceToNegotiation: false });
     if (oldStage === 'DISCUSSION' && newStage === 'NEGOTIATION') {
         await window.prepareCrmOrderModal(String(dealId), newStage);
     }
@@ -17054,7 +17053,7 @@ function renderDealWorkflowContents(workflow) {
     const proposalReady = attachmentCategories.has('PROPOSAL');
     const checklist = document.getElementById('dealProposalChecklist');
     if (checklist) {
-        checklist.innerHTML = `<strong>${escapeHTML(t('crm_proposal_readiness') || 'Proposal readiness')}</strong>
+        checklist.innerHTML = `<strong>${escapeHTML(crmWebPipeline ? taskDetailText('Optional files', 'ملفات اختيارية') : t('crm_proposal_readiness') || 'Proposal readiness')}</strong>
             <div class="deal-readiness-item ${quoteReady ? 'ready' : ''}"><i data-lucide="${quoteReady ? 'check-circle-2' : 'circle'}"></i><span>${escapeHTML(t('crm_quote_required') || 'Quotation uploaded')}</span></div>
             <div class="deal-readiness-item ${proposalReady ? 'ready' : ''}"><i data-lucide="${proposalReady ? 'check-circle-2' : 'circle'}"></i><span>${escapeHTML(t('crm_proposal_required') || 'Proposal form uploaded')}</span></div>`;
     }
@@ -17406,8 +17405,6 @@ window.openCrmPresentationRequest = function (requestType, dealId = null, option
     const normalizedType = 'QUOTE_PROPOSAL';
     const selectedDealId = dealId || document.getElementById('presentationChoiceDealId').value;
     pendingCrmPresentationAdvanceToNegotiation = options.advanceToNegotiation === true;
-    document.getElementById('crmPresentationRequestForm').dataset.continueToOrder =
-        crmWebPipeline && pendingCrmPresentationAdvanceToNegotiation && options.continueToOrder === true ? '1' : '0';
     window.closeCrmPresentationChoiceModal();
     document.getElementById('presentationRequestDealId').value = selectedDealId;
     document.getElementById('presentationRequestType').value = normalizedType;
@@ -17517,7 +17514,6 @@ window.handleCrmPresentationRequestSubmit = async function (event) {
     if (crmWebPipeline && (button.disabled || !window.requireFeature('crm_stage_change'))) return;
     const uploadEpoch = viewSessionEpoch;
     const advanceToNegotiation = pendingCrmPresentationAdvanceToNegotiation;
-    const continueToOrder = crmWebPipeline && advanceToNegotiation && form.dataset.continueToOrder === '1';
     const dealId = document.getElementById('presentationRequestDealId').value;
     const requestType = document.getElementById('presentationRequestType').value;
     const quoteFile = document.getElementById('presentationQuoteFile').files[0];
@@ -17615,19 +17611,12 @@ window.handleCrmPresentationRequestSubmit = async function (event) {
         button.disabled = false;
         window.closeCrmPresentationRequestModal();
         showToast(crmWebPipeline && advanceToNegotiation
-            ? continueToOrder
-                ? taskDetailText('Documents saved. Complete the order to mark the deal as won.', 'تم حفظ المستندات. أكمل الطلب لتسجيل الصفقة كمكتسبة.')
-                : taskDetailText('Quote and proposal submitted. Choose Won or Lost on the deal card.', 'تم تقديم عرض السعر والمقترح. اختر مكتسبة أو مفقودة من بطاقة الصفقة.')
+            ? taskDetailText('Quote and proposal submitted. Choose Won or Lost on the deal card.', 'تم تقديم عرض السعر والمقترح. اختر مكتسبة أو مفقودة من بطاقة الصفقة.')
             : advanceToNegotiation
             ? taskDetailText('Deal moved to Negotiation. Quote & Proposal documents were submitted.', 'نُقلت الصفقة إلى التفاوض وتم تقديم مستندات عرض السعر والمقترح.')
             : taskDetailText('Quote & Proposal task created.', 'تم إنشاء مهمة عرض السعر والمقترح.'), 'success');
         void window.refreshCrmDashboardInBackground?.();
-        if (continueToOrder && window.requireFeature('crm_stage_change')) {
-            try { await window.prepareCrmOrderModal(dealId, 'NEGOTIATION'); }
-            catch {
-                if (uploadEpoch === viewSessionEpoch) showToast(taskDetailText('Documents saved. Select Won again to open the order.', 'تم حفظ المستندات. اختر مكتسبة مرة أخرى لفتح الطلب.'), 'warning');
-            }
-        } else if (advanceToNegotiation && result.taskId && isMq08Profile()) {
+        if (advanceToNegotiation && result.taskId && isMq08Profile()) {
             await window.openTaskDetailsModal(result.taskId);
         }
     } catch (error) {
@@ -17692,9 +17681,9 @@ window.dropDeal = async (ev, newStage) => {
 if (globalThis.MogamCrmDashboard?.pipeline) {
     window.requestCrmWebMove = (dealId, oldStage, newStage) => {
         if (!window.requireFeature('crm_stage_change')) return { success: false, reason: 'feature_disabled' };
-        if (oldStage === 'DISCUSSION' && ['SUBMIT_DOCUMENTS','WON'].includes(newStage)) {
-            window.openCrmPresentationRequest('QUOTE_PROPOSAL', dealId, { advanceToNegotiation: true, continueToOrder: newStage === 'WON' });
-            return { success: false, reason: 'quote_proposal_upload_required' };
+        if (oldStage === 'DISCUSSION' && newStage === 'SUBMIT_DOCUMENTS') {
+            window.openCrmPresentationRequest('QUOTE_PROPOSAL', dealId, { advanceToNegotiation: true });
+            return { success: false, reason: 'documents_opened' };
         }
         if (!crmWebPipeline.destinations(oldStage).includes(newStage)) return { success: false, reason: 'invalid_stage_transition' };
         const source = ['CONTACT', 'CONTACTED'].includes(oldStage) ? 'QUALIFICATION' : oldStage;
@@ -17746,8 +17735,7 @@ async function routeCrmDealMove(dealId, oldStage, newStage, reactManaged) {
         return { success: false, reason: 'won_details_required', dealId, oldStage, newStage };
     }
 
-    // Negotiation is directly saveable. Project creation still uses the
-    // validated order form and its server-side document/access checks.
+    // Only the validated project order may mark a deal as won.
     const directTransitionAllowed = (oldStage === 'LEAD' && newStage === 'QUALIFICATION')
         || (oldStage === 'QUALIFICATION' && ['LEAD', 'DISCUSSION'].includes(newStage))
         || (oldStage === 'DISCUSSION' && ['QUALIFICATION', 'NEGOTIATION'].includes(newStage))
@@ -17773,7 +17761,7 @@ async function routeCrmDealMove(dealId, oldStage, newStage, reactManaged) {
         ? window.hrDomainServices.deals.changeStage(dealId, newStage)
         : db.updateDealStage(dealId, newStage));
     if (res.success) {
-        if (newStage === 'DISCUSSION') window.openCrmPresentationRequest('QUOTE_PROPOSAL', dealId, { advanceToNegotiation: !!crmWebPipeline });
+        if (!globalThis.MogamCrmDashboard?.pipeline && newStage === 'DISCUSSION') window.openCrmPresentationRequest('QUOTE_PROPOSAL', dealId, { advanceToNegotiation: false });
         showToast(t('toast_deal_moved_to') + (globalThis.MogamCrmDashboard?.pipeline ? dealLifecycleLabel(newStage) : newStage), "success");
         void window.refreshCrmDashboardInBackground?.();
         if (oldStage === 'DISCUSSION' && newStage === 'NEGOTIATION') {
@@ -18050,11 +18038,7 @@ window.handleOrderSubmit = async (event) => {
     } catch (error) {
         if (orderEpoch !== viewSessionEpoch) return;
         const errorMessage = String(error?.message || '');
-        const message = /Upload a proposal document first/i.test(errorMessage)
-            ? (t('crm_proposal_document_required') || 'Upload the proposal document.')
-            : /Upload a quote document first/i.test(errorMessage)
-                ? (t('crm_quote_required_message') || 'Upload the quote document.')
-                : errorMessage || t('crm_project_create_failed') || 'Failed to create the project.';
+        const message = errorMessage || t('crm_project_create_failed') || 'Failed to create the project.';
         showToast(message, 'danger');
         if (!crmWebPipeline && oldStage) window.setCrmDealStageLocally?.(dealId, oldStage);
     } finally {

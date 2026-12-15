@@ -15,21 +15,21 @@ import './sales.css';
 const copy = {
   en: {
     title: 'Sales pipeline', search: 'Search deals, clients or people', everyone: 'All owners', mine: 'My deals',
-    next: 'Next action', any: 'All actions', documents: 'Quote & proposal', closing: 'Closing decision',
+    next: 'Next action', any: 'All actions', documents: 'Optional documents', closing: 'Closing decision',
     board: 'Board', list: 'List', reset: 'Clear filters', overdue: 'Overdue', client: 'Client',
-    move: 'Move deal', docs: 'Submit quote & proposal', ready: 'Closing options available',
+    move: 'Move deal', docs: 'Quote & proposal (optional)', ready: 'Closing options available',
     noMatches: 'No deals match these filters.', review: 'Needs review', empty: 'No deals',
-    late: 'Closing date passed', due: 'Closing date', blocked: 'Choose an adjacent stage or complete the required documents first.',
+    late: 'Closing date passed', due: 'Closing date', blocked: 'Choose an available stage from the Move deal menu.',
     failed: 'The change could not be confirmed. Refresh and try again.', owner: 'Owner', count: 'deals',
     archived: 'Historical record', unavailable: 'No closing date', rate: 'Win rate', rateHint: 'Won out of all closed deals'
   },
   ar: {
     title: 'مسار الصفقات', search: 'ابحث عن صفقة أو عميل أو موظف', everyone: 'جميع المسؤولين', mine: 'صفقاتي',
-    next: 'الإجراء التالي', any: 'كل الإجراءات', documents: 'عرض السعر والمقترح', closing: 'قرار الإغلاق',
+    next: 'الإجراء التالي', any: 'كل الإجراءات', documents: 'مستندات اختيارية', closing: 'قرار الإغلاق',
     board: 'اللوحة', list: 'القائمة', reset: 'مسح الفلاتر', overdue: 'متأخرة', client: 'العميل',
-    move: 'نقل الصفقة', docs: 'تقديم عرض السعر والمقترح', ready: 'خيارات الإغلاق متاحة',
+    move: 'نقل الصفقة', docs: 'عرض السعر والمقترح (اختياري)', ready: 'خيارات الإغلاق متاحة',
     noMatches: 'لا توجد صفقات مطابقة للفلاتر.', review: 'تحتاج مراجعة', empty: 'لا توجد صفقات',
-    late: 'تجاوزت تاريخ الإغلاق', due: 'تاريخ الإغلاق', blocked: 'اختر مرحلة مجاورة أو أكمل المستندات المطلوبة أولاً.',
+    late: 'تجاوزت تاريخ الإغلاق', due: 'تاريخ الإغلاق', blocked: 'اختر مرحلة متاحة من قائمة نقل الصفقة.',
     failed: 'تعذّر تأكيد التغيير. حدّث الصفحة وحاول مجدداً.', owner: 'المسؤول', count: 'صفقات',
     archived: 'سجل سابق', unavailable: 'تاريخ الإغلاق غير محدد', rate: 'نسبة الفوز', rateHint: 'الصفقات المكتسبة من إجمالي الصفقات المغلقة'
   }
@@ -165,8 +165,9 @@ function Workspace({ payload, lang, text, deals, canOpenDetails, canViewFinancia
   for (const deal of matches) {
     const key = followUp(deal.stage);
     if (key) counts[key]++;
+    if (deal.stage === 'DISCUSSION') counts.documents++;
   }
-  const filtered = pipelineView && action ? matches.filter(d => followUp(d.stage) === action) : matches;
+  const filtered = pipelineView && action ? matches.filter(d => action === 'documents' ? d.stage === 'DISCUSSION' : followUp(d.stage) === action) : matches;
   const summary = summarize(filtered,today,canViewFinancials);
   const {total} = summary;
   const clients = query || owner || action || overdue || drill || period
