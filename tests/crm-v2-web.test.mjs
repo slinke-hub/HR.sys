@@ -37,7 +37,7 @@ const block = (start,end) => {
 const calls=[];
 const fields = new Map();
 const ctx={
-  MogamCrmDashboard:{pipeline}, currentLang:'en', document:{getElementById(id){
+  MogamCrmDashboard:{pipeline}, viewSessionEpoch:1, currentLang:'en', document:{getElementById(id){
     if(!fields.has(id)) fields.set(id,{classList:{add(){}},querySelector:()=>null});
     return fields.get(id);
   }}, escapeHTML:value=>value, taskDetailText:(en,ar)=>ctx.currentLang==='ar'?ar:en,
@@ -66,14 +66,21 @@ assert.deepEqual(calls.pop(),['order','1','DISCUSSION']);
 assert.equal((await move('1','LEAD','LOST')).reason,'lost_details_required');
 assert.equal(fields.get('lostOldStage').value,'LEAD');
 assert.equal((await move('1','QUALIFICATION','DISCUSSION')).success,true);
+assert.deepEqual(calls,[['stage','1','DISCUSSION'],['QUOTE_PROPOSAL','1',true]]);
 assert.equal((await move('1','DISCUSSION','SUBMIT_DOCUMENTS')).reason,'documents_opened');
 assert.equal((await move('1','NEGOTIATION','WON')).reason,'won_details_required');
 assert.equal((await move('1','NEGOTIATION','LOST')).reason,'lost_details_required');
 assert.equal(fields.get('lostOldStage').value,'NEGOTIATION');
-assert.deepEqual(calls,[['stage','1','DISCUSSION'],['QUOTE_PROPOSAL','1',true],['order','1','NEGOTIATION']]);
+assert.deepEqual(calls,[['stage','1','DISCUSSION'],['QUOTE_PROPOSAL','1',true],['QUOTE_PROPOSAL','1',true],['order','1','NEGOTIATION']]);
 ctx.window.requireFeature=()=>false;
 assert.equal((await move('1','LEAD','QUALIFICATION')).reason,'feature_disabled');
-assert.equal(calls.length,3);
+assert.equal(calls.length,4);
+ctx.window.requireFeature=()=>true;
+ctx.window.hrDomainServices.deals.changeStage=async()=>({success:false});
+assert.equal((await move('1','QUALIFICATION','DISCUSSION')).reason,'save_failed');
+ctx.window.hrDomainServices.deals.changeStage=async()=>{ctx.viewSessionEpoch++;return {success:true};};
+assert.equal((await move('1','QUALIFICATION','DISCUSSION')).reason,'session_changed');
+assert.equal(calls.length,4);
 console.log('PASS projection, lifecycle, document and closing workflows, permissions');
 
 const browser=await puppeteer.launch({headless:true});

@@ -16362,7 +16362,7 @@ window.saveDealWorkflowStage = async function () {
     showToast(`${t('toast_deal_moved_to') || 'Deal moved to'} ${dealLifecycleLabel(newStage)}`, 'success');
     closeDealWorkflowModal();
     void window.refreshCrmDashboardInBackground?.();
-    if (!globalThis.MogamCrmDashboard?.pipeline && newStage === 'DISCUSSION') window.openCrmPresentationRequest?.('QUOTE_PROPOSAL', String(dealId), { advanceToNegotiation: false });
+    if (newStage === 'DISCUSSION') window.openCrmPresentationRequest?.('QUOTE_PROPOSAL', String(dealId), { advanceToNegotiation: !!crmWebPipeline });
     if (oldStage === 'DISCUSSION' && newStage === 'NEGOTIATION') {
         await window.prepareCrmOrderModal(String(dealId), newStage);
     }
@@ -17412,11 +17412,20 @@ window.closeCrmPresentationRequestModal = function () {
 let pendingCrmPresentationAdvanceToNegotiation = false;
 
 window.openCrmPresentationRequest = function (requestType, dealId = null, options = {}) {
-    if (crmWebPipeline && document.getElementById('sendPresentationApprovalBtn')?.disabled) return;
+    if (crmWebPipeline && (document.getElementById('sendPresentationApprovalBtn')?.disabled
+        || document.getElementById('crmPresentationRequestModal').classList.contains('show'))) return;
     const normalizedType = 'QUOTE_PROPOSAL';
     const selectedDealId = dealId || document.getElementById('presentationChoiceDealId').value;
     pendingCrmPresentationAdvanceToNegotiation = options.advanceToNegotiation === true;
     window.closeCrmPresentationChoiceModal();
+    const skip = document.getElementById('skipCrmDocuments');
+    if (skip) {
+        skip.hidden = !(crmWebPipeline && pendingCrmPresentationAdvanceToNegotiation);
+        if (!skip.hidden) {
+            skip.className = 'btn btn-secondary';
+            skip.textContent = taskDetailText('Skip for now', 'تخطي الآن');
+        }
+    }
     document.getElementById('presentationRequestDealId').value = selectedDealId;
     document.getElementById('presentationRequestType').value = normalizedType;
     document.getElementById('presentationProposalSection').hidden = normalizedType !== 'QUOTE_PROPOSAL';
@@ -17426,7 +17435,7 @@ window.openCrmPresentationRequest = function (requestType, dealId = null, option
         ? (t('crm_quote_and_proposal') || 'Quote and proposal')
         : (t('crm_quote_only') || 'Quote');
     document.getElementById('crmPresentationRequestHelp').textContent = crmWebPipeline && pendingCrmPresentationAdvanceToNegotiation
-        ? taskDetailText('Attach a quote and at least one JPEG proposal image. Describe each proposal file.', 'أرفق عرض السعر وصورة واحدة على الأقل للمقترح بصيغة JPEG. أضف وصفًا لكل ملف من ملفات المقترح.')
+        ? taskDetailText('Uploads are optional. You can add them later from the deal card. To submit now, attach a quote and at least one JPEG proposal image. Describe each proposal file.', 'رفع الملفات اختياري. يمكنك إضافتها لاحقًا من بطاقة الصفقة. للتقديم الآن، أرفق عرض السعر وصورة واحدة على الأقل للمقترح بصيغة JPEG مع وصف لكل ملف.')
         : pendingCrmPresentationAdvanceToNegotiation
         ? taskDetailText('Upload the required Quote & Proposal files to move this deal to Negotiation and assign the Design task to MQ-08.', 'ارفع ملفات عرض السعر والمقترح المطلوبة لنقل الصفقة إلى التفاوض وإسناد مهمة التصميم إلى MQ-08.')
         : taskDetailText('Create the Quote & Proposal task for Design.', 'إنشاء مهمة عرض السعر والمقترح للتصميم.');
@@ -17550,7 +17559,7 @@ window.handleCrmPresentationRequestSubmit = async function (event) {
     if ([quoteFile, ...proposalFiles].some(file => !isAllowedCrmPresentationFile(file))) {
         return showToast(t('crm_presentation_files_only') || 'Quote and proposal files must be PDF, Excel, or JPEG.', 'warning');
     }
-    // The closing handoff needs a described image. Design task requests also accept documents alone.
+    // The optional document submission needs a described image. Design task requests also accept documents alone.
     if (crmWebPipeline && advanceToNegotiation && !proposalFiles.some(file => getCrmPresentationFileType(file) === 'image/jpeg')) {
         form.querySelector('[data-proposal-file]')?.focus();
         return showToast(taskDetailText('Add at least one JPEG proposal image before submitting.',
@@ -17567,6 +17576,8 @@ window.handleCrmPresentationRequestSubmit = async function (event) {
         if (uploadStatusText) uploadStatusText.textContent = message;
         if (uploadProgress) uploadProgress.value = Math.max(0, Math.min(100, percent));
     };
+    const skip = document.getElementById('skipCrmDocuments');
+    if (skip) skip.disabled = true;
     button.disabled = true;
     setUploadStatus(taskDetailText('Preparing secure upload…', 'جارٍ تجهيز الرفع الآمن…'));
     if (submitLabel) submitLabel.textContent = taskDetailText('Uploading…', 'جارٍ الرفع…');
@@ -17637,6 +17648,7 @@ window.handleCrmPresentationRequestSubmit = async function (event) {
         showToast(error?.message || t('crm_approval_start_failed') || 'Unable to start approval.', 'danger');
     } finally {
         button.disabled = false;
+        if (skip) skip.disabled = false;
         if (submitLabel) submitLabel.textContent = originalSubmitLabel;
     }
 };
@@ -17832,12 +17844,15 @@ async function routeCrmDealMove(dealId, oldStage, newStage, reactManaged) {
 
     if (!reactManaged) window.moveDealCard(dealId, newStage);
 
+    const web = !!globalThis.MogamCrmDashboard?.pipeline;
+    const stageEpoch = web ? viewSessionEpoch : null;
     const res = await (window.hrDomainServices?.deals?.changeStage
         ? window.hrDomainServices.deals.changeStage(dealId, newStage)
         : db.updateDealStage(dealId, newStage));
+    if (web && stageEpoch !== viewSessionEpoch) return { success: false, reason: 'session_changed' };
     if (res.success) {
-        if (!globalThis.MogamCrmDashboard?.pipeline && newStage === 'DISCUSSION') window.openCrmPresentationRequest('QUOTE_PROPOSAL', dealId, { advanceToNegotiation: false });
-        showToast(t('toast_deal_moved_to') + (globalThis.MogamCrmDashboard?.pipeline ? dealLifecycleLabel(newStage) : newStage), "success");
+        if (newStage === 'DISCUSSION') window.openCrmPresentationRequest('QUOTE_PROPOSAL', dealId, { advanceToNegotiation: web });
+        showToast(t('toast_deal_moved_to') + (web ? dealLifecycleLabel(newStage) : newStage), "success");
         void window.refreshCrmDashboardInBackground?.();
         if (oldStage === 'DISCUSSION' && newStage === 'NEGOTIATION') {
             await window.prepareCrmOrderModal(dealId, newStage);
