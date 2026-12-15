@@ -140,3 +140,28 @@
   .crm-v2 .v2-tools button { flex: 1 1 120px; }
   .crm-v2 .v2-tools .v2-download { flex-basis: 100%; }
 }
+
+#crmMoveBackDialog {
+  margin: auto;
+  width: min(440px, 92vw);
+  padding: 24px;
+  max-height: 90dvh;
+  border: 1px solid var(--border-default);
+  border-radius: 18px;
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  box-shadow: 0 20px 64px #0003;
+  text-align: start;
+}
+#crmMoveBackDialog::backdrop { background: rgb(5 15 30 / .62); }
+#crmMoveBackTitle { font-size: 1.17rem; margin: 0; }
+#crmMoveBackDeal { font-weight: 600; overflow-wrap: anywhere; margin: 10px 0; }
+#crmMoveBackWarning { font-size: .94rem; color: var(--text-secondary); line-height: 1.6; }
+#crmMoveBackDialog .crm-back-actions { display:flex; flex-wrap:wrap; gap:10px; justify-content:flex-end; margin-top:22px; }
+#crmMoveBackDialog button { min-height:44px; white-space:normal; }
+#crmMoveBackDialog [value="confirm"] { background:#b42332; color:white; }
+#crmMoveBackDialog [value="confirm"]:hover { background:#941c28; }
+@media (max-width:440px) {
+  #crmMoveBackDialog { padding:18px; }
+  #crmMoveBackDialog button { width:100%; }
+}

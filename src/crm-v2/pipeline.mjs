@@ -29,10 +29,11 @@ export function destinations(raw) {
     case 'CONTACTED':
     case 'QUALIFICATION': return ['LEAD', 'DISCUSSION', 'LOST'];
     case 'PITCH':
-    case 'PROPOSAL': return ['LOST'];
+    case 'PROPOSAL':
+    case 'PRESENTATION': return ['QUALIFICATION', 'LOST'];
     // Closing from Discussion starts the required forms. It never writes a terminal stage directly.
-    case 'DISCUSSION': return ['QUALIFICATION', 'WON', 'LOST'];
-    case 'NEGOTIATION': return ['WON', 'LOST'];
+    case 'DISCUSSION':
+    case 'NEGOTIATION': return ['QUALIFICATION', 'WON', 'LOST'];
     default: return [];
   }
 }

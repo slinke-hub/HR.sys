@@ -11,6 +11,7 @@ const pristineTaskPanelMarkup = document.getElementById('taskSidePanel')?.innerH
 function clearSessionViewState() {
     document.getElementById('employeeHandoff')?.close();
     document.getElementById('updatesDialog')?.close();
+    document.getElementById('crmMoveBackDialog')?.close('cancel');
     viewSessionEpoch += 1;
     pageAccessRefreshPromise = null;
     window.businessFinancialAccess = { userId: null, allowed: false };
@@ -16308,6 +16309,16 @@ window.saveDealWorkflowStage = async function () {
     const newStage = canonicalDealLifecycleStage(context.selectedStage || oldStage);
     if (oldStage === newStage) return showToast(taskDetailText('Select a different stage first.', 'اختر مرحلة مختلفة أولاً.'), 'warning');
 
+    if (crmWebPipeline && isCrmMoveBack(context.deal.stage, newStage)) {
+        context.saving = true;
+        updateDealWorkflowStageSaveState();
+        try {
+            return await window.requestCrmWebMove(dealId, context.deal.stage, newStage, context.deal.title, context);
+        } finally {
+            context.saving = false;
+            if (activeDealWorkflowContext === context) updateDealWorkflowStageSaveState();
+        }
+    }
     if (crmWebPipeline && ['WON','LOST'].includes(newStage)) {
         if (!crmWebPipeline.destinations(context.deal.stage).includes(newStage)) return;
         window.closeDealWorkflowModal();
@@ -17675,17 +17686,78 @@ window.dropDeal = async (ev, newStage) => {
     const card = document.getElementById(`deal-card-${dealId}`);
     const oldStage = ev.dataTransfer.getData('oldStage') || (card ? card.getAttribute('data-stage') : null);
     const reactManaged = Boolean(card && document.getElementById('crm-react-root')?.contains(card));
+    if (globalThis.MogamCrmDashboard?.pipeline) {
+        const deal = window.pendingCrmDashboardPayload?.deals?.find(item => String(item.id) === String(dealId));
+        return window.requestCrmWebMove(dealId, oldStage, newStage, deal?.title);
+    }
     return routeCrmDealMove(dealId, oldStage, newStage, reactManaged);
 };
 
+function isCrmMoveBack(source, target) {
+    const visible = crmWebPipeline.visibleStage(source);
+    return (visible === 'DISCUSSION' && target === 'QUALIFICATION')
+        || (visible === 'QUALIFICATION' && target === 'LEAD');
+}
+
+function confirmCrmMoveBack(title, target, count) {
+    const dialog = document.getElementById('crmMoveBackDialog');
+    if (!dialog || dialog.open) return false;
+    const destination = crmWebPipeline.stageLabel(target, currentLang);
+    dialog.querySelector('h2').textContent = taskDetailText(`Move back to ${destination}?`, `الرجوع إلى ${destination}؟`);
+    dialog.querySelector('#crmMoveBackDeal').textContent = title || '';
+    dialog.querySelector('#crmMoveBackWarning').textContent = count
+        ? taskDetailText(
+            `This will remove all uploaded files (${count}) from this deal for everyone, including files uploaded by other employees. Task and project records will stay in place.`,
+            `ستُزال جميع الملفات المرفوعة (${count}) من هذه الصفقة لدى الجميع، بما فيها ملفات الموظفين الآخرين. ستبقى سجلات المهام والمشاريع كما هي.`)
+        : taskDetailText('This deal has no uploaded files.', 'لا توجد ملفات مرفوعة لهذه الصفقة.');
+    dialog.querySelector('[value="cancel"]').textContent = taskDetailText('Cancel', 'إلغاء');
+    dialog.querySelector('[value="confirm"]').textContent = count
+        ? taskDetailText('Move back and remove files', 'رجوع وإزالة الملفات')
+        : taskDetailText('Move back', 'رجوع');
+    dialog.returnValue = 'cancel';
+    dialog.showModal();
+    return new Promise(resolve => dialog.addEventListener('close', () => resolve(dialog.returnValue === 'confirm'), { once: true }));
+}
+
+async function moveCrmDealBack(dealId, source, target, title, context) {
+    const epoch = viewSessionEpoch;
+    const valid = () => epoch === viewSessionEpoch && (!context || activeDealWorkflowContext === context);
+    const cancelled = { success: false, reason: 'cancelled' };
+    let result;
+    try {
+        const ids = await db.getDealFileIdsForMove(dealId);
+        if (!valid() || !await confirmCrmMoveBack(title, target, ids.length)) return cancelled;
+        if (!valid() || !window.requireFeature('crm_stage_change')) return cancelled;
+        result = await db.moveDealBack(dealId, source, ids);
+    } catch (error) { result = { success: false, error }; }
+    if (epoch !== viewSessionEpoch) return cancelled;
+    if (!result?.success) {
+        const message = crmStageError(result);
+        showToast(message, 'danger');
+        return { success: false, reason: 'save_failed', message };
+    }
+    if (context) {
+        if (valid()) window.closeDealWorkflowModal();
+        window.setCrmDealStageLocally?.(dealId, target);
+    }
+    const removed = result.data.removed_files;
+    const destination = crmWebPipeline.stageLabel(target, currentLang);
+    showToast(removed
+        ? taskDetailText(`Moved to ${destination}. Removed ${removed} ${removed === 1 ? 'file' : 'files'}.`, `تم النقل إلى ${destination}. عدد الملفات المُزالة ${removed}.`)
+        : taskDetailText(`Moved to ${destination}.`, `تم النقل إلى ${destination}.`), 'success');
+    void window.refreshCrmDashboardInBackground?.();
+    return { success: true, dealId, oldStage: source, newStage: target };
+}
+
 if (globalThis.MogamCrmDashboard?.pipeline) {
-    window.requestCrmWebMove = (dealId, oldStage, newStage) => {
+    window.requestCrmWebMove = (dealId, oldStage, newStage, title, context) => {
         if (!window.requireFeature('crm_stage_change')) return { success: false, reason: 'feature_disabled' };
         if (oldStage === 'DISCUSSION' && newStage === 'SUBMIT_DOCUMENTS') {
             window.openCrmPresentationRequest('QUOTE_PROPOSAL', dealId, { advanceToNegotiation: true });
             return { success: false, reason: 'documents_opened' };
         }
         if (!crmWebPipeline.destinations(oldStage).includes(newStage)) return { success: false, reason: 'invalid_stage_transition' };
+        if (isCrmMoveBack(oldStage, newStage)) return moveCrmDealBack(dealId, oldStage, newStage, title, context);
         const source = ['CONTACT', 'CONTACTED'].includes(oldStage) ? 'QUALIFICATION' : oldStage;
         return routeCrmDealMove(dealId, source, newStage, true);
     };
@@ -17693,6 +17765,9 @@ if (globalThis.MogamCrmDashboard?.pipeline) {
 
 function crmStageError(result) {
     const reason = String(result?.error?.message || result?.data?.message || '');
+    if (/deal files changed|confirm file removal/i.test(reason)) {
+        return taskDetailText('The files changed. Review them and try again.', 'تغيّرت الملفات. راجعها ثم حاول مجددًا.');
+    }
     if (/active deal owner|assignee must be active/i.test(reason)) {
         return taskDetailText('Assign only active employees before moving this deal to Qualification.', 'تأكد أن جميع المكلّفين بالصفقة نشطون قبل نقلها إلى التأهيل.');
     }
@@ -17744,8 +17819,8 @@ async function routeCrmDealMove(dealId, oldStage, newStage, reactManaged) {
         && !directTransitionAllowed) {
         if (!reactManaged && oldStage) window.moveDealCard(dealId, oldStage);
         showToast(currentLang === 'ar'
-            ? 'لا يمكن الرجوع إلى مرحلة سابقة أو تجاوز مراحل الصفقة.'
-            : 'Deals must move through the pipeline in order; backward or skipped moves are not available.', 'warning');
+            ? 'اختر مرحلة مجاورة متاحة.'
+            : 'Choose an available adjacent stage.', 'warning');
         return { success: false, reason: 'invalid_stage_transition', dealId, oldStage, newStage };
     }
 

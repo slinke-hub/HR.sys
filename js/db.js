@@ -4556,6 +4556,18 @@ const db = {
             return { success: false, error };
         }
     },
+    async getDealFileIdsForMove(dealId) {
+        if (!supabaseClient || !dealId) throw new Error('CRM unavailable');
+        const { data, error } = await supabaseClient.rpc('list_crm_deal_attachments_secure', { p_deal_id: dealId });
+        if (error || !Array.isArray(data)) throw error || new Error('Could not check deal files');
+        return data.map(file => file.id);
+    },
+    async moveDealBack(dealId, expectedStage, fileIds) {
+        const { data, error } = await supabaseClient.rpc('move_crm_deal_back', {
+            p_deal_id: dealId, p_expected_stage: expectedStage, p_expected_file_ids: fileIds
+        });
+        return { success: !error && !!data, data, error };
+    },
     async updateDealStage(dealId, newStage) {
         if (!supabaseClient) return { success: false };
         try {
