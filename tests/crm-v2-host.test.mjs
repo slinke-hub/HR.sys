@@ -27,6 +27,7 @@ try {
   for(const file of ['variables','components','crm-tailwind']) await page.addStyleTag({content:await load('css/'+file+'.css')});
   await page.addStyleTag({content:assets.css.text});
   await page.addScriptTag({content:assets.js.text});
+  await page.addScriptTag({content:await load('js/data.js')});
   await page.evaluate(()=>{
     const noop=()=>{};
     const deal = stage=>({id:stage,stage,crm_clients:{name:stage+' test'},title:'Training'});
@@ -35,8 +36,10 @@ try {
       currentUser:{id:'fixture'}, currentLang:'en', viewSessionEpoch:1,
       crmWebPipeline:window.MogamCrmDashboard.pipeline, hrRuntimeMode:'staging',
       canCurrentUserViewBusinessFinancials:()=>false, ensureBusinessFinancialAccess:async()=>false,
-      updateTranslations:noop, applyBusinessFinancialVisibility:noop, dealEmployeeName:u=>u.full_name,
-      requireFeature:()=>true, canCurrentUserUseFeature:()=>true, escapeHTML:String, t:x=>x, taskDetailText:en=>en,
+      updateTranslations:()=>document.querySelectorAll('#presentationProposalSection [data-i18n]').forEach(el=>{
+        el.textContent=i18n[currentLang][el.dataset.i18n];
+      }), applyBusinessFinancialVisibility:noop, dealEmployeeName:u=>u.full_name,
+      requireFeature:()=>true, canCurrentUserUseFeature:()=>true, escapeHTML:String, t:x=>i18n[currentLang][x]||x, taskDetailText:en=>en,
       showToast:(message,type)=>window.events.push([type,message]), events:[], writes:[], isMq08Profile:()=>false,
       dealLifecycleLabel:key=>key,
       db:{
@@ -74,7 +77,9 @@ try {
   await page.waitForSelector('#crmPresentationRequestModal.show');
   assert.deepEqual(await page.evaluate(()=>savedMove),['QUALIFICATION','DISCUSSION']);
   assert.equal(await page.$eval('#presentationRequestDealId',e=>e.value),'QUALIFICATION');
-  assert.match(await page.$eval('#crmPresentationRequestHelp',e=>e.textContent),/optional/);
+  assert.match(await page.$eval('#crmPresentationRequestHelp',e=>e.textContent),/quotation on its own/);
+  assert.match(await page.$eval('#presentationProposalSection .form-label',e=>e.textContent),/optional/);
+  assert.doesNotMatch(await page.$eval('#presentationProposalSection',e=>e.textContent),/\*/);
   await page.click('#skipCrmDocuments');
   await page.waitForSelector('#crm-col-DISCUSSION #deal-card-QUALIFICATION');
   assert.equal(await page.$('.modal.show'),null);
@@ -93,6 +98,8 @@ try {
   await page.waitForSelector('#crmPresentationRequestModal.show');
   assert.equal(await page.$eval('#presentationRequestDealId',e=>e.value),'drag');
   assert.equal(await page.$eval('#skipCrmDocuments',e=>e.textContent),'تخطي الآن');
+  assert.match(await page.$eval('#presentationProposalSection .form-label',e=>e.textContent),/اختياري/);
+  assert.doesNotMatch(await page.$eval('#presentationProposalSection',e=>e.textContent),/\*/);
   assert.ok(await page.$eval('.crm-upload-actions',el=>el.scrollWidth<=el.clientWidth));
   await page.click('#skipCrmDocuments');
   await page.waitForSelector('#crm-col-DISCUSSION #deal-card-drag');
@@ -123,7 +130,7 @@ try {
   await page.click('#deal-card-DISCUSSION .v2-docs');
   await page.waitForSelector('#crmPresentationRequestModal.show');
   assert.doesNotMatch(await page.$eval('#crmPresentationRequestHelp',e=>e.textContent),/Negotiation|Presentation/);
-  assert.match(await page.$eval('#crmPresentationRequestHelp',e=>e.textContent),/JPEG/);
+  assert.match(await page.$eval('#crmPresentationRequestHelp',e=>e.textContent),/quotation on its own/);
   await page.evaluate(()=>closeCrmPresentationRequestModal());
   assert.equal((await writes()).length,2);
   await move('DISCUSSION','WON');
@@ -139,20 +146,13 @@ try {
   await page.waitForSelector('#crmPresentationRequestModal.show');
   assert.equal(await page.$('#crmOrderModal.show'),null);
   await page.evaluate(()=>{
-    for (const field of document.querySelectorAll('#presentationQuoteFile, [data-proposal-file]')) {
-      const files = new DataTransfer();
-      files.items.add(new File(['sample'],'fixture.pdf',{type:'application/pdf'}));
-      field.files=files.files;
-    }
-    document.querySelector('[data-proposal-description]').value='Proposal';
-  });
-  await submit('#crmPresentationRequestForm');
-  assert.equal((await writes()).length,2);
-  assert.match(await page.evaluate(()=>events.at(-1)[1]),/JPEG/);
-  await page.evaluate(()=>{
     const files = new DataTransfer();
-    files.items.add(new File(['sample'],'fixture.jpg',{type:'image/jpeg'}));
-    document.querySelector('[data-proposal-file]').files=files.files;
+    files.items.add(new File(['sample'],'quote.pdf',{type:'application/pdf'}));
+    document.querySelector('#presentationQuoteFile').files=files.files;
+    const files2 = new DataTransfer();
+    files2.items.add(new File(['sample'],'fixture.jpg',{type:'image/jpeg'}));
+    document.querySelector('[data-proposal-file]').files=files2.files;
+    document.querySelector('[data-proposal-description]').value='Proposal';
   });
   await submit('#crmPresentationRequestForm');
   await submit('#crmPresentationRequestForm');
@@ -167,6 +167,37 @@ try {
   await page.waitForSelector('#deal-card-DISCUSSION option[value=WON]');
   assert.deepEqual((await writes()).slice(2),[['upload','DISCUSSION','fixture',['QUOTATION','PROPOSAL'],true],['submit','DISCUSSION']]);
   console.log('PASS quote and proposal submission preserves files, stable intent during upload, Discussion grouping');
+
+  for (const [id,withPdf] of [['QUALIFICATION',false],['drag',true]]) {
+    await page.click('#deal-card-'+id+' .v2-docs');
+    await page.waitForSelector('#crmPresentationRequestModal.show');
+    assert.equal(await page.$('#presentationProposalSection [required]'),null);
+    assert.ok(await page.$('#presentationQuoteFile:required'));
+    const start=(await writes()).length;
+    await submit('#crmPresentationRequestForm');
+    assert.equal((await writes()).length,start);
+    await page.evaluate(attachPdf=>{
+      window.finishUpload=null;
+      addProposalImageRow(false);
+      const put=(el,name)=>{
+        const files=new DataTransfer();
+        files.items.add(new File(['test'],name,{type:'application/pdf'}));
+        el.files=files.files;
+        el.dispatchEvent(new Event('change',{bubbles:true}));
+      };
+      put(document.querySelector('#presentationQuoteFile'),'quote.pdf');
+      if (attachPdf) put(document.querySelectorAll('[data-proposal-file]')[1],'proposal.pdf');
+    },withPdf);
+    assert.ok(await page.$eval('#crmPresentationRequestForm',e=>e.checkValidity()));
+    await submit('#crmPresentationRequestForm');
+    await page.waitForFunction(()=>!!window.finishUpload);
+    await page.evaluate(()=>finishUpload({success:true}));
+    await page.waitForSelector('#crmPresentationRequestModal.show',{hidden:true});
+    const categories=withPdf?['QUOTATION','PROPOSAL']:['QUOTATION'];
+    assert.deepEqual((await writes()).slice(start),[['upload',id,'fixture',categories,true],['submit',id]]);
+    assert.ok(await page.$('#crm-col-DISCUSSION #deal-card-'+id));
+  }
+  console.log('PASS quotation alone, blank proposal rows, and optional PDF without description');
 
   async function win(id) {
     await move(id,'WON');
