@@ -191,7 +191,7 @@ function Workspace({ payload, lang, text, deals, canOpenDetails, canViewFinancia
     pending.current.add(id);
     setBusy(new Set(pending.current));
     try {
-      const result = await window.requestCrmWebMove(id, deal.stage, target);
+      const result = await window.requestCrmWebMove(id, deal.stage, target, deal.title);
       if (result?.success && !['WON','LOST','SUBMIT_DOCUMENTS'].includes(target)) onDealStageChange(id, target);
       if (!result || result.reason === 'save_failed') setMessage(result?.message || t.failed);
     } catch {

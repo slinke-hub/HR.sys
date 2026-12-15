@@ -21,9 +21,13 @@ assert.deepEqual(rows.map(d=>d.stage), snapshot);
 assert.equal(visibleStage(' contacted '),'QUALIFICATION');
 assert.deepEqual(destinations('WON'),[]);
 assert.deepEqual(destinations('LOST'),[]);
-assert.deepEqual(destinations('NEGOTIATION'),['WON','LOST']);
+assert.deepEqual(destinations('NEGOTIATION'),['QUALIFICATION','WON','LOST']);
 assert.deepEqual(destinations('DISCUSSION'),['QUALIFICATION','WON','LOST']);
 for (const raw of ['LEAD','QUALIFICATION','DISCUSSION','PITCH','PROPOSAL','NEGOTIATION']) assert.ok(destinations(raw).includes('LOST'));
+for (const raw of ['PITCH','PROPOSAL','PRESENTATION','NEGOTIATION','DISCUSSION']) {
+  assert.ok(destinations(raw).includes('QUALIFICATION'));
+  assert.ok(!destinations(raw).includes('LEAD'));
+}
 const pipeline = {stages,visibleStage,stageLabel,destinations};
 const block = (start,end) => {
   const i=app.indexOf(start), j=app.indexOf(end,i+1);
