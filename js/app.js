@@ -8816,11 +8816,114 @@ async function renderTasks() {
     return ''; 
 }
 
+const archiveMatchText = value => String(value || '').normalize('NFKC').toLowerCase()
+    .replace(/[\u0640\u064B-\u065F\u0670]/g, '').replace(/[آأإٱ]/g, 'ا')
+    .replace(/\s+/g, ' ').trim();
+
+const canManageArchive = () => !!currentUser?.id && currentUserProfile?.is_active === true &&
+    ['ADMIN', 'ROLE_SYSTEM_ADMIN'].includes(String(currentUserProfile?.role || '').toUpperCase());
+
+function archiveEmployeeText(person) {
+    if (!person) return '';
+    const code = person.emp_index != null ? 'MQ-' + String(person.emp_index).padStart(2, '0') : '';
+    return [person.full_name_en, person.full_name, person.display_name_ar, window.formatEmployeeName(person), code]
+        .filter(Boolean).join(' ');
+}
+
+window.loadArchiveBin = async function (details) {
+    if (!details.open || !canManageArchive()) return;
+    const epoch = viewSessionEpoch;
+    const list = details.querySelector('[data-removed]');
+    const valid = () => epoch === viewSessionEpoch && details.isConnected && canManageArchive();
+    list.textContent = taskDetailText('Loading…', 'جارٍ التحميل…');
+    try {
+        const items = await db.fetchArchiveBin();
+        if (!valid()) return;
+        list.replaceChildren();
+        if (!items.length) list.textContent = taskDetailText('No deleted tasks.', 'لا توجد مهام محذوفة.');
+        for (const item of items) {
+            const line = document.createElement('div');
+            const name = document.createElement('span');
+            name.textContent = getLocalizedTaskTitle(item) || item.title;
+            const date = document.createElement('small');
+            date.textContent = taskDetailText('Deleted on ', 'تاريخ الحذف ') +
+                new Date(item.removed_at).toLocaleString(currentLang === 'ar' ? 'ar-SA' : 'en-GB');
+            const restore = document.createElement('button');
+            restore.type = 'button';
+            restore.className = 'btn-secondary btn-sm';
+            restore.textContent = taskDetailText('Restore', 'استعادة');
+            restore.onclick = () => changeArchiveEntry(restore, item, true);
+            name.append(date);
+            line.append(name, restore);
+            list.append(line);
+        }
+    } catch {
+        if (valid()) list.textContent = taskDetailText('Could not load deleted tasks. Reopen to retry.', 'تعذر تحميل المهام المحذوفة. أعد فتح القائمة للمحاولة.');
+    }
+};
+
+window.deleteFromArchive = function (button) {
+    const task = window.taskCache?.[button.dataset.taskId];
+    if (task?.archiveReadAuthorized && task.archived_at) changeArchiveEntry(button, task, false);
+};
+
+function changeArchiveEntry(button, task, restore) {
+    const epoch = viewSessionEpoch;
+    const valid = () => currentView === 'archived_tasks' && epoch === viewSessionEpoch &&
+        button.isConnected && canManageArchive();
+    if (!valid() || button.disabled) return;
+    const id = restore ? task.task_id : task.id;
+    const title = getLocalizedTaskTitle(task) || task.title;
+    const heading = restore ? taskDetailText('Restore to archive?', 'استعادة إلى الأرشيف؟')
+        : taskDetailText('Delete archived task?', 'حذف المهمة المؤرشفة؟');
+    const message = restore
+        ? taskDetailText('The original archive permissions will apply.', 'ستُطبق صلاحيات الأرشيف الأصلية.')
+        : taskDetailText('This removes the task from everyone’s archive. Admins can restore it from Deleted tasks.',
+            'ستُحذف المهمة من أرشيف الجميع. يمكن للمسؤولين استعادتها من المهام المحذوفة.');
+    window.showConfirmModal(heading, '“' + title + '”\n' + message, async () => {
+        if (!valid() || button.disabled) return;
+        button.disabled = true;
+        try {
+            await db.changeArchiveEntry(id, task.archived_at, restore ? 'restore' : 'delete', restore ? task.removal_id : null);
+        } catch {
+            if (valid()) {
+                button.disabled = false;
+                showToast(taskDetailText('Could not confirm the change. Refresh the archive and try again.',
+                    'تعذر تأكيد التغيير. حدّث الأرشيف وحاول مجددًا.'), 'danger');
+            }
+            return;
+        }
+        if (!valid()) return;
+        delete window.taskCache[id];
+        const controls = ['archivedTaskSearch', 'archivedTaskEmployee', 'archivedTaskDate', 'archivedTaskStatus'];
+        const filters = controls.map(key => document.getElementById(key)?.value || '');
+        const keepBin = document.getElementById('archiveBin')?.open;
+        showToast(restore ? taskDetailText('Task restored to archive.', 'تمت استعادة المهمة إلى الأرشيف.')
+            : taskDetailText('Task moved to Deleted tasks.', 'تم نقل المهمة إلى المهام المحذوفة.'), 'success');
+        await renderView('archived_tasks');
+        if (epoch !== viewSessionEpoch || currentView !== 'archived_tasks') return;
+        controls.forEach((key, index) => {
+            const field = document.getElementById(key);
+            if (field) field.value = filters[index];
+        });
+        window.filterArchivedTasks();
+        const bin = document.getElementById('archiveBin');
+        if (bin && keepBin) bin.open = true;
+    });
+}
+
 async function renderArchivedTasks() {
+    const epoch = viewSessionEpoch;
     const [archivedTasks, allUsers] = await Promise.all([
         db.fetchArchivedTasks(),
-        db.fetchUsers()
+        db.fetchArchivePeople()
     ]);
+    if (epoch !== viewSessionEpoch) return '';
+    if (!Array.isArray(archivedTasks)) {
+        return '<p role="alert">' + taskDetailText('Could not load archived tasks. Please try again.', 'تعذر تحميل المهام المؤرشفة. حاول مجددًا.') + '</p>';
+    }
+    const admin = canManageArchive();
+    const employees = new Set();
     // The database RLS policy is the authority for which archived rows this
     // session may read. Do not apply a narrower client-side role filter here:
     // employees may also be authorized by the completion activity audit trail.
@@ -8845,10 +8948,11 @@ async function renderArchivedTasks() {
     const dateOnly = value => value ? new Date(value).toLocaleDateString(locale) : '—';
     const dateTime = value => value ? new Date(value).toLocaleString(locale) : '—';
     window.taskCache = window.taskCache || {};
+    for (const [id, cached] of Object.entries(window.taskCache)) {
+        if (cached?.archiveReadAuthorized) delete window.taskCache[id];
+    }
     const rows = visibleArchivedTasks.map(task => {
-        const assigneeIds = Array.isArray(task.assignee_ids) && task.assignee_ids.length
-            ? task.assignee_ids
-            : (task.assignee_id ? [task.assignee_id] : []);
+        const assigneeIds = [...new Set([task.assignee_id, ...(task.assignee_ids || [])].filter(Boolean))];
         const assigneeNames = assigneeIds
             .map(id => usersById[String(id)])
             .filter(Boolean)
@@ -8878,11 +8982,14 @@ async function renderArchivedTasks() {
         };
         const normalizedStatus = String(task.status || 'completed').toLowerCase();
         const statusLabel = normalizedStatus === 'approved' ? text.approved : text.completed;
-        const searchText = [title, assigneeNames.join(' '), creatorName, statusLabel].join(' ').toLowerCase();
+        const people = [...assigneeIds, task.created_by].map(id => usersById[id]).filter(Boolean);
+        people.forEach(person => employees.add(person.full_name || person.display_name_ar));
+        const employeeText = archiveMatchText(people.map(archiveEmployeeText).join(' '));
+        const titles = archiveMatchText([title, task.title, task.title_i18n?.ar, task.title_i18n?.en].join(' '));
         const archivedDate = String(task.archived_at || '').slice(0, 10);
         const canOpen = canOpenTaskDetails(window.taskCache[String(task.id)]);
         return `
-            <tr class="archived-task-row" data-status="${escapeHTML(normalizedStatus)}" data-search="${escapeHTML(searchText)}" data-name="${escapeHTML(String(title).toLowerCase())}" data-date="${escapeHTML(archivedDate)}">
+            <tr class="archived-task-row" data-status="${escapeHTML(normalizedStatus)}" data-employee="${escapeHTML(employeeText)}" data-name="${escapeHTML(titles)}" data-date="${escapeHTML(archivedDate)}">
                 <td data-label="${escapeHTML(text.task)}">${canOpen
                     ? `<button type="button" class="archived-task-open" onclick="window.openArchivedTaskDetails('${escapeHTML(task.id)}')" aria-label="${escapeHTML(text.open)}: ${escapeHTML(title)}">${escapeHTML(title)}</button>`
                     : `<strong>${escapeHTML(title)}</strong>`}</td>
@@ -8891,6 +8998,7 @@ async function renderArchivedTasks() {
                 <td data-label="${escapeHTML(text.status)}"><span class="status-badge success">${escapeHTML(statusLabel)}</span></td>
                 <td data-label="${escapeHTML(text.due)}">${escapeHTML(dateOnly(task.due_date))}</td>
                 <td data-label="${escapeHTML(text.archived)}">${escapeHTML(dateTime(task.archived_at))}</td>
+                ${admin ? `<td data-label="${taskDetailText('Actions', 'الإجراءات')}"><button type="button" class="archive-delete" data-task-id="${escapeHTML(task.id)}" onclick="window.deleteFromArchive(this)" aria-label="${taskDetailText('Delete', 'حذف')} · ${escapeHTML(title)}">${taskDetailText('Delete', 'حذف')}</button></td>` : ''}
             </tr>`;
     }).join('');
 
@@ -8902,9 +9010,18 @@ async function renderArchivedTasks() {
             </div>
             <button type="button" class="btn-secondary" onclick="renderView('tasks')"><i data-lucide="arrow-left"></i> ${escapeHTML(text.back)}</button>
         </div>
+        ${admin ? `<details class="archive-bin" id="archiveBin" ontoggle="window.loadArchiveBin(this)">
+            <summary>${taskDetailText('Deleted tasks', 'المهام المحذوفة')}</summary>
+            <div data-removed aria-live="polite"></div>
+        </details>` : ''}
         <section class="card fade-in-up archived-tasks-card">
             <div class="archived-task-filters">
                 <label class="archived-task-filter-field archived-task-search"><span>${escapeHTML(text.name)}</span><div><i data-lucide="search"></i><input id="archivedTaskSearch" class="form-control" type="search" placeholder="${escapeHTML(text.search)}" oninput="window.filterArchivedTasks()"></div></label>
+                <label class="archived-task-filter-field"><span>${taskDetailText('Employee name', 'اسم الموظف')}</span>
+                    <input class="form-control" type="search" id="archivedTaskEmployee" list="archivedTaskPeople" autocomplete="off"
+                        placeholder="${taskDetailText('Assignee or creator', 'المكلّف أو منشئ المهمة')}" oninput="window.filterArchivedTasks()">
+                </label>
+                <datalist id="archivedTaskPeople">${[...employees].filter(Boolean).sort((a,b) => a.localeCompare(b, locale)).map(name => `<option value="${escapeHTML(name)}"></option>`).join('')}</datalist>
                 <label class="archived-task-filter-field"><span>${escapeHTML(text.date)}</span><input id="archivedTaskDate" class="form-control" type="date" aria-label="${escapeHTML(text.date)}" onchange="window.filterArchivedTasks()"></label>
                 <label class="archived-task-filter-field"><span>${escapeHTML(text.status)}</span><select id="archivedTaskStatus" class="form-control" onchange="window.filterArchivedTasks()">
                     <option value="">${escapeHTML(text.all)}</option>
@@ -8915,11 +9032,11 @@ async function renderArchivedTasks() {
             </div>
             <div class="table-responsive archived-task-table-wrap">
                 <table class="data-table archived-task-table">
-                    <thead><tr><th>${escapeHTML(text.task)}</th><th>${escapeHTML(text.assigned)}</th><th>${escapeHTML(text.creator)}</th><th>${escapeHTML(text.status)}</th><th>${escapeHTML(text.due)}</th><th>${escapeHTML(text.archived)}</th></tr></thead>
-                    <tbody>${rows || `<tr id="archivedTasksEmpty"><td colspan="6" class="empty-state-inline">${escapeHTML(text.empty)}</td></tr>`}</tbody>
+                    <thead><tr><th>${escapeHTML(text.task)}</th><th>${escapeHTML(text.assigned)}</th><th>${escapeHTML(text.creator)}</th><th>${escapeHTML(text.status)}</th><th>${escapeHTML(text.due)}</th><th>${escapeHTML(text.archived)}</th>${admin ? `<th>${taskDetailText("Actions", "الإجراءات")}</th>` : ""}</tr></thead>
+                    <tbody>${rows || `<tr id="archivedTasksEmpty"><td colspan="${admin ? 7 : 6}" class="empty-state-inline">${escapeHTML(text.empty)}</td></tr>`}</tbody>
                 </table>
             </div>
-            <div id="archivedTasksFilteredEmpty" class="empty-state-inline" hidden>${escapeHTML(text.empty)}</div>
+            <div id="archivedTasksFilteredEmpty" class="empty-state-inline" hidden>${taskDetailText('No tasks match these filters.', 'لا توجد مهام تطابق عوامل التصفية.')}</div>
         </section>`;
 }
 
@@ -8933,15 +9050,16 @@ window.openArchivedTaskDetails = async function (taskId) {
 };
 
 window.filterArchivedTasks = function () {
-    const query = String(document.getElementById('archivedTaskSearch')?.value || '').trim().toLowerCase();
-    const name = String(document.getElementById('archivedTaskSearch')?.value || '').trim().toLowerCase();
+    const employee = archiveMatchText(document.getElementById('archivedTaskEmployee')?.value);
+    const name = String(document.getElementById('archivedTaskSearch')?.value || '');
+    const title = archiveMatchText(name);
     const date = String(document.getElementById('archivedTaskDate')?.value || '').trim();
     const status = String(document.getElementById('archivedTaskStatus')?.value || '').toLowerCase();
     const rows = Array.from(document.querySelectorAll('.archived-task-row'));
     let visible = 0;
     rows.forEach(row => {
-        const matches = (!name || String(row.dataset.name || '').includes(name))
-            && (!query || String(row.dataset.search || '').includes(query))
+        const matches = (!title || String(row.dataset.name || '').includes(title))
+            && (!employee || String(row.dataset.employee || '').includes(employee))
             && (!date || String(row.dataset.date || '') === date)
             && (!status || String(row.dataset.status || '') === status);
         row.hidden = !matches;
@@ -13653,7 +13771,7 @@ window.switchTransTab = function (tabId, btn) {
 };
 window.viewHTMLCache = window.viewHTMLCache || {};
 
-const uncachedRequestViews = new Set(['leave','leave_calculator','requests','approvals','archived']);
+const uncachedRequestViews = new Set(['leave','leave_calculator','requests','approvals','archived','archived_tasks']);
 const performanceViews = new Set(['performance','appraisals_beta','lms_beta']);
 window.renderView = async function (viewId, isBack = false) {
     document.getElementById('updatesDialog')?.close();
