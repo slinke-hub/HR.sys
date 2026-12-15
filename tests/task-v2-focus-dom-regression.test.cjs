@@ -11,10 +11,12 @@ const filterEnd = app.indexOf('window.setTaskV2HealthFilter = function', filterS
 assert.ok(helperStart >= 0 && filterStart > helperStart && filterEnd > filterStart, 'Focus filter source must remain extractable');
 const filterSource = `${app.slice(helperStart, filterEnd)};`;
 
+// Keep the medium-priority examples outside the seven-day Focus window.
+const later = new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10);
 const tasks = [
     { id: 'focus-match', displayTitle: 'Critical release task', title: 'Critical release task', status: 'in_progress', priority: 'critical', created_by: 'creator-1', assignee_id: 'manager-1', due_date: '2026-11-03' },
-    { id: 'focus-unrelated', displayTitle: 'Unrelated medium task', title: 'Unrelated medium task', status: 'todo', priority: 'medium', created_by: 'creator-2', assignee_id: '', due_date: '2026-12-20' },
-    { id: 'focus-parent', displayTitle: 'Parent family task', title: 'Parent family task', status: 'todo', priority: 'medium', created_by: 'creator-1', assignee_id: 'manager-1', due_date: '2026-12-20' },
+    { id: 'focus-unrelated', displayTitle: 'Unrelated medium task', title: 'Unrelated medium task', status: 'todo', priority: 'medium', created_by: 'creator-2', assignee_id: '', due_date: later },
+    { id: 'focus-parent', displayTitle: 'Parent family task', title: 'Parent family task', status: 'todo', priority: 'medium', created_by: 'creator-1', assignee_id: 'manager-1', due_date: later },
     { id: 'focus-child', displayTitle: 'Critical child task', title: 'Critical child task', parent_task_id: 'focus-parent', status: 'in_progress', priority: 'critical', created_by: 'creator-1', assignee_id: 'manager-1', due_date: '2026-11-03' }
 ];
 
