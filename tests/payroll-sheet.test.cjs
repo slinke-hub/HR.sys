@@ -172,12 +172,63 @@ const {loadShell,root}=require('./web-shell-fixture.cjs');
                     if(!message.includes(marker))throw Error('Missing payroll error '+marker+' in '+message);
                 };
                 const validEmployee=identityBook('MQ-01','Demo One');
-                expectedError(validEmployee,[first,{...people[1],employee_code:'mq1'}],ar?'مكرر':'Multiple profiles');
+                expectedError(validEmployee,[first,{...people[1],employee_code:'mq1'}],ar?'أكثر من سجل':'Multiple profiles');
                 expectedError(identityBook('1','Demo One',true),[first],ar?'الموظف مكرر':'Duplicate employee');
                 expectedError(identityBook('MQ-99','Demo One'),[first],'A2');
-                expectedError(identityBook('','Demo One'),[first],'A2');
+                for(const [code,name] of [['','Demo One'],['','موظف تجريبي'],['MQ-01','']]) {
+                    const auto=PayrollSheet.parse(identityBook(code,name),[first],month);
+                    if(auto.added.length||auto.inferred.length!==1||auto.rows[0].employee_id!=='first')throw Error('Identity fill');
+                }
+                expectedError(identityBook('','Demo One'),[first,{...people[1],employee_name:'Demo One'}],'A2');
+                expectedError(identityBook('MQ-88',''),[first],'B2');
+                expectedError(identityBook('',''),[first],'B2');
+                const extName=ar?'عامل تجريبي':'Example Contractor';
+                const manualName=ar?'عامل إضافي':'Manual Contractor';
+                const newFile=identityBook('',extName);
+                const extBook=PayrollSheet.parse(identityBook('EXT-67',extName),[first],month);
+                if(extBook.added[0]?.source_code!=='EXT-67')throw Error('External number not retained');
+                const reusable={employee_id:'extra',employee_name:extName,employee_code:'PR-0000000001',source_code:'EXT-67',payroll_only:true,previous_loan:1565};
+                for(const code of ['EXT-67','PR-0000000001','']){
+                    const known=PayrollSheet.parse(identityBook(code,extName),[first,reusable],month);
+                    if(known.rows[0].employee_id!=='extra'||known.added.length)throw Error('Reused payroll name');
+                }
+                let creations=0;
+                db.addPayrollPeople=async batch=>{
+                    creations++;
+                    if(batch.length!==1)throw Error('Unexpected registration');
+                    return [{employee_id:'extra'+creations,employee_code:'PR-000000000'+creations,
+                        employee_name:batch[0].employee_name,previous_loan:null,payroll_only:true}];
+                };
+                const waitUntil=async fn=>{
+                    for(let n=0;n<100;n++){if(fn())return;await new Promise(resolve=>setTimeout(resolve,10));}
+                    throw Error('Missing payroll dialog or editor');
+                };
+                const sendNew=()=>payroll.upload({files:[new File([newFile],'Extra.xlsx')]});
+                let sending=sendNew();
+                await waitUntil(()=>document.querySelector('#pePeople[open]'));
+                if(!document.querySelector('#pePeople').textContent.includes(extName))throw Error('Unreviewed name');
+                document.querySelector('#peCancelPeople').click();
+                await sending;
+                if(creations||document.querySelector('#peFields'))throw Error('Cancelled import saved a person');
+                sending=sendNew();
+                await waitUntil(()=>document.querySelector('#pePeople[open]'));
+                document.querySelector('#peConfirmPeople').click();
+                await sending;
+                const extraRow=document.querySelector('#peFields tr:last-child');
+                if(creations!==1||!extraRow?.textContent.includes(extName)||!extraRow.querySelector('.pe-identity')||
+                    extraRow.querySelector('[data-result=net_pay]').innerText!=='2,000.00'||!extraRow.querySelector('input').checked)
+                    throw Error('Payroll-only import');
+                document.querySelector('#peAddName').click();
+                await waitUntil(()=>document.querySelector('#pePeople[open] input'));
+                document.querySelector('#pePeople input').value=manualName;
+                document.querySelector('#peConfirmPeople').click();
+                await waitUntil(()=>document.querySelectorAll('#peFields tr').length===4);
+                if(creations!==2||!document.querySelector('#peFields tr:last-child').textContent.includes(manualName))
+                    throw Error('Manual payroll-only add');
+                window.confirm=()=>true;
+                try{document.querySelector('#peExit').click();await waitUntil(()=>document.querySelector('#prFeedback'));}
+                finally{window.confirm=confirmBefore;}
                 expectedError(identityBook('MQ-01','Demo Two'),[first,people[1]],'B2');
-                expectedError(identityBook('MQ-01',''),[first],'B2');
                 expectedError(identityBook('MQ-01','Demo'),[first],'B2');
                 for(const [flag,marker] of [['released',ar?'صدرت قسيمة هذا':'already released'],['future_release',ar?'لشهر لاحق':'later payslip']]){
                     people[0][flag]=true;

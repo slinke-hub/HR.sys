@@ -38,20 +38,33 @@ window.PayrollEditor = (() => {
     const items=state=>state.rows.filter(r=>r.touched||r.fields.selected).map(r=>r.fields);
     const selected=state=>state.rows.filter(r=>r.fields.selected);
     const name=r=>sheet.display(r.emp,'employee_name',currentLang==='ar');
-    function merge(state,imported) {
+    function approveImport(state,imported) {
         const byId=new Map(imported.rows.map(r=>[r.employee_id,r]));
         const matches=state.rows.filter(r=>byId.has(r.emp.employee_id));
-        if(matches.length!==byId.size) throw Error();
+        if(matches.length+imported.added.length!==byId.size) throw Error();
         const overlaps=matches.filter(r=>r.touched).length;
         const other=selected(state).some(r=>!byId.has(r.emp.employee_id));
-        if(imported.confirmTab||overlaps||other) {
-            const prompt=t(`Import ${matches.length} rows into ${state.month}?`,`استيراد ${matches.length} صف إلى شهر ${state.month}؟`);
+        if(imported.confirmTab||overlaps||other||imported.inferred.length) {
+            const prompt=t(`Import ${byId.size} rows into ${state.month}?`,`استيراد ${byId.size} صف إلى شهر ${state.month}؟`);
             if(!window.confirm([prompt,
                 imported.confirmTab?t(`Check that the worksheet “${imported.confirmTab}” belongs to this month.`,`تأكد من أن الورقة «${imported.confirmTab}» تخص هذا الشهر.`):'',
+                imported.inferred.length?t('Filled missing names or numbers from unique matches. Review these rows before release.',
+                    'اكتملت الأسماء أو الأرقام الناقصة من تطابقات فريدة. راجع الصفوف قبل الإصدار.'):'',
                 overlaps?t(`This replaces ${overlaps} matching draft rows, including blank fields.`,`سيتم استبدال ${overlaps} صف من المسودة، بما في ذلك الحقول الفارغة.`):'',
                 other?t('Other rows stay in the draft and will be unchecked.','ستبقى الصفوف الأخرى في المسودة دون تحديد.'):''
-            ].filter(Boolean).join('\n')))return null;
+            ].filter(Boolean).join('\n')))return false;
         }
+        return true;
+    }
+    function withPeople(state,people) {
+        const extra=create(people,{items:[]},state.month);
+        return {...state,roster:state.roster.concat(people),rows:state.rows.concat(extra.rows),query:''};
+    }
+    function merge(state,imported,people) {
+        if(people.length)state=withPeople(state,people);
+        const ids=new Map(imported.added.map((emp,i)=>[emp.employee_id,people[i].employee_id]));
+        const byId=new Map(imported.rows.map(r=>[ids.get(r.employee_id)||r.employee_id,r]));
+        const inferred=new Set(imported.inferred.map(r=>r.emp.employee_id));
         const rows=state.rows.map(row=>{
             const values=byId.get(row.emp.employee_id);
             const fields={...row.fields,selected:!!values};
@@ -59,7 +72,7 @@ window.PayrollEditor = (() => {
             for(const key of Object.keys(fields)) {
                 if(key!=='selected' && key!=='employee_id')fields[key]=values[key];
             }
-            const next={emp:row.emp,fields,touched:true,changed:false};
+            const next={emp:row.emp,fields,touched:true,changed:false,inferred:inferred.has(row.emp.employee_id)};
             calculate(next,state.month);
             if(next.error)throw new RangeError(next.error);
             return next;
@@ -75,7 +88,9 @@ window.PayrollEditor = (() => {
             const fixed=j===5&&emp.previous_loan!=null;
             const label=`${labels[j]} · ${code}`;
             if(j===0)return `<td><label><input type="checkbox" aria-label="${t('Include','تضمين')} ${code}"><bdi>${code}</bdi></label></td>`;
-            if(j===1)return `<th scope="row"><bdi>${safe(name(row))}</bdi><small></small></th>`;
+            if(j===1)return `<th scope="row"><bdi>${safe(name(row))}</bdi>
+                ${emp.payroll_only?'<span class="pe-identity">'+t('Payroll only','للرواتب فقط')+'</span>':''}
+                ${row.inferred?'<span class="pe-identity">'+t('Matched from Excel','مطابقة من إكسل')+'</span>':''}<small></small></th>`;
             if([4,8,12].includes(j))return `<td data-result="${key}" dir="ltr"></td>`;
             const control=j===13?`<select data-key="${key}" aria-label="${label}">${sheet.methods.map(m=>
                 `<option value="${m[0]}" ${m[0]===v?'selected':''}>${m[ar?1:0]}</option>`).join('')}</select>`:
@@ -90,6 +105,7 @@ window.PayrollEditor = (() => {
               <span id="peStatus" role="status"></span></div>
               <div class="pr-tools"><button class="pr-btn" id="peExit">${t('Back to register','العودة إلى السجل')}</button>
               <input type="file" id="prFile" hidden accept=".xlsx" onchange="payroll.upload(this)">
+              <button class="pr-btn" id="peAddName">${t('Add payroll name','إضافة اسم للرواتب')}</button>
               <button class="pr-btn" id="peImport">${t('Import Excel','استيراد إكسل')}</button>
               <button class="pr-btn" id="peSave">${t('Save draft','حفظ المسودة')}</button>
               <button class="pr-btn pr-primary" id="peReview">${t('Review selected','مراجعة المحدد')}</button></div>
@@ -198,6 +214,7 @@ window.PayrollEditor = (() => {
                 if(!row.hidden&&!next.readOnly){next.focus();next.select();break;}
             }
         };
+        find('peAddName').onclick=actions.addName;
         find('peImport').onclick=()=>find('prFile').click();
         find('peExit').onclick=actions.exit;
         find('peSave').onclick=()=>actions.save(false);
@@ -218,5 +235,5 @@ window.PayrollEditor = (() => {
         filter();
         return {message,updateStatus};
     }
-    return {create,merge,mount,items,selected};
+    return {create,approveImport,withPeople,merge,mount,items,selected};
 })();

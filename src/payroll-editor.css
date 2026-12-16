@@ -1,5 +1,15 @@
 
 /* Editable monthly payroll. Keep scrolling inside the sheet, including on phones. */
+.pe-identity {display:block;color:var(--brand-primary);font-size:.76rem;margin-top:.2rem}
+#pePeople {width:min(29rem,92vw);max-height:85dvh;padding:1.35rem;border:1px solid var(--border-default);border-radius:1rem;color:var(--text-primary);background:var(--bg-surface);overflow:auto}
+#pePeople::backdrop {background:rgb(6 15 35 / .62)}
+#pePeople h3 {margin:0;font-size:1.12rem}
+#pePeople p {line-height:1.5;color:var(--text-secondary);font-size:.92rem}
+#pePeople input {display:block;margin-top:.35rem;width:100%;padding:.65rem;border:1px solid var(--border-default);border-radius:.6rem;background:var(--bg-subtle);color:inherit}
+#pePeople ol {max-height:32dvh;overflow:auto;overflow-wrap:anywhere;padding-inline-start:1.8rem;background:var(--bg-subtle);border-radius:.55rem}
+#pePeople li {padding:.4rem}
+#pePeople .pr-btn.pr-primary {background:var(--brand-primary);color:white}
+#pePeople .pr-tools {display:flex;justify-content:flex-end;gap:.6rem;flex-wrap:wrap}
 #payrollWorkspace .pe-panel h3 {margin:0;font-size:1.08rem;font-weight:700}
 .pe-controls,.pe-total,.pe-check,.pe-sheet label {display:flex;align-items:center;gap:.6rem}
 .pe-controls {margin:1rem 0;flex-wrap:wrap;gap:.85rem}

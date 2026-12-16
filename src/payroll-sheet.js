@@ -30,8 +30,8 @@ window.PayrollSheet = (() => {
     const order = (a,b) => String(a.employee_code).localeCompare(String(b.employee_code),'en',{numeric:true});
     const text = (en,ar) => currentLang==='ar'?ar:en;
     const instructions = () => text(
-        'Keep employee numbers and names unchanged. Confirm the pay month if the tab was renamed. Enter paid days and monthly basic salary. Blank adjustments count as zero. Set Previous Loan only for the first month. Actual Salary, Remaining Loan and Net Salary calculate automatically.',
-        'لا تغيّر أرقام الموظفين وأسماءهم. أكّد شهر الرواتب إذا تغيّر اسم الورقة. أدخل عدد الأيام والراتب الأساسي الشهري. تُحتسب التعديلات الفارغة بصفر. أدخل السلف السابقة للشهر الأول فقط. يُحسب الراتب الفعلي والمتبقي من السلفة وصافي الراتب تلقائياً.');
+        'Leave the number blank for a new payroll-only name. Confirm the pay month if the tab was renamed. Enter paid days and monthly basic salary. Blank adjustments count as zero. Set Previous Loan only for the first month. Actual Salary, Remaining Loan and Net Salary calculate automatically.',
+        'اترك الرقم فارغاً لإضافة اسم للرواتب فقط. أكّد شهر الرواتب إذا تغيّر اسم الورقة. أدخل عدد الأيام والراتب الأساسي الشهري. تُحتسب التعديلات الفارغة بصفر. أدخل السلف السابقة للشهر الأول فقط. يُحسب الراتب الفعلي والمتبقي من السلفة وصافي الراتب تلقائياً.');
     // One cent-based calculation for direct entry and spreadsheet review.
     function calculate(emp,values,month,labels,fail) {
         const amount=j=>{
@@ -58,7 +58,7 @@ window.PayrollSheet = (() => {
         const note=String(values[14]??'').trim();
         if(note.length>500) fail(labels[14]);
         return {employee_id:emp.employee_id,employee_code:emp.employee_code,employee_name:emp.employee_name,
-            payroll_name_ar:emp.payroll_name_ar,month_year:month,days:days/100,base_salary:base/100,
+            payroll_name_ar:emp.payroll_name_ar,payroll_only:emp.payroll_only===true,month_year:month,days:days/100,base_salary:base/100,
             actual_salary:actual/100,previous_loan:prev/100,new_loan:loan/100,loan_deduction:repay/100,
             remaining_loan:remaining/100,bonus:bonus/100,deductions:deduct/100,modad:modad/100,net_pay:net/100,
             payment_method:method,payroll_note:note};
@@ -121,7 +121,7 @@ window.PayrollSheet = (() => {
         }
         return name||text('Untitled','بدون عنوان');
     }
-    // Match a unique roster number first. Names corroborate the number and never select a different employee.
+    // An omitted identifier can only be inferred from one unambiguous roster match.
     const identityText=value=>String(value??'').normalize('NFC').replace(/\p{Cf}/gu,'').trim().replace(/\s+/g,' ');
     function employeeNumber(value) {
         const code=identityText(value).toUpperCase().replace(/[٠-٩]/g,d=>String(d.charCodeAt(0)-1632))
@@ -131,21 +131,38 @@ window.PayrollSheet = (() => {
     }
     const employeeName=value=>identityText(value).toLowerCase().replace(/[\u0640\u064B-\u065F\u0670]/g,'')
         .replace(/[إأآٱ]/g,'ا');
-    function employeeMatcher(inputs,month) {
-        const roster=new Map(),seen=new Map();
-        for(const emp of inputs) {
-            const key=employeeNumber(emp.employee_code);
-            if(key)roster.set(key,roster.has(key)?null:emp);
+    function employeeMatcher(inputs,month,added,inferred) {
+        const roster=new Map(),names=new Map(),seen=new Map();
+        const index=(map,key,emp)=>{
+            if(key)map.set(key,map.has(key)&&map.get(key)!==emp?null:emp);
+        };
+        function remember(emp) {
+            index(roster,employeeNumber(emp.employee_code),emp);
+            if(emp.payroll_only)index(roster,employeeNumber(emp.source_code),emp);
+            for(const value of [emp.employee_name,emp.payroll_name_ar])index(names,employeeName(value),emp);
         }
+        inputs.forEach(remember);
         return (values,n,fail)=>{
-            const code=employeeNumber(values[0]);
-            const emp=roster.get(code);
+            const code=employeeNumber(values[0]),label=identityText(values[1]),name=employeeName(label);
             const codeError=(en,ar)=>fail('A'+n+' · '+text(en,ar));
-            if(!code)codeError('Enter the employee number.','أدخل رقم الموظف.');
-            if(emp===null)codeError('Multiple profiles share this number. Check the employee records.',
-                'رقم الموظف مكرر في النظام. راجع سجلات الموظفين.');
-            if(!emp)codeError('Number missing from the active roster. Check this month’s template.',
-                'الرقم غير موجود في قائمة الموظفين النشطين. راجع نموذج هذا الشهر.');
+            let emp=code?roster.get(code):names.get(name);
+            if(emp===null)codeError('Multiple profiles match. Use a unique number from the template.',
+                'تطابق أكثر من سجل. استخدم رقماً فريداً من النموذج.');
+            if(!emp) {
+                if(!name||typeof values[1]!=='string'||label.length>120||/^[=+@-]/.test(label))
+                    fail('B'+n+' · '+text('Enter a name for this payroll-only person (up to 120 characters).',
+                        'أدخل اسماً صالحاً لسجل الرواتب فقط (١٢٠ حرفاً كحد أقصى).'));
+                if(names.has(name))codeError('This name is already on the roster. Check the number.',
+                    'هذا الاسم مسجل بالفعل. تحقق من الرقم.');
+                if(code&&(!/^[A-Z0-9][A-Z0-9._-]{0,31}$/.test(code)||code.startsWith('PR-')||
+                    (code.startsWith('MQ')&&!/^MQ-(?:\d{2}|[1-9]\d{2,})$/.test(code))))
+                    codeError('Check this number or leave it blank for a new payroll name.',
+                        'تحقق من الرقم أو اتركه فارغاً لإضافة اسم للرواتب فقط.');
+                emp={employee_id:'pending:'+n,employee_name:label,employee_code:code||'',
+                    source_code:code||null,payroll_only:true,previous_loan:null};
+                added.push(emp);
+                remember(emp);
+            } else if(!code||!label)inferred.push({n,emp});
             if(emp.released)codeError('Payslip already released for '+month+'.','صدرت قسيمة هذا الموظف لشهر '+month+'.');
             if(emp.future_release)codeError('A later payslip has already been released. Check the selected month.',
                 'صدرت قسيمة لهذا الموظف لشهر لاحق. تحقق من الشهر المحدد.');
@@ -153,8 +170,7 @@ window.PayrollSheet = (() => {
                 'بيانات الموظف غير مكتملة. راجع إعداد الرواتب.');
             if(seen.has(emp.employee_id))codeError('Duplicate employee. First listed in A'+seen.get(emp.employee_id)+'.',
                 'الموظف مكرر. ظهر أولاً في A'+seen.get(emp.employee_id)+'.');
-            const name=employeeName(values[1]);
-            if(!name||![emp.employee_name,emp.payroll_name_ar].some(v=>employeeName(v)===name)) {
+            if(label&&(!name||![emp.employee_name,emp.payroll_name_ar].some(v=>employeeName(v)===name))) {
                 const expected=identityText(display(emp,'employee_name',currentLang==='ar'));
                 fail('B'+n+' · '+text('Name mismatch. Verify A'+n+' before editing. The registered name for '+emp.employee_code+' is “'+expected+'”.',
                     'الاسم غير مطابق. تحقق من A'+n+' قبل التعديل. الاسم المسجل للرقم '+emp.employee_code+' هو «'+expected+'».'));
@@ -188,7 +204,8 @@ window.PayrollSheet = (() => {
         const labels=headings(ar);
         const aliases=ar?{6:['السلف الجديدة'],9:['المكافآت','المكافئات'],14:['ملاحظات']}:{14:['Notes']};
         if(labels.some((label,i)=>![label,...aliases[i]||[]].some(title=>clean(title)===clean(header[i])))) throw Error();
-        const matchEmployee=employeeMatcher(inputs,month);
+        const added=[],inferred=[];
+        const matchEmployee=employeeMatcher(inputs,month,added,inferred);
         const parsed=[];
         rows.forEach((values,i)=>{
             if(values.every((v,j)=>[4,8,12].includes(j)||v==null||v==='')) return;
@@ -198,7 +215,7 @@ window.PayrollSheet = (() => {
             parsed.push(calculate(emp,values,month,labels,fail));
         });
         if(!parsed.length) throw Error();
-        return {rows:parsed,confirmTab};
+        return {rows:parsed,confirmTab,added,inferred};
     }
     function workbook(rows,month,ar,template) {
         const data=[headings(ar)];
