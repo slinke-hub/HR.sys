@@ -2,7 +2,9 @@ import React, {useEffect, useRef, useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import {CalendarDays, Coffee, Eye, FileSpreadsheet, Grid2X2, History, List, LockKeyhole,
   Palette, PartyPopper, Pencil, Plus, ReceiptText, RefreshCw, ScanLine, Search, Trash2, X} from 'lucide-react';
-import {departments, parseInvoice, today} from './invoice.mjs';
+import {watchExpenses} from './expense-sync.mjs';
+import {preparePhoto,scanPhoto} from './invoice-scan.mjs';
+import {departments, today} from './invoice.mjs';
 import {Overview,State,Actions,Decision,Timeline} from './expense-review.jsx';
 import {ledger, report, employee, between, vocabulary, states, sources, awaiting} from './invoice-ledger.mjs';
 import './expenses.css';
@@ -11,12 +13,6 @@ const sar = new Intl.NumberFormat('en-US',{minimumFractionDigits:2,maximumFracti
 const money = n => sar.format(n/100);
 const empty = {search:'',from:'',to:'',dept:'',person:'',status:'',source:''};
 const types = ['image/png','image/jpeg','image/webp'];
-const read = file => new Promise((resolve,reject)=>{
-  const reader = new FileReader();
-  reader.onload = () => resolve(reader.result);
-  reader.onerror = reject;
-  reader.readAsDataURL(file);
-});
 
 function Dialog({title,close,t,busy,children,error}) {
   const ref = useRef(null);
@@ -38,6 +34,8 @@ function Expenses({client,lang,actor}) {
   const [filters,filter] = useState(empty), [list,setList] = useState(false);
   const [error,fail] = useState(''), [busy,setBusy] = useState(false), [notice,say] = useState('');
   const file = useRef(null), active = useRef(false), token = useRef(0);
+  const [sync,setSync]=useState('periodic'), [delta,setDelta]=useState(null);
+  const last=useRef(null), seq=useRef(0), scanner=useRef(null);
   const manager = data?.manager;
   const words=vocabulary(t);
   const formatDay = value=>new Date(value+'T12:00:00Z').toLocaleDateString(ar?'ar-SA-u-ca-gregory':'en-GB',{day:'2-digit',month:'short',year:'numeric',timeZone:'UTC'});
@@ -53,59 +51,85 @@ function Expenses({client,lang,actor}) {
   const options = departments.map(d=><option key={d} value={d}>{deptName(d)}</option>);
   const invalid = t('Choose an end date on or after the start date.','اختر تاريخ نهاية لا يسبق تاريخ البداية.');
   const retry = t('Could not complete this action. Refresh and check your access.','تعذر إكمال الإجراء. حدّث الصفحة وتحقق من صلاحياتك.');
-  const close = ()=>{ token.current++; show(null);fail(''); };
+  const close = ()=>{ scanner.current?.abort(); scanner.current=null; token.current++; show(null);fail(''); };
   const open = (type,row={},rest={})=>{ close();say('');show({type,row,key:crypto.randomUUID(),...rest}); };
   const rpc = async (name,args={})=>{
     const {data:result,error:err} = await client.rpc('expense_'+name,{actor,...args});
     if (err || !active.current) throw err || Error();
     return result;
   };
-  const load = async ()=>{
+  const load = async (background=false)=>{
+    const request=++seq.current;
     try {
-      const next = ledger(await rpc('overview'));
+      const next=ledger(await rpc('overview'));
+      if (!active.current) return null;
+      if (request!==seq.current) return background?null:next;
+      const prior=last.current;
+      if(prior?.manager && !next.manager) close();
+      if(next.manager && prior?.manager && prior.available!==next.available) {
+        const known=new Set(prior.rows.map(r=>r.id));
+        const adds=next.rows.filter(r=>r.source==='cash'&&r.status==='pending'&&!known.has(r.id));
+        const label=adds.length===1 && prior.available-next.available===adds[0].amount
+          ? t('New cash reservation · ','حجز نقدي جديد · ')+adds[0].item
+          : t('Available cash updated','تم تحديث الرصيد المتاح');
+        setDelta({label,before:prior.available});
+      }
+      last.current=next;
       setData(next);
       return next;
     } catch(err) {
-      setData(null);close();fail(retry);
+      if(request!==seq.current || !active.current) return null;
+      if(background && (!err?.code || err.code==='PGRST000')) {
+        setSync('offline');
+        return null;
+      }
+      last.current=null;setDelta(null);setData(null);close();fail(retry);
       return null;
     }
   };
   useEffect(()=>{
     active.current=true;
     load();
-    return ()=>{active.current=false;token.current++;};
+    return ()=>{active.current=false;token.current++;seq.current++;scanner.current?.abort();};
   },[]);
+  useEffect(()=>{
+    if(!data) return;
+    let mode='periodic';
+    return watchExpenses(client,actor,async()=>{
+      if(await load(true)) setSync(mode);
+    },value=>{mode=value;setSync(value);});
+  },[Boolean(data),actor,client]);
+  useEffect(()=>{
+    if(!delta) return;
+    const timer=setTimeout(()=>setDelta(null),14000);
+    return ()=>clearTimeout(timer);
+  },[delta]);
   async function scan(event) {
-    const image = event.target.files[0];
+    const image=event.target.files[0];
     event.target.value='';
-    if (!image) return;
-    if (!types.includes(image.type) || image.size>5242880 || !image.size) {
-      open('invalid'); return;
-    }
+    if(!image) return;
     open('scan');
-    const id = token.current;
-    let src;
-    try {
-      src=await read(image);
-      if (id!==token.current) return;
-      const check = new Image();
-      check.src=src;
-      await check.decode();
-    } catch {
-      if (id===token.current) open('invalid');
+    const id=token.current;
+    const controller=new AbortController();
+    scanner.current=controller;
+    let photo;
+    try {photo=await preparePhoto(image);}
+    catch {
+      if(id===token.current) open('invalid');
       return;
     }
-    if (id!==token.current) return;
-    let fields={};
+    if(id!==token.current) return;
+    const {src,mime,canvas}=photo;
+    let fields={},failed=false;
     try {
-      const result = await window.EmployeeDocumentRecognition.extract(image,{onProgress:({progress})=>{
-        if (id===token.current) show(m=>({...m,progress}));
-      }});
-      fields=parseInvoice(result.text);
-    } catch { /* Keep the original image available for manual entry. */ }
-    if (id!==token.current) return;
-    open(fields.date && fields.expense && fields.item ? 'invoice':'unclear',
-      {day:fields.date,item:fields.item,amount:fields.expense,department:fields.department,mime:image.type},{src});
+      fields=await scanPhoto(canvas,controller.signal,progress=>{
+        if(id===token.current) show(m=>({...m,progress}));
+      });
+    } catch { failed=true; }
+    if(id!==token.current) return;
+    const partial=Boolean(fields.date||fields.expense||fields.item);
+    open(partial?'invoice':failed?'unavailable':'unclear',
+      {day:fields.date,item:fields.item,amount:fields.expense,department:fields.department,mime},{src});
   }
   async function view(row) {
     open('view',row);
@@ -155,6 +179,7 @@ function Expenses({client,lang,actor}) {
   }
   const title = {...words,void:t('Void entry','إلغاء القيد'),invoice:t('New invoice','فاتورة جديدة'),edit:labels.edit,export:labels.export,
     remove:t('Delete this entry?','حذف هذا السجل؟'),history:labels.history,view:labels.view,funds:labels.funds,
+    unavailable:t('Scanner unavailable','الماسح غير متاح'),
     unclear:t('Invoice needs manual entry','تحتاج الفاتورة إلى إدخال يدوي'),
     scan:t('Reading invoice…','جارٍ قراءة الفاتورة…'),invalid:t('Choose another image','اختر صورة أخرى')};
   const currency = n=><bdi dir="ltr">{money(n)} <small>{labels.currency}</small></bdi>;
@@ -192,7 +217,7 @@ function Expenses({client,lang,actor}) {
       </div>
     </header>
     {manager && <section className="ex-balance">
-      <Overview {...{data,t,currency,labels}}/>
+      <Overview {...{data,t,currency,labels,sync,delta}}/>
       <div className="ex-actions"><button onClick={()=>open('history')}><History/>{labels.history}</button>
       <button onClick={()=>open('funds')}><Plus/>{labels.funds}</button></div>
     </section>}
@@ -213,7 +238,7 @@ function Expenses({client,lang,actor}) {
     {rangeError && <p role="alert">{invalid}</p>}
     {!modal && error && <p role="alert">{error}</p>}
     <header><div><h2>{t('Invoices','الفواتير')} <small>{filtered.length}</small></h2>
-    {manager && <p>{t('Cash balances follow posting dates. Unposted invoices show the balance on the invoice date.','الأرصدة حسب تاريخ القيد، وللفواتير غير المقيّدة حسب تاريخ الفاتورة.')}</p>}</div>
+    {manager && <p>{t('The top card includes cash reservations. Invoice cards show posted balances only.','تتضمن البطاقة العلوية الحجوزات النقدية. تعرض بطاقات الفواتير الرصيد المقيّد فقط.')}</p>}</div>
     <div className="ex-actions"><span role="status">{notice}</span>
     <button aria-pressed={!list} aria-label={t('Cards','بطاقات')} onClick={()=>setList(false)}><Grid2X2/></button>
     <button aria-pressed={list} aria-label={t('List','قائمة')} onClick={()=>setList(true)}><List/></button></div></header>
@@ -240,8 +265,9 @@ function Expenses({client,lang,actor}) {
     </div>
     {modal && <Dialog key={type} title={title[type]} {...{close,t,busy,error}}>
       {type==='scan' && <><progress value={modal.progress} max="1"/><p>{t('Reading on this device. Review the fields before saving.','تتم القراءة على جهازك. راجع الحقول قبل الحفظ.')}</p></>}
-      {(type==='unclear'||type==='invalid') && <>
-        <p>{type==='invalid'?t('Use a JPG, PNG or WebP image up to 5 MB.','استخدم صورة JPG أو PNG أو WebP بحجم لا يزيد عن ٥ ميغابايت.'):
+      {(['unclear','invalid','unavailable'].includes(type)) && <>
+        <p>{type==='invalid'?t('Use a JPG, PNG or WebP photo up to 20 MB.','استخدم صورة JPG أو PNG أو WebP بحجم لا يزيد عن ٢٠ ميغابايت.'):
+          type==='unavailable'?t('The scanner could not start or timed out. Retry with a connection or enter the details below.','تعذّر تشغيل الماسح أو انتهت المهلة. أعد المحاولة مع اتصال بالإنترنت أو أدخل البيانات يدويًا.'):
           t('We could not read all invoice details. Enter them manually or try a clearer photo.','تعذرت قراءة كل التفاصيل. أدخلها يدويًا أو اختر صورة أوضح.')}</p>
         <footer><button onClick={choose}>{labels.retry}</button><button className="ex-blue" onClick={()=>open('invoice',row,{src})}>{labels.manual}</button></footer>
       </>}
@@ -261,18 +287,20 @@ function Expenses({client,lang,actor}) {
       {['approve','reject','reimburse','void'].includes(type) && <Decision {...{row,type,t,currency,busy,submit}}/>}
       {type==='remove' && <form onSubmit={submit}>
         <p>{row.item} · {formatDay(row.day)} · {currency(row.amount)}</p>
-        <p>{t('This removes the pending invoice. No cash has been deducted.','سيتم حذف الفاتورة المعلقة دون تغيير الرصيد.')}</p>
+        <p>{t('This removes the pending invoice and releases any cash reservation.','سيتم حذف الفاتورة المعلقة وتحرير أي مبلغ محجوز.')}</p>
         <footer><button type="button" disabled={busy} onClick={close}>{t('Cancel','إلغاء')}</button>{submitButton(labels.remove)}</footer>
       </form>}
       {type==='export' && <form onSubmit={submit}>
-        <p>{manager?t('All employees and departments. Invoices use invoice dates and the cash sheet uses posting dates.','جميع الموظفين والأقسام. الفواتير حسب تاريخ الفاتورة والعهدة حسب تاريخ القيد.'):t('Your invoices across all departments.','فواتيرك من جميع الأقسام.')}</p>
+        <p>{manager?t('Invoices and cash movements use the dates below. Cash now shows the current balance across all dates.','الفواتير وحركات العهدة حسب الفترة. تعرض العهدة الآن الرصيد الحالي لكل التواريخ.'):t('Your invoices across all departments.','فواتيرك من جميع الأقسام.')}</p>
         <div className="ex-form">
           <label>{labels.from}<input type="date" name="from" required defaultValue={filters.from||data.rows[0]?.day||today()}/></label>
           <label>{labels.to}<input type="date" name="to" required defaultValue={filters.to||today()}/></label>
         </div><footer>{submitButton(labels.export)}</footer>
       </form>}
       {['invoice','edit','funds'].includes(type) && <form onSubmit={submit}>
-        {src && <><img src={src} alt={labels.view}/><p>{t('Review the scanned fields. Use the final total including VAT and discounts.','راجع الحقول واستخدم الإجمالي النهائي بعد الخصم وشامل الضريبة.')}</p></>}
+        {src && <><img src={src} alt={labels.view}/>
+          {(!row.day||!row.amount||!row.item) && <p className="ex-hint">{t('Complete the missing fields','أكمل الحقول الناقصة')} · {[!row.day&&labels.date,!row.item&&labels.item,!row.amount&&labels.expense].filter(Boolean).join(' · ')}</p>}
+          <p>{t('Review the scanned fields. Use the final total including VAT and discounts.','راجع الحقول واستخدم الإجمالي النهائي بعد الخصم وشامل الضريبة.')}</p></>}
         {isFunds && <p>{t('This adds to the shared balance. Funds count before invoices on the same date.','يضاف المبلغ إلى رصيد الشركة قبل فواتير اليوم نفسه.')}</p>}
         <div className="ex-form">
           <label>{labels.date}<input required type="date" min="2000-01-01" max={today()} name="day" defaultValue={row.day||(src?'':today())}/></label>
@@ -283,7 +311,7 @@ function Expenses({client,lang,actor}) {
           <label>{isFunds?labels.handed:labels.expense} ({labels.currency})<input required type="number" inputMode="decimal" min="0.01" step="0.01" max="99999999.99" name="amount" defaultValue={row.id?row.amount/100:row.amount}/></label>
         </div>
         {!isFunds && !src && <p>{t('Expense is the final invoice total, including VAT and discounts.','المصروف هو إجمالي الفاتورة النهائي بعد الخصم وشامل الضريبة.')}</p>}
-        {!isFunds && <p>{t('Select Personal funds if you paid out of pocket and need reimbursement.','اختر مال شخصي إذا دفعت من حسابك وتحتاج إلى تعويض.')}</p>}
+        {!isFunds && <p>{t('Company funds reserves the invoice total on submission. Choose Personal funds for reimbursement.','عند اختيار عهدة الشركة يُحجز مبلغ الفاتورة عند الإرسال. اختر مال شخصي إذا كنت تحتاج إلى تعويض.')}</p>}
         <footer>{submitButton(type==='invoice'?t('Submit for review','إرسال للمراجعة'):t('Save','حفظ'))}</footer>
       </form>}
     </Dialog>}

@@ -19,12 +19,15 @@ export const awaiting = r => r.status==='approved' && r.source==='personal';
 export function ledger({manager,entries}) {
   const rows = entries.map(r=>({...r,amount:cents(r.amount)}));
   const events = [];
-  let pending=0, reimbursements=0, approved=0, cards=0, handed=0, spent=0;
+  let reserved=0, pending=0, reimbursements=0, approved=0, cards=0, handed=0, spent=0;
   const counts=new Map();
   const key=r=>[r.day,r.amount,r.item.trim().toLowerCase()].join('|');
   for (const r of rows) {
     if (r.kind==='invoice') {
-      if (r.status==='pending') pending+=r.amount;
+      if (r.status==='pending') {
+        pending+=r.amount;
+        if (manager && r.source==='cash') reserved+=r.amount;
+      }
       if (awaiting(r)) reimbursements+=r.amount;
       if (['approved','reimbursed'].includes(r.status)) {
         approved+=r.amount;
@@ -47,7 +50,9 @@ export function ledger({manager,entries}) {
     event.row.remaining=event.remaining;
   }
   for (const r of rows) r.similar=counts.get(key(r))>1 && r.status==='pending';
-  return {manager,rows,movements:events.filter(e=>e.delta),handed,spent,remaining:handed-spent,
+  const available=handed-spent-reserved;
+  const level=!handed && !spent && !reserved ? 'empty' : available*10<handed?'critical':available*10<handed*3?'low':'healthy';
+  return {manager,rows,reserved,available,level,movements:events.filter(e=>e.delta),handed,spent,remaining:handed-spent,
     pending,reimbursements,approved,cards};
 }
 
@@ -64,7 +69,7 @@ export function report(X, data, from, to, t) {
   const amount = n => n/100;
   const day = r => Date.parse(r.day)/86400000 + 25569;
   const date = t('Date','التاريخ'), item = t('Item','الصنف'), expense = t('Expense (SAR)','المصروف (ر.س)');
-  const remaining = t('Remaining (SAR)','المتبقي (ر.س)');
+  const remaining = t('Posted balance (SAR)','الرصيد المقيّد (ر.س)');
   const add = (name, rows, widths, moneyStart) => {
     const sheet = X.utils.aoa_to_sheet(rows);
     sheet['!cols'] = widths.map(wch => ({wch}));
@@ -93,6 +98,13 @@ export function report(X, data, from, to, t) {
         e.delta>0?amount(e.delta):null,e.delta<0?amount(-e.delta):null,amount(e.remaining)]),
       [null,t('Closing balance','الرصيد الختامي'),null,null,amount(cash.at(-1)?.remaining??opening)]
     ],[17,38,24,20,22],2);
+    add(t('Cash now','العهدة الآن'),[
+      [t('Current company cash · all dates','رصيد الشركة الحالي · كل التواريخ'),t('Amount (SAR)','المبلغ (ر.س)')],
+      [t('Handed amount','المبلغ المسلّم'),amount(data.handed)],
+      [t('Cash spent','المصروف النقدي'),amount(data.spent)],
+      [t('Pending cash invoices','فواتير نقدية معلقة'),amount(data.reserved)],
+      [t('Available now','المتاح الآن'),amount(data.available)]
+    ],[42,22],1);
   }
   return book;
 }

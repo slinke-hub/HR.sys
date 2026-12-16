@@ -13,6 +13,10 @@ assert.deepEqual(parseInvoice(receipt),{date:'2026-12-15',item:'Balloons',expens
 assert.equal(parseInvoice('الإجمالي قبل الضريبة ١٠٠\nإجمالي الفاتورة ١٬١٥٠٫٧٥ ر.س').expense,'1150.75');
 assert.equal(parseInvoice('31/02/2026\nTotal VAT 15.00\nSub-total 50.00').date,'');
 for (const text of ['Subtotal 13.00','Total VAT 15.00','Grand Total 13.10\nGrand total 14.00','VAT 15\nChange 50.00']) assert.equal(parseInvoice(text).expense,'');
+assert.equal(parseInvoice('التاريخ ١٥ ديسمبر ٢٠٢٦\nالمبلغ المستحق ٣٥٠٫٥٠').date,'2026-12-15');
+assert.equal(parseInvoice('إجمالي ضريبة 45.00\nالاجمالي شامل الضريبة\n٣٤٥٫٠٠ ر.س').expense,'345.00');
+assert.equal(parseInvoice('Total due: SAR 1,250.00\nCash 1500.00').expense,'1250.00');
+assert.equal(parseInvoice('2 Coloured paper A4 50.00').item,'Coloured paper A4');
 const entries = [
   {id:'1',kind:'funds',day:'2026-12-01',item:'First advance',amount:1000},
   {id:'2',kind:'invoice',day:'2026-12-02',item:'Drawing supplies',department:'Art',amount:49.99},
@@ -58,6 +62,15 @@ assert.equal(rows(paidLater,1)[1][4],955);
 assert.equal(rows(paidLater,1).at(-1)[4],834.99);
 assert.equal(rows(read(report(X,mixed,'2026-12-12','2026-12-12',en)),1).at(-1)[4],879.99);
 
+assert.equal(mixed.reserved,4999);
+assert.equal(mixed.available,83000);
+assert.equal(rows(paidLater,2).at(-1)[1],830);
+const live=amount=>ledger({manager:true,entries:[entries[0],{...entries[1],amount,status:'pending',posted:null}]});
+assert.equal(live(700).level,'healthy');
+assert.equal(live(700.01).level,'low');
+assert.equal(live(900).level,'low');
+assert.equal(live(900.01).level,'critical');
+assert.equal(live(1200).available,-20000);
 const root=resolve(import.meta.dirname,'../www-vercel');
 const html=await readFile(resolve(root,'index.html'),'utf8');
 assert.ok(html.indexOf('js/expenses.js?')>0 && html.indexOf('js/expenses.js?')<html.indexOf('js/app.js?'));
@@ -66,6 +79,7 @@ const styles=html.match(/<link [^>]*href="css\/[^"]+"[^>]*>/g).join('\n');
 const scripts=['vendor/xlsx.full.min','vendor/tesseract/tesseract.min','document-ocr','expenses'].map(s=>'<script src="/js/'+s+'.js"></script>').join('');
 const server=createServer(async(req,res)=>{
   const url=req.url.split('?')[0];
+  if(url==='/') res.setHeader('Content-Security-Policy',html.match(/Content-Security-Policy" content="([^"]+)/)[1]);
   if(url==='/') return res.end('<!doctype html><html data-theme="dark"><head><meta charset="utf-8">'+styles+'</head><body style="display:block;overflow:auto;padding:12px;background:var(--bg-app)"><div id="viewContainer" class="view-container"><div id="expenseInvoices"></div></div>'+scripts+'</body></html>');
   const path=resolve(root,'.'+url);
   try {
@@ -90,11 +104,14 @@ try {
   await page.goto(origin);
   await page.evaluate(entries=>{
     window.records=entries;
-    Object.assign(records[5],{status:'pending',posted:null});
+    window.pendingReceipt={...records.pop(),amount:350,status:'pending',posted:null};
     Object.assign(records[4],{status:'approved',source:'personal',posted:null});
     Object.assign(records[1],{status:'approved',source:'card',posted:null});
     window.ops=[];
-    window.demo=(manager,lang)=>ExpensesV2.mount(document.querySelector('#expenseInvoices'),{rpc:async(name,args)=>{
+    window.demo=(manager,lang)=>ExpensesV2.mount(document.querySelector('#expenseInvoices'),{
+      channel:()=>({on(event,opts,callback){window.nudge=callback;return this;},subscribe(cb){window.signalStatus=cb;cb('SUBSCRIBED');}}),
+      removeChannel(){window.nudge=null;},
+      rpc:async(name,args)=>{
       if(name==='expense_overview') return {data:{manager,entries:manager?records:records.slice(1,2)}};
       ops.push([name,args]);
       return {data:'saved'};
@@ -103,7 +120,15 @@ try {
       const c=document.createElement('canvas'); c.width=1000;c.height=630;
       const ctx=c.getContext('2d');ctx.fillStyle='white';ctx.fillRect(0,0,c.width,c.height);
       ctx.fillStyle='black';ctx.font='44px Arial';
-      if(clear) ['Invoice date 15/12/2026','Item: Balloons','Subtotal 100.00','VAT 15.00','Grand Total SAR 115.00'].forEach((s,i)=>ctx.fillText(s,45,100+95*i));
+      if(clear==='partial') {
+        ['Invoice date 15/12/2026','Grand Total SAR 245.00'].forEach((s,i)=>ctx.fillText(s,45,95+90*i));
+      } else if(clear==='arabic') {
+        ctx.direction='rtl';ctx.font='46px Arial';
+        ['فاتورة ضريبية','التاريخ 15/12/2026','الصنف: مستلزمات الحفلات','المبلغ المستحق 350.00'].forEach((s,i)=>ctx.fillText(s,930,100+95*i));
+      } else if(clear==='table') {
+        ctx.fillStyle='#777';ctx.font='31px Arial';
+        ['STORE RECEIPT','Date: 15 Dec 2026','Qty  Description    Price','2     Coloured paper A4    50.00','Subtotal     SAR 100.00','VAT 15%     SAR 15.00','Total Amount (incl. VAT)   SAR 115.00'].forEach((s,i)=>ctx.fillText(s,45,70+75*i));
+      } else if(clear) ['Invoice date 15/12/2026','Item: Balloons','Subtotal 100.00','VAT 15.00','Grand Total SAR 115.00'].forEach((s,i)=>ctx.fillText(s,45,100+95*i));
       const blob=await new Promise(done=>c.toBlob(done));
       const transfer=new DataTransfer();
       transfer.items.add(new File([blob],'demo.png',{type:'image/png'}));
@@ -115,18 +140,46 @@ try {
   },entries);
   const wait=s=>page.waitForSelector(s,{visible:true});
   await wait('article');
-  assert.equal(await page.$$eval('article',els=>els.length),4);
+  assert.equal(await page.$$eval('article',els=>els.length),3);
   assert.ok(await page.$$eval('.ex-filters label',els=>els.every(el=>el.clientHeight<50 && el.scrollWidth<=el.clientWidth+1)));
+  await page.waitForSelector('[data-mode="live"]');
+  await page.evaluate(()=>{records.push(pendingReceipt);nudge();});
+  await page.waitForFunction(()=>document.querySelector('.ex-totals').textContent.includes('629.99'));
+  await wait('.ex-change');
+  assert.match(await page.$eval('.ex-change',e=>e.textContent),/New cash reservation/);
   if(process.env.EXPENSE_QA) await page.screenshot({path:process.env.EXPENSE_QA+'.png'});
+  await page.evaluate(()=>signalStatus('CHANNEL_ERROR'));
+  await wait('[data-mode="periodic"]');
+  await page.evaluate(()=>{records[5].amount=995;signalStatus('SUBSCRIBED');});
+  await wait('[data-level=critical]');
+  await wait('.ex-low');
   await page.click('button[aria-label="Edit invoice"]');
   await wait('dialog input');
   assert.equal(await page.$eval('dialog [name=amount]',el=>el.value),'995');
+  await page.type('dialog [name=item]',' QA');
+  await page.evaluate(()=>{records[5].amount=800;nudge();});
+  await wait('[data-level=low]');
+  assert.match(await page.$eval('dialog [name=item]',el=>el.value),/ QA$/);
   await page.click('dialog [type=submit]');
   await page.waitForFunction(()=>ops.length===1);
   await page.click('article button[aria-label="Delete"]');
   await wait('dialog [type=submit]');
   await page.click('dialog [type=submit]');
   await page.waitForFunction(()=>ops.length===2);
+  for(const kind of ['table','partial','arabic']){
+    await page.evaluate(k=>addReceipt(k),kind);
+    await page.waitForSelector('dialog form,dialog .ex-blue',{timeout:50000});
+    const title=await page.$eval('dialog h2',el=>el.textContent);
+    if(!await page.$('dialog form')) await page.click('dialog .ex-blue');
+    await wait('dialog form');
+    const fields=await page.$$eval('dialog input',a=>a.map(i=>i.value));
+    console.log(kind,title,fields);
+    if(kind==='table') assert.deepEqual(fields,['2026-12-15','Coloured paper A4','115.00']);
+    if(kind==='partial') assert.deepEqual(fields,['2026-12-15','','245.00']);
+    if(kind==='arabic') assert.deepEqual(fields,['2026-12-15','مستلزمات الحفلات','350.00']);
+    assert.equal(title,'New invoice');
+    await page.keyboard.press('Escape');
+  }
   await page.evaluate(()=>addReceipt(true));
   await page.waitForSelector('dialog form,dialog.ex-error,dialog .ex-blue',{timeout:45000});
   if(!await page.$('dialog form')) await page.click('dialog .ex-blue');
@@ -153,7 +206,7 @@ try {
   });
   await page.click('dialog [type=submit]');
   await page.waitForFunction(()=>window.exported);
-  assert.deepEqual(await page.evaluate(()=>window.exported),['Expenses_2026-12-04_2026-12-05.xlsx',2]);
+  assert.deepEqual(await page.evaluate(()=>window.exported),['Expenses_2026-12-04_2026-12-05.xlsx',3]);
   await page.evaluate(()=>document.querySelectorAll('.ex-actions button')[1].click());
   await wait('dialog form');
   await page.type('[name=item]','Manual');
@@ -191,12 +244,16 @@ try {
     assert.equal(await page.evaluate(()=>ops.at(-1)[1].operation),action);
   }
   await page.setViewport({width:390,height:850});
-  await page.evaluate(()=>{document.documentElement.dir='rtl';demo(false,'ar');});
+  await page.evaluate(()=>{document.documentElement.dir='rtl';demo(true,'ar');});
+  await wait('.ex-cash');
+  assert.ok(await page.$eval('.ex-page',el=>el.scrollWidth<=el.clientWidth+1));
+  if(process.env.EXPENSE_QA) await page.screenshot({path:process.env.EXPENSE_QA+'-cash-ar.png'});
+  await page.evaluate(()=>demo(false,'ar'));
   await wait('.ex-private');
   if(process.env.EXPENSE_QA) await page.screenshot({path:process.env.EXPENSE_QA+'-ar.png'});
   assert.ok(await page.evaluate(()=>!document.querySelector('.ex-balance,article [aria-label="حذف"],article [aria-label="تعديل الفاتورة"]') && document.querySelector('.ex-page').scrollWidth<=document.querySelector('.ex-page').clientWidth+1));
   assert.deepEqual(errors,[]);
-  console.log('PASS: invoice parsing, Excel, shared balance, permissions UI, real OCR, dialogs and Arabic mobile');
+  console.log('PASS: invoice parsing, Excel, reservations, change events, reconnect, draft retention, real OCR, dialogs and Arabic mobile');
 } finally {
   await browser?.close();
   server.close();
