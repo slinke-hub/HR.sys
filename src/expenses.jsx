@@ -10,6 +10,7 @@ import {ledger, report, employee, between, vocabulary, states, sources, awaiting
 import {resetPrint} from './expense-pages.mjs';
 import {deliverReport} from './expense-reports.mjs';
 import './expenses.css';
+import {Custody,CashForm,cashTitle} from './expense-custody.jsx';
 
 const sar = new Intl.NumberFormat('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
 const money = n => sar.format(n/100);
@@ -39,6 +40,10 @@ function Expenses({client,lang,actor}) {
   const [sync,setSync]=useState('periodic'), [delta,setDelta]=useState(null);
   const last=useRef(null), seq=useRef(0), scanner=useRef(null);
   const manager = data?.manager;
+  const custody=data?.custody;
+  const control=custody?.role==='management';
+  const locked=r=>custody?.frozen.includes(r.id);
+  const canReview=r=>manager && !locked(r) && (!custody || actor!==r.owner);
   const words=vocabulary(t);
   const formatDay = value=>new Date(value+'T12:00:00Z').toLocaleDateString(ar?'ar-SA-u-ca-gregory':'en-GB',{day:'2-digit',month:'short',year:'numeric',timeZone:'UTC'});
   const labels = {
@@ -168,12 +173,26 @@ function Expenses({client,lang,actor}) {
       if (type==='invoice' || type==='funds') payload.key=modal.key;
       if (row.id) Object.assign(payload,{id:row.id,revision:row.revision});
       if (type==='invoice' && src) Object.assign(payload,{mime:row.mime,image:src.split(',')[1]});
-      await rpc('transition',{operation:type,payload});
+      if(type==='custody') {
+        Object.assign(payload,{key:modal.key,week:row.week,version:row.version,expected:row.expected});
+        if(row.op==='send') Object.assign(payload,{recipient:row.account,flow:row.flow});
+      }
+      await rpc('transition',{operation:type==='custody'?row.op:type,payload});
       close();filter(empty);
       say(type==='remove'?t('Entry deleted.','تم حذف السجل.'):t('Saved.','تم الحفظ.'));
       await load();
     } catch(err) {
-      if(type==='export') fail(t('Could not prepare the report. Try again or choose a shorter period.','تعذر إعداد التقرير. حاول مجددًا أو اختر فترة أقصر.'));
+      const issues={
+        INSUFFICIENT_CASH:t('Not enough available cash. Check the sender or invoice owner’s balance.','الرصيد المتاح غير كافٍ. تحقق من رصيد المرسل أو صاحب الفاتورة.'),
+        SECOND_REVIEWER:t('Another reviewer must handle your invoice.','يجب أن يراجع فاتورتك شخص آخر.'),
+        WEEK_LOCKED:t('This period is locked. Choose an open date.','الفترة مقفلة. اختر تاريخاً متاحاً.'),
+        WEEK_OPEN:t('Wait until Saturday ends in Riyadh.','انتظر حتى نهاية يوم السبت بتوقيت الرياض.'),
+        COUNT_NOTE:t('Explain the difference before submitting the count.','وضّح فرق الجرد قبل الحفظ.'),
+        RESERVE_COUNT:t('The reserve count differs from the ledger. Reconcile before closing.','رصيد الإدارة لا يطابق الجرد. طابق الرصيد قبل الإقفال.'),
+        UNRESOLVED:t('Resolve pending items and verify cash counts before closing.','أكمل العمليات المعلقة وتحقق من الجرد قبل الإقفال.')
+      };
+      if(Object.hasOwn(issues,err?.message)) fail(issues[err.message]);
+      else if(type==='export') fail(t('Could not prepare the report. Try again or choose a shorter period.','تعذر إعداد التقرير. حاول مجددًا أو اختر فترة أقصر.'));
       else if (err?.code==='23505') fail(t('This receipt or submission is already recorded. Refresh and check existing invoices.','سُجل هذا الإيصال أو الطلب من قبل. حدّث الصفحة وتحقق من الفواتير.'));
       else if (err?.code==='23514') fail(t('Check the date and required fields, then try again.','تحقق من التاريخ والحقول المطلوبة ثم أعد المحاولة.'));
       else if (err?.code==='42501') {close();setData(null);fail(retry);}
@@ -188,11 +207,19 @@ function Expenses({client,lang,actor}) {
     scan:t('Reading invoice…','جارٍ قراءة الفاتورة…'),invalid:t('Choose another image','اختر صورة أخرى')};
   const currency = n=><bdi dir="ltr">{money(n)} <small>{labels.currency}</small></bdi>;
   const privateValue = <span className="ex-private"><LockKeyhole/>{t('Private','خاص')}</span>;
-  const amounts = r=><div className="ex-amounts">
+  const amounts = r=>{
+    const wallet=custody?.wallets.find(w=>w.holder===r.owner);
+    if(custody && r.source==='cash' && wallet && !locked(r)) return <div className="ex-amounts">
+      <div><span>{t('Received to date','إجمالي المستلم')}</span><strong>{currency(Math.round(wallet.received*100))}</strong></div>
+      <div><span>{labels.expense}</span><strong className="ex-red">{currency(r.amount)}</strong></div>
+      <div><span>{t('Available now','المتاح الآن')}</span><strong className="ex-green">{currency(Math.round(wallet.available*100))}</strong></div>
+    </div>;
+    return <div className="ex-amounts">
     <div><span>{labels.handed}</span><strong>{manager?currency(r.handed):privateValue}</strong></div>
     <div><span>{labels.expense}</span><strong className="ex-red">{currency(r.amount)}</strong></div>
     <div><span>{labels.remaining}</span><strong className={r.remaining<0?'ex-red':'ex-green'}>{manager?currency(r.remaining):privateValue}</strong></div>
   </div>;
+  };
   if (!data) return <section className="ex-page"><h1>{t('Expenses','المصروفات')}</h1>
     {error?<><p role="alert">{error}</p><button onClick={()=>{fail('');load();}}>{labels.retry}</button></>:<p role="status">{t('Loading…','جارٍ التحميل…')}</p>}</section>;
   const invoices = data.rows.filter(r=>r.kind==='invoice').reverse();
@@ -220,10 +247,11 @@ function Expenses({client,lang,actor}) {
         <input hidden type="file" ref={file} accept={types.join(',')} onChange={scan}/>
       </div>
     </header>
+    {custody && <Custody {...{data,actor,open,t,currency,busy,formatDay}}/>}
     {manager && <section className="ex-balance">
       <Overview {...{data,t,currency,labels,sync,delta}}/>
       <div className="ex-actions"><button onClick={()=>open('history')}><History/>{labels.history}</button>
-      <button onClick={()=>open('funds')}><Plus/>{labels.funds}</button></div>
+      {(!custody||control)&&<button onClick={()=>open('funds')}><Plus/>{labels.funds}</button>}</div>
     </section>}
     <div className="ex-filters">
       <div className="ex-range">
@@ -247,7 +275,7 @@ function Expenses({client,lang,actor}) {
     {rangeError && <p role="alert">{invalid}</p>}
     {!modal && error && <p role="alert">{error}</p>}
     <header><div><h2>{t('Invoices','الفواتير')} <small>{filtered.length}</small></h2>
-    {manager && <p>{t('The top card includes cash reservations. Invoice cards show posted balances only.','تتضمن البطاقة العلوية الحجوزات النقدية. تعرض بطاقات الفواتير الرصيد المقيّد فقط.')}</p>}</div>
+    {custody?<p>{t('Cash invoices show current personal balances. Earlier records retain their company figures.','تعرض فواتير العهدة الأرصدة الفردية الحالية وتحتفظ السجلات السابقة بأرقام الشركة.')}</p>:manager && <p>{t('The top card includes cash reservations. Invoice cards show posted balances only.','تتضمن البطاقة العلوية الحجوزات النقدية. تعرض بطاقات الفواتير الرصيد المقيّد فقط.')}</p>}</div>
     <div className="ex-actions"><span role="status">{notice}</span>
     <button aria-pressed={!list} aria-label={t('Cards','بطاقات')} onClick={()=>setList(false)}><Grid2X2/></button>
     <button aria-pressed={list} aria-label={t('List','قائمة')} onClick={()=>setList(true)}><List/></button></div></header>
@@ -263,16 +291,18 @@ function Expenses({client,lang,actor}) {
           <State row={r} t={t}/>
           <div className="ex-meta">
             <div><span>{labels.date}</span><b><CalendarDays/>{formatDay(r.day)}</b></div>
-            <label>{labels.dept}{r.status==='pending'?<select value={r.department} onChange={e=>open('edit',{...r,department:e.target.value})}>{options}</select>:<b>{deptName(r.department)}</b>}</label>
+            <label>{labels.dept}{r.status==='pending'&&!locked(r)?<select value={r.department} onChange={e=>open('edit',{...r,department:e.target.value})}>{options}</select>:<b>{deptName(r.department)}</b>}</label>
           </div>
           {amounts(r)}
-          <footer><button className="ex-link" onClick={()=>view(r)}><Eye/>{manager && (r.status==='pending'||awaiting(r))?t('Review invoice','مراجعة الفاتورة'):labels.view}</button>
-            {r.status==='pending' && <><button title={labels.edit} aria-label={labels.edit} onClick={()=>open('edit',r)}><Pencil/></button>{removeButton(r)}</>}
+          <footer><button className="ex-link" onClick={()=>view(r)}><Eye/>{canReview(r) && (r.status==='pending'||awaiting(r))?t('Review invoice','مراجعة الفاتورة'):labels.view}</button>
+            {locked(r)&&<span>{t('Locked','مقفل')}</span>}
+            {r.status==='pending' && !locked(r) && <><button title={labels.edit} aria-label={labels.edit} onClick={()=>open('edit',r)}><Pencil/></button>{removeButton(r)}</>}
           </footer>
         </article>;
       })}
     </div>
-    {modal && <Dialog key={type} title={title[type]} {...{close,t,busy,error}}>
+    {modal && <Dialog key={type} title={type==='custody'?cashTitle(row,t):title[type]} {...{close,t,busy,error}}>
+      {type==='custody'&&<CashForm {...{row,t,currency,busy,submit,formatDay}}/>}
       {type==='scan' && <><progress value={modal.progress} max="1"/><p>{t('Reading on this device. Review the fields before saving.','تتم القراءة على جهازك. راجع الحقول قبل الحفظ.')}</p></>}
       {(['unclear','invalid','unavailable'].includes(type)) && <>
         <p>{type==='invalid'?t('Use a JPG, PNG or WebP photo up to 20 MB.','استخدم صورة JPG أو PNG أو WebP بحجم لا يزيد عن ٢٠ ميغابايت.'):
@@ -282,7 +312,7 @@ function Expenses({client,lang,actor}) {
       </>}
       {type==='history' && manager && <>
         {!funds.length && <p>{t('No funds recorded.','لم تُسجل مبالغ بعد.')}</p>}
-        {funds.map(r=><footer key={r.id}><div>{formatDay(r.day)} · {r.item}</div><strong>{currency(r.amount)}</strong>{r.status==='void'?<span>{words.void} · {r.history?.at(-1)?.note}</span>:<button onClick={()=>open('void',r)}>{title.void}</button>}</footer>)}
+        {funds.map(r=><footer key={r.id}><div>{formatDay(r.day)} · {r.item}</div><strong>{currency(r.amount)}</strong>{r.status==='void'?<span>{words.void} · {r.history?.at(-1)?.note}</span>:(!custody||(control&&canReview(r)&&!custody.linked.includes(r.id)))&&<button onClick={()=>open('void',r)}>{title.void}</button>}</footer>)}
       </>}
       {type==='view' && <>
         <h3>{row.item}</h3><p>{formatDay(row.day)} · {deptName(row.department)} · {employee(row)}</p>
@@ -291,7 +321,8 @@ function Expenses({client,lang,actor}) {
         {row.posted && <p>{t('Cash posting','تاريخ القيد النقدي')} · {formatDay(row.posted)}{row.reversed?' · '+words.void+' '+formatDay(row.reversed):''}</p>}
         {row.mime ? src?<img src={src} alt={labels.view}/>:<progress/>:<p>{t('Manual entry without an image','إدخال يدوي بدون صورة')}</p>}
         <Timeline {...{row,t,ar,currency}}/>
-        {manager && <Actions {...{row,t,open}} busy={busy||Boolean(row.mime&&!src)}/>}
+        {manager&&custody&&actor===row.owner&&row.status==='pending'&&<p>{t('Another reviewer must approve your invoice.','يجب أن يعتمد فاتورتك مراجع آخر.')}</p>}
+        {canReview(row) && <Actions {...{row,t,open}} reimburse={!custody||control} busy={busy||Boolean(row.mime&&!src)}/>}
       </>}
       {['approve','reject','reimburse','void'].includes(type) && <Decision {...{row,type,t,currency,busy,submit}}/>}
       {type==='remove' && <form onSubmit={submit}>
@@ -302,8 +333,8 @@ function Expenses({client,lang,actor}) {
       {type==='export' && <form className="ex-report" onSubmit={submit}>
         <p>{manager?t('Invoices and cash movements use the dates below. Cash now shows the current balance across all dates.','الفواتير وحركات العهدة حسب الفترة. تعرض العهدة الآن الرصيد الحالي لكل التواريخ.'):t('Your invoices across all departments.','فواتيرك من جميع الأقسام.')}</p>
         <div className="ex-form">
-          <label>{labels.from}<input type="date" name="from" required defaultValue={filters.from||data.rows[0]?.day||today()}/></label>
-          <label>{labels.to}<input type="date" name="to" required defaultValue={filters.to||today()}/></label>
+          <label>{labels.from}<input type="date" name="from" required defaultValue={row.from||filters.from||data.rows[0]?.day||custody?.week||today()}/></label>
+          <label>{labels.to}<input type="date" name="to" required defaultValue={row.to||filters.to||today()}/></label>
         </div>
         <footer>
           <button type="submit" value="xlsx" disabled={busy}><FileSpreadsheet/>{t('Excel','إكسل')}</button>
@@ -316,17 +347,17 @@ function Expenses({client,lang,actor}) {
         {src && <><img src={src} alt={labels.view}/>
           {(!row.day||!row.amount||!row.item) && <p className="ex-hint">{t('Complete the missing fields','أكمل الحقول الناقصة')} · {[!row.day&&labels.date,!row.item&&labels.item,!row.amount&&labels.expense].filter(Boolean).join(' · ')}</p>}
           <p>{t('Review the scanned fields. Use the final total including VAT and discounts.','راجع الحقول واستخدم الإجمالي النهائي بعد الخصم وشامل الضريبة.')}</p></>}
-        {isFunds && <p>{t('This adds to the shared balance. Funds count before invoices on the same date.','يضاف المبلغ إلى رصيد الشركة قبل فواتير اليوم نفسه.')}</p>}
+        {isFunds && <p>{custody?t('Record new cash kept by management. Use Hand Money to send cash to the custodian.','سجّل النقد الجديد لدى الإدارة. استخدم تسليم مبلغ لإرساله إلى مسؤول العهدة.'):t('This adds to the shared balance. Funds count before invoices on the same date.','يضاف المبلغ إلى رصيد الشركة قبل فواتير اليوم نفسه.')}</p>}
         <div className="ex-form">
           <label>{labels.date}<input required type="date" min="2000-01-01" max={today()} name="day" defaultValue={row.day||(src?'':today())}/></label>
           <label>{isFunds?t('Reference','المرجع'):labels.item}<input required maxLength={160} name="item" defaultValue={row.item}/></label>
           {!isFunds && <label>{labels.dept}<select name="department" required defaultValue={row.department||''}><option value="">{t('Choose…','اختر…')}</option>{options}</select></label>}
-          {!isFunds && <label>{words.source}<select name="source" required defaultValue={row.source||''}>
+          {!isFunds && <label>{words.source}<select name="source" required defaultValue={row.source||(custody&&['recipient','custodian'].includes(custody.role)?'cash':'')}>
             <option value="">{t('Choose…','اختر…')}</option>{sources.map(s=><option key={s} value={s}>{words[s]}</option>)}</select></label>}
           <label>{isFunds?labels.handed:labels.expense} ({labels.currency})<input required type="number" inputMode="decimal" min="0.01" step="0.01" max="99999999.99" name="amount" defaultValue={row.id?row.amount/100:row.amount}/></label>
         </div>
         {!isFunds && !src && <p>{t('Expense is the final invoice total, including VAT and discounts.','المصروف هو إجمالي الفاتورة النهائي بعد الخصم وشامل الضريبة.')}</p>}
-        {!isFunds && <p>{t('Company funds reserves the invoice total on submission. Choose Personal funds for reimbursement.','عند اختيار عهدة الشركة يُحجز مبلغ الفاتورة عند الإرسال. اختر مال شخصي إذا كنت تحتاج إلى تعويض.')}</p>}
+        {!isFunds && <p>{custody?t('Company funds deducts the invoice total from the owner’s available cash immediately. Personal funds require reimbursement.','تُخصم فاتورة العهدة من رصيد صاحبها المتاح فوراً. تتطلب المصروفات الشخصية تعويضاً.'):t('Company funds reserves the invoice total on submission. Choose Personal funds for reimbursement.','عند اختيار عهدة الشركة يُحجز مبلغ الفاتورة عند الإرسال. اختر مال شخصي إذا كنت تحتاج إلى تعويض.')}</p>}
         <footer>{submitButton(type==='invoice'?t('Submit for review','إرسال للمراجعة'):t('Save','حفظ'))}</footer>
       </form>}
     </Dialog>}

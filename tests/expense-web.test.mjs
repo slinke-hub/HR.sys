@@ -345,6 +345,77 @@ try {
   await wait('.ex-cash');
   const longPdf=await exportFile('pdf','2026-12-01','2026-12-06','-multi');
   assert.ok((longPdf.toString('latin1').match(/\/Type \/Page\b/g)||[]).length>3);
+  // Role-specific V3 controls, modal payloads and exported transfer values.
+  await page.evaluate(()=>{
+    window.mockCash=(role,lang='en')=>{
+      const manager=role!=='recipient',mine='self';
+      const wallet={holder:mine,code:9001,received:10000,distributed:6000,reserved:0,spent:0,available:4000};
+      const reserve={holder:null,received:10000,distributed:10000,reserved:0,spent:0,available:0};
+      const target=(code,flow)=>({person:'Example Employee',account:'id'+code,code,flow});
+      const record={id:'test',sender:'other',recipient:mine,fromCode:9010,toCode:9001,flow:'issue',amount:1000,day:'2026-12-02',status:'pending'};
+      const custody={role,week:'2026-11-29',end:'2026-12-05',due:true,version:12,blocked:0,linked:[],frozen:[],
+        records:[record],counts:[{holder:mine,confirmed:true,balance:4000,code:9001,counted:4000}],closed:[],
+        targets:role==='management'?[target(9002,'issue')]:role==='custodian'?[target(9003,'allocate'),target(9004,'allocate'),target(9005,'allocate'),target(9010,'deposit')]:[target(9001,'return')],
+        wallets:manager?[reserve,wallet]:[wallet]};
+      document.documentElement.dir=lang==='ar'?'rtl':'ltr';
+      ExpensesV2.mount(document.querySelector('#expenseInvoices'),{rpc:async(name,args)=>{
+        if(name==='expense_overview')return {data:{manager,entries:manager?records.slice(0,5):[],custody}};
+        window.lastOp=args;return {data:'ok'};
+      }},lang,mine);
+    };
+    mockCash('management');
+  });
+  const submitCash=async(op)=>{
+    await page.click('.ec-form button[type=submit]');
+    await page.waitForFunction(op=>window.lastOp?.operation===op&&!document.querySelector('dialog'),{},op);
+    return page.evaluate(()=>{const payload=lastOp.payload;window.lastOp=null;return payload;});
+  };
+  await wait('.ec-wallet');
+  await page.click('.ec-targets button');
+  await wait('.ec-form');
+  await page.type('.ec-form [name=amount]','10000');
+  const sent=await submitCash('send');
+  assert.deepEqual([sent.flow,sent.recipient,sent.amount,sent.fresh],['issue','id9002','10000','true']);
+  await page.click('.ec-week button.ex-blue');
+  await page.type('.ec-form [name=amount]','0');
+  assert.equal((await submitCash('close')).version,12);
+  const v3=X.read(await exportFile('xlsx','2026-11-29','2026-12-05','-v3'));
+  assert.equal(v3.Sheets['Cash handovers'].G2.v,1000);
+  assert.equal(v3.Sheets['Weekly closing'].F2.v,4000);
+  const weeklyPdf=await exportFile('pdf','2026-11-29','2026-12-05','-v3');
+  assert.ok(weeklyPdf.length>10000);
+  await page.evaluate(()=>mockCash('custodian'));
+  await wait('.ec-targets');
+  assert.equal(await page.$$eval('.ec-targets button.ex-blue',nodes=>nodes.length),3);
+  assert.equal(await page.$('.ec-week button.ex-blue'),null);
+  if(process.env.EXPENSE_QA) await page.screenshot({path:process.env.EXPENSE_QA+'-custody.png'});
+  await page.click('.ec-targets button');
+  await page.type('.ec-form [name=amount]','500');
+  assert.equal((await submitCash('send')).flow,'allocate');
+  await page.evaluate(()=>mockCash('recipient'));
+  await wait('.ec-request');
+  assert.equal(await page.$('.ex-balance'),null);
+  await page.click('.ec-request .ex-blue');
+  await page.click('.ec-form input[type=checkbox]');
+  assert.equal((await submitCash('accept')).id,'test');
+  await page.click('.ec-request .ex-red');
+  await page.type('.ec-form [name=note]','Count mismatch');
+  assert.equal((await submitCash('decline')).note,'Count mismatch');
+  await page.click('.ec-targets button');
+  await page.type('.ec-form [name=amount]','100');
+  assert.equal((await submitCash('send')).flow,'return');
+  for(const role of ['recipient','management','custodian']){
+    for(const lang of ['ar','en']){
+      await page.evaluate((r,l)=>mockCash(r,l),role,lang);
+      await wait('.ec-wallet');
+      for(const width of [320,390,768,1440]){
+        await page.setViewport({width,height:880});
+        assert.ok(await page.$eval('.ec-panel',n=>n.scrollWidth<=n.clientWidth+1),role+' '+lang+' '+width);
+        if(width===390&&lang==='ar'&&role==='recipient'&&process.env.EXPENSE_QA)await page.screenshot({path:process.env.EXPENSE_QA+'-recipient.png'});
+      }
+    }
+  }
+  console.log('PASS: management, confirmations, returns, weekly reports and bilingual custody layouts');
   assert.deepEqual(errors,[]);
   console.log('PASS: invoice parsing, Excel, reservations, change events, reconnect, draft retention, real OCR, dialogs and Arabic mobile');
 } finally {

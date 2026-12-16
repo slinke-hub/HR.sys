@@ -16,7 +16,7 @@ export const awaiting = r => r.status==='approved' && r.source==='personal';
 
 // Keep the invoice register on invoice dates and the cash book on actual posting dates.
 // Reversals never erase the original posting, including across report periods.
-export function ledger({manager,entries}) {
+export function ledger({manager,entries,custody}) {
   const rows = entries.map(r=>({...r,amount:cents(r.amount)}));
   const events = [];
   let reserved=0, pending=0, reimbursements=0, approved=0, cards=0, handed=0, spent=0;
@@ -52,10 +52,15 @@ export function ledger({manager,entries}) {
   for (const r of rows) r.similar=counts.get(key(r))>1 && r.status==='pending';
   const available=handed-spent-reserved;
   const level=!handed && !spent && !reserved ? 'empty' : available*10<handed?'critical':available*10<handed*3?'low':'healthy';
-  return {manager,rows,reserved,available,level,movements:events.filter(e=>e.delta),handed,spent,remaining:handed-spent,
+  return {manager,custody,rows,reserved,available,level,movements:events.filter(e=>e.delta),handed,spent,remaining:handed-spent,
     pending,reimbursements,approved,cards};
 }
 
+export const mq=code=>'MQ-'+String(code).padStart(2,'0');
+export const transferLabels=t=>({
+  issue:t('Management issue','تسليم الإدارة'),allocate:t('Handover','تسليم'),return:t('Return','إرجاع'),deposit:t('To management','إرجاع للإدارة'),
+  accepted:t('Received','مستلم'),declined:t('Rejected','مرفوض'),pending:t('Pending','معلّق'),cancelled:t('Cancelled','ملغى')
+});
 export const employee = row => [row.code != null ? 'MQ-'+String(row.code).padStart(2,'0') : '',row.employee].filter(Boolean).join(' · ');
 export const between = (row,from,to) => (!from || row.day >= from) && (!to || row.day <= to);
 
@@ -65,7 +70,10 @@ export function report(X, data, from, to, t) {
   const cash=data.movements.filter(r=>between(r,from,to));
   const period = data.rows.filter(r => between(r,from,to));
   const invoices = period.filter(r => r.kind === 'invoice');
-  if (!invoices.length && !cash.length) return null;
+  const c=data.custody;
+  const transfers=c?.records.filter(h=>between(h,from,to)||(h.resolved&&between({day:h.resolved},from,to)))||[];
+  const closed=c?.closed?.filter(h=>!h.reopened_at&&between({day:new Date(Date.parse(h.week)+6*86400000).toISOString().slice(0,10)},from,to))||[];
+  if (!invoices.length && !cash.length && !transfers.length && !closed.length && !(data.manager&&c&&from===c.week&&to===c.end)) return null;
   const amount = n => n/100;
   const day = r => Date.parse(r.day)/86400000 + 25569;
   const date = t('Date','التاريخ'), item = t('Item','الصنف'), expense = t('Expense (SAR)','المصروف (ر.س)');
@@ -106,5 +114,21 @@ export function report(X, data, from, to, t) {
       [t('Available now','المتاح الآن'),amount(data.available)]
     ],[42,22],1);
   }
+  if(transfers.length) {
+    const names=transferLabels(t);
+    add(t('Cash handovers','تسليم العهدة'),[
+      [t('Sent','الإرسال'),t('From','من'),t('To','إلى'),t('Type','النوع'),words.status,t('Decision date','تاريخ القرار'),t('Amount (SAR)','المبلغ (ر.س)')],
+      ...transfers.map(h=>[day(h),mq(h.fromCode),mq(h.toCode),names[h.flow],names[h.status],h.resolved||'',Number(h.amount)]),
+      [null,t('Requests','الطلبات'),String(transfers.length)]
+    ],[16,18,16,24,20,19,21],6);
+  }
+  const snapshots=closed.map(h=>({week:h.week,balances:h.balances,state:t('Closed','مقفل')}));
+  if(data.manager&&c&&from<=c.week&&to>=c.end) snapshots.unshift({week:c.week,balances:c.counts,state:t('Open','مفتوح')});
+  if(snapshots.length) add(t('Weekly closing','الإقفال الأسبوعي'),[
+    [t('Week of','بداية الأسبوع'),words.status,t('Holder','المستلم'),t('Confirmed','تم التأكيد'),t('Counted (SAR)','الجرد (ر.س)'),remaining],
+    ...snapshots.flatMap(h=>h.balances.map(b=>[day({day:h.week}),h.state,b.holder?mq(b.code):t('Management','الإدارة'),
+      b.holder?(b.confirmed?t('Yes','نعم'):t('No','لا')):'—',b.counted??null,Number(b.balance)])),
+    [null,t('Weeks','الأسابيع'),String(snapshots.length)]
+  ],[16,18,22,18,24,24],4);
   return book;
 }

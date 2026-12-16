@@ -25,18 +25,18 @@ function sections(X,book,t) {
       const row=[];
       for(let c=0;c<=range.e.c;c++){
         const ref=X.utils.encode_cell({r,c}),cell=sheet[ref];
-        const isDate=cell?.t==='n' && index!==2 && c===0;
+        const isDate=cell?.t==='n' && range.e.c!==1 && c===0;
         const numeric=cell?.t==='n' && !isDate;
         const raw=cell?.v??'';
         const text=isDate?new Date((raw-25569)*86400000).toISOString().slice(0,10)
           :numeric?decimal.format(raw):String(raw);
         let tone=r%2?'plain':'alternate';
         if(!r) tone='header';
-        else if(r===range.e.r || (index===1 && r===1)) tone='total';
+        else if(r===range.e.r || (range.e.c===4 && r===1)) tone='total';
         else if(index===0 && c===5) tone=statuses.get(raw)||tone;
         else if(index===0 && c===2) tone=departments.get(raw)||tone;
-        else if(index===1 && numeric && (c===2||c===3)) tone=c===2?'success':'danger';
-        else if(index===2 && r===3) tone='warning';
+        else if(range.e.c===4 && numeric && (c===2||c===3)) tone=c===2?'success':'danger';
+        else if(range.e.c===1 && r===3) tone='warning';
         if(numeric && raw<0) tone='danger';
         const [fill,color]=palette[tone];
         row.push({ref,text,tone,fill,color,bold:!['plain','alternate'].includes(tone),numeric,isDate});

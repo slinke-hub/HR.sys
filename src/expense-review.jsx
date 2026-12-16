@@ -17,7 +17,7 @@ export function Overview({data,t,currency,labels,sync,delta}) {
         <div key={columns[index]}><span>{columns[index]}</span><strong>{currency(value)}</strong></div>)}
     </div>
     <div aria-hidden="true" className="ex-meter">{bands.map((v,i)=><div key={i} style={{width:(v/size*100)+'%'}}>{pct(v)>=12?pct(v)+'%':''}</div>)}</div>
-    {level==='empty' && <p>{t('Add your opening cash once. Each new company cash invoice reserves its total automatically.','سجّل العهدة مرة واحدة. يُحجز إجمالي كل فاتورة نقدية تلقائيًا.')}</p>}
+    {level==='empty' && <p>{t('No company cash has been recorded yet.','لم تُسجّل عهدة للشركة بعد.')}</p>}
     {['critical','low'].includes(level) && <div className="ex-low" role="alert"><AlertTriangle/>{available<0?t('Spending and reservations exceed the funds handed out.','المصروفات والحجوزات تتجاوز العهدة المسلّمة.'):level==='critical'?t('Critical · Less than 10% of cash available','تنبيه عاجل · المتاح أقل من ١٠٪'):t('Low balance · Less than 30% of cash available','رصيد منخفض · المتاح أقل من ٣٠٪')}</div>}
     {delta && <div className="ex-change" role="status">
       <span>{delta.label}</span>
@@ -55,7 +55,7 @@ export function Timeline({row,t,ar,currency}) {
   </details>;
 }
 
-export function Actions({row,t,open,busy}) {
+export function Actions({row,t,open,busy,reimburse=true}) {
   const words=vocabulary(t);
   return <footer>
     {row.status==='pending' && <>
@@ -64,7 +64,7 @@ export function Actions({row,t,open,busy}) {
     </>}
     {['approved','reimbursed'].includes(row.status) &&
       <button disabled={busy} onClick={()=>open('void',row)}><Undo2/>{t('Void entry','إلغاء القيد')}</button>}
-    {awaiting(row) && <button className="ex-blue" disabled={busy} onClick={()=>open('reimburse',row)}>{words.reimburse}</button>}
+    {reimburse && awaiting(row) && <button className="ex-blue" disabled={busy} onClick={()=>open('reimburse',row)}>{words.reimburse}</button>}
   </footer>;
 }
 
