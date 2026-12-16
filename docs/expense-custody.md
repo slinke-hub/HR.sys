@@ -4,7 +4,7 @@ Only the web Expenses bundle consumes the new custody data. This records physica
 
 ## Rollout
 
-Apply the custody migration after the private membership migration. Pause if there are unresolved legacy invoices. Existing posted receipts and spending stay in the company reserve and remain read-only. Before committing, assign duties to the verified private membership roster in the same transaction. Never publish account IDs or a live roster. Membership defaults to viewer. Management and custodian duties require full access. Reporting and invoice review alone do not authorize issuing money or closing a week.
+Apply the custody migration after the private membership migration. Pause if there are unresolved legacy invoices. Existing posted receipts and spending stay in the company reserve and remain read-only. Before committing, assign duties to the verified private membership roster in the same transaction. Never publish account IDs or a live roster. Membership defaults to viewer. Apply the personal custody migration after the custody migration. Management requires full access. A custodian has personal access only, including their own invoices, handovers and weekly count. The cash summary names the managers who issued accepted cash. Remaining cash excludes pending commitments. Reporting and invoice review alone do not authorize issuing money or closing a week.
 
 Run tests/expense-custody.staging.sql on empty Security Staging only. It uses synthetic accounts and rolls back. This supersedes the pre-custody ledger tests for the migrated database. Build the production site and run tests/expense-web.test.mjs and tests/expense-access.test.cjs with Chrome.
 

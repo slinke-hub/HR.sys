@@ -19,13 +19,19 @@ export function Custody({data,actor,open,t,currency,busy,formatDay}) {
   const reserve=c.wallets.find(w=>!w.holder);
   const wallet=control?reserve:mine;
   const incoming=c.records.filter(h=>h.recipient===actor&&h.status==='pending');
+  const personal=c.role==='custodian';
+  const sender=h=>[h.fromName||c.targets.find(x=>x.account===h.sender)?.person,mq(h.fromCode)].filter(Boolean).join(' · ');
+  const issuers=new Map();
+  if(personal) for(const h of c.records) {
+    if(h.recipient===actor && h.flow==='issue' && h.status==='accepted') issuers.set(h.sender,sender(h));
+  }
   const outgoing=c.records.filter(h=>h.sender===actor&&h.status==='pending');
   const counts=c.counts.filter(b=>b.holder), own=counts.find(b=>b.holder===actor);
   const reserveCount=c.counts.find(b=>!b.holder)?.balance||0;
   const pending=counts.filter(b=>!b.confirmed).length;
   const action=(op,row={})=>open('custody',{...row,op,week:c.week,end:c.end,version:c.version});
   const history=h=><div className="ec-line" key={h.id}>
-    <div><bdi dir="ltr">{mq(h.fromCode)} → {mq(h.toCode)}</bdi>
+    <div><bdi dir="ltr">{personal&&h.recipient===actor?sender(h):mq(h.fromCode)} → {mq(h.toCode)}</bdi>
       <p>{formatDay(h.day)} · {h.fresh?t('New management cash','نقد جديد من الإدارة'):names[h.flow]} · {names[h.status]}{h.resolved?' · '+formatDay(h.resolved):''}</p>
       {h.note && <p>{h.note}</p>}{h.reason&&<p>{h.reason}</p>}</div>
     <strong>{cash(h.amount)}</strong>
@@ -34,8 +40,8 @@ export function Custody({data,actor,open,t,currency,busy,formatDay}) {
   const direction=f=>['return','deposit'].includes(f);
   const totals=wallet?[
     [t('Received','المستلم'),wallet.received],[t('Handed out','المسلّم'),wallet.distributed],
-    [t('Spent','المصروف'),wallet.spent],[t('Reserved','المحجوز'),wallet.reserved],
-    [t('Available','المتاح'),wallet.available]
+    ...(personal?[]:[[t('Spent','المصروف'),wallet.spent],[t('Reserved','المحجوز'),wallet.reserved]]),
+    [personal?t('Remaining','المتبقي'):t('Available','المتاح'),wallet.available]
   ]:[];
   const balanceRows=rows=>rows.map(b=><div key={b.holder||'reserve'} className="ec-line">
     <b>{b.holder?mq(b.code):t('Management','الإدارة')}</b>
@@ -45,7 +51,7 @@ export function Custody({data,actor,open,t,currency,busy,formatDay}) {
   </div>);
   return <div className="ec-panel">
     {incoming.map(h=><section className="ec-request" key={h.id}>
-      <div><h3><ArrowDownLeft/> {t('Confirm cash from','تأكيد استلام النقد من')} <bdi>{mq(h.fromCode)}</bdi></h3>
+      <div><h3><ArrowDownLeft/> {t('Confirm cash from','تأكيد استلام النقد من')} <bdi>{personal?sender(h):mq(h.fromCode)}</bdi></h3>
       <p>{formatDay(h.day)} · {t('Approve only after you receive the cash.','أكد فقط بعد استلام المبلغ فعلياً.')}</p>
       {h.note&&<p>{h.note}</p>}</div>
       <strong>{cash(h.amount)}</strong>
@@ -58,8 +64,12 @@ export function Custody({data,actor,open,t,currency,busy,formatDay}) {
       <section className="ec-wallet">
         <header><h2><Wallet/>{control?t('Management reserve','رصيد الإدارة'):t('My cash','عهدتي')}</h2>
           <span>{t('Current balance · All weeks','الرصيد الحالي · جميع الأسابيع')}</span></header>
-        <div className="ec-stats">{totals.map(([label,value])=><div key={label}><span>{label}</span><strong>{cash(value)}</strong></div>)}</div>
-        <p>{t('Balances carry forward. Reserved cash includes pending handovers and cash invoices.','تُرحّل الأرصدة. يشمل المحجوز التسليمات وفواتير العهدة المعلقة.')}</p>
+        <div className={personal?'ec-stats ec-personal':'ec-stats'}>{totals.map(([label,value])=><div key={label}><span>{label}</span><strong>{cash(value)}</strong></div>)}</div>
+        {personal?<div className="ec-issuers">
+          <span>{t('Received from','استلمت من')}</span>
+          {issuers.size?[...issuers].map(([id,name])=><bdi key={id}>{name}</bdi>):<span>{t('No confirmed receipts yet','لا توجد مبالغ مستلمة بعد')}</span>}
+          {Number(wallet.reserved)>0&&<p>{t('Remaining excludes pending handovers and cash invoices.','المتبقي لا يشمل مبالغ التسليمات وفواتير العهدة المعلّقة.')}</p>}
+        </div>:<p>{t('Balances carry forward. Reserved cash includes pending handovers and cash invoices.','تُرحّل الأرصدة. يشمل المحجوز التسليمات وفواتير العهدة المعلقة.')}</p>}
         {c.targets.length>0&&<div className="ec-targets">{c.targets.map(x=>{
           const back=direction(x.flow);
           return <div key={x.account}>
@@ -127,7 +137,7 @@ export function CashForm({row,t,currency,busy,submit,formatDay}) {
       {fresh?<p>{t('Only use this for new money. Approval increases company cash.','للنقد الجديد فقط. تزيد الموافقة رصيد الشركة.')}</p>:
         <p>{t('Available to send','المتاح للتسليم')} · {cash(row.limit)}</p>}
     </>}
-    {row.sender&&<><h3><bdi dir="ltr">{mq(row.fromCode)} → {mq(row.toCode)}</bdi> · {cash(row.amount)}</h3>
+    {row.sender&&<><h3><bdi dir="ltr">{row.fromName?row.fromName+' · ':''}{mq(row.fromCode)} → {mq(row.toCode)}</bdi> · {cash(row.amount)}</h3>
       <p>{row.fresh?t('New cash from management','مبلغ جديد من الإدارة'):transferLabels(t)[row.flow]} · {formatDay(row.day)}</p>
       {row.note&&<p>{row.note}</p>}
       {op==='accept'&&<label className="ex-confirm"><input type="checkbox" required/>{t('I physically received the full amount.','استلمت المبلغ بالكامل فعلياً.')}</label>}

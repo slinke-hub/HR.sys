@@ -16,7 +16,16 @@ export const awaiting = r => r.status==='approved' && r.source==='personal';
 
 // Keep the invoice register on invoice dates and the cash book on actual posting dates.
 // Reversals never erase the original posting, including across report periods.
-export function ledger({manager,entries,custody}) {
+export function ledger({manager,entries,custody},actor) {
+  // Bound older responses during rollout before creating any UI or export data.
+  if(custody?.role==='custodian') {
+    manager=false;
+    entries=entries.filter(r=>r.kind==='invoice' && r.owner===actor);
+    custody={...custody,closed:[],linked:[],blocked:null,version:null,
+      wallets:custody.wallets.filter(w=>w.holder===actor),
+      counts:custody.counts.filter(w=>w.holder===actor),
+      records:custody.records.filter(h=>h.sender===actor||h.recipient===actor)};
+  }
   const rows = entries.map(r=>({...r,amount:cents(r.amount)}));
   const events = [];
   let reserved=0, pending=0, reimbursements=0, approved=0, cards=0, handed=0, spent=0;

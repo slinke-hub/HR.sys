@@ -29,6 +29,13 @@ const entries = [
   {id:'5',kind:'invoice',day:'2026-12-05',item:'Party decorations',department:'Party',amount:45},
   {id:'6',kind:'invoice',day:'2026-12-06',item:'Acrylic paints',department:'Art',amount:995}
 ].map((r,i)=>({...r,status:'approved',source:r.kind==='invoice'?'cash':null,posted:r.day,revision:1,code:90+i,owner:String(i),employee:'Example User'}));
+const scoped=ledger({manager:true,entries:[{...entries[1],owner:'self'},{...entries[1],owner:'peer'}],
+  custody:{role:'custodian',wallets:[{holder:null},{holder:'self'}],counts:[{holder:'peer'}],
+    records:[{sender:'peer',recipient:'third'}],closed:[{week:'private'}]}},'self');
+assert.equal(scoped.manager,false);
+assert.deepEqual(scoped.rows.map(r=>r.owner),['self']);
+assert.deepEqual(scoped.custody.wallets,[{holder:'self'}]);
+assert.deepEqual([...scoped.custody.counts,...scoped.custody.records,...scoped.custody.closed],[]);
 const data=ledger({manager:true,entries});
 assert.equal(data.remaining,-11000);
 const en=s=>s;
@@ -348,13 +355,13 @@ try {
   // Role-specific V3 controls, modal payloads and exported transfer values.
   await page.evaluate(()=>{
     window.mockCash=(role,lang='en')=>{
-      const manager=role!=='recipient',mine='self';
+      const manager=role==='management',mine='self';
       const wallet={holder:mine,code:9001,received:10000,distributed:6000,reserved:0,spent:0,available:4000};
       const reserve={holder:null,received:10000,distributed:10000,reserved:0,spent:0,available:0};
       const target=(code,flow)=>({person:'Example Employee',account:'id'+code,code,flow});
-      const record={id:'test',sender:'other',recipient:mine,fromCode:9010,toCode:9001,flow:'issue',amount:1000,day:'2026-12-02',status:'pending'};
+      const record={id:'test',fromName:'Pending Manager',sender:'other',recipient:mine,fromCode:9010,toCode:9001,flow:'issue',amount:1000,day:'2026-12-02',status:'pending'};
       const custody={role,week:'2026-11-29',end:'2026-12-05',due:true,version:12,blocked:0,linked:[],frozen:[],
-        records:[record],counts:[{holder:mine,confirmed:true,balance:4000,code:9001,counted:4000}],closed:[],
+        records:role==='custodian'?[record,{...record,id:'old',fromName:'Confirmed Manager',sender:'former',fromCode:9011,status:'accepted'}]:[record],counts:[{holder:mine,confirmed:true,balance:4000,code:9001,counted:4000}],closed:[],
         targets:role==='management'?[target(9002,'issue')]:role==='custodian'?[target(9003,'allocate'),target(9004,'allocate'),target(9005,'allocate'),target(9010,'deposit')]:[target(9001,'return')],
         wallets:manager?[reserve,wallet]:[wallet]};
       document.documentElement.dir=lang==='ar'?'rtl':'ltr';
@@ -388,6 +395,12 @@ try {
   await wait('.ec-targets');
   assert.equal(await page.$$eval('.ec-targets button.ex-blue',nodes=>nodes.length),3);
   assert.equal(await page.$('.ec-week button.ex-blue'),null);
+  assert.deepEqual(await page.$$eval('.ec-stats span',items=>items.map(i=>i.innerText)),['Received','Handed out','Remaining']);
+  assert.equal(await page.$('.ex-balance, .ex-team'),null);
+  assert.equal(await page.$$eval('.ec-week button',items=>items.length),1);
+  assert.match(await page.$eval('.ec-request',n=>n.innerText),/Pending Manager/);
+  assert.equal(await page.$eval('.ec-issuers bdi',n=>n.textContent),'Confirmed Manager · MQ-9011');
+  assert.equal(await page.$$eval('.ec-issuers bdi',items=>items.length),1);
   if(process.env.EXPENSE_QA) await page.screenshot({path:process.env.EXPENSE_QA+'-custody.png'});
   await page.click('.ec-targets button');
   await page.type('.ec-form [name=amount]','500');
