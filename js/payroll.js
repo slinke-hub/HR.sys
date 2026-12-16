@@ -4,6 +4,8 @@ const payroll = (() => {
     const $ = id => document.getElementById(id);
     const safe = value => escapeHTML(String(value ?? '—'));
     const validMonth = value => /^[1-9]\d{3}-(0[1-9]|1[0-2])$/.test(value);
+    const sheet = window.PayrollSheet;
+    const modern = row => !!sheet && row?.days != null;
     const labels = () => ({
         base_salary: L('Base salary','الراتب الأساسي'),
         housing_allowance: L('Housing','بدل السكن'),
@@ -43,9 +45,10 @@ const payroll = (() => {
         return total/100;
     };
     const earnings = ['base_salary','housing_allowance','transportation_allowance','other_allowances','commission','overtime_pay'];
-    const gross = row => sum(earnings.map(key=>row[key]));
-    const mismatch = r => gross(r) == null || cents(r.deductions) == null || cents(r.net_pay) == null ||
-        Math.round(gross(r)*100) - cents(r.deductions) !== cents(r.net_pay);
+    const gross = row => modern(row)?sum([row.actual_salary,row.bonus]):sum(earnings.map(key=>row[key]));
+    const withheld = row => modern(row)?sum([row.loan_deduction,row.deductions,row.modad]):row.deductions;
+    const mismatch = r => gross(r) == null || cents(withheld(r)) == null || cents(r.net_pay) == null ||
+        Math.round(gross(r)*100) - cents(withheld(r)) !== cents(r.net_pay);
     const displayMonth = month => validMonth(month) ? new Date(month+'-01T12:00Z')
         .toLocaleDateString(L('en-GB','ar-SA-u-ca-gregory'),{month:'long',year:'numeric'}) : '—';
     let session;
@@ -126,7 +129,7 @@ const payroll = (() => {
     const currentRows = s => s.draft || s.rows;
     function filtered(s) {
         const term = $('prFind')?.value?.trim().toLocaleLowerCase() || '';
-        return currentRows(s).filter(r => [r.employee_name,r.month_year,displayMonth(r.month_year),s.manager?r.employee_id:'']
+        return currentRows(s).filter(r => [r.employee_name,r.employee_code,r.payroll_name_ar,r.month_year,displayMonth(r.month_year),s.manager?r.employee_id:'']
             .some(v=>String(v||'').toLocaleLowerCase().includes(term)));
     }
     function register(s) {
@@ -136,35 +139,56 @@ const payroll = (() => {
                 placeholder="${s.manager?L('Search employees','بحث بالاسم'):L('Search months','بحث بالشهر')}"
                 aria-label="${L('Search payslips','البحث في القسائم')}">
             ${s.manager && !review?`${button('report()',L('Export report','تصدير التقرير'))}
+                ${s.rows.some(modern)&&s.rows.some(r=>!modern(r))?button('report(true)',L('Export earlier format','تصدير الصيغة السابقة')):''}
                 ${button('template()',L('Get template','تحميل النموذج'))}
                 <input type="file" id="prFile" hidden accept=".xlsx" onchange="payroll.upload(this)">
                 ${button('choose()',L('Review Excel file','مراجعة ملف إكسل'),true)}`:''}</div>
             ${s.manager && !review && !s.rows.length?note(instructions()):''}
             ${s.duplicates && !review?note(L('Multiple payslips found for the same employee and month. Totals include every slip.','توجد عدة قسائم لنفس الموظف والشهر. تشمل الإجماليات جميع القسائم.'),true):''}
             ${review?`<div class="pr-review"><strong>${L('Review before release','مراجعة قبل الإصدار')} · ${displayMonth(s.month)}</strong>
-                <p>${L('Verify all amounts and overtime against approved records. Release makes the entire batch visible to employees immediately.','راجع المبالغ والساعات مع السجلات المعتمدة. تظهر الدفعة كاملة للموظفين فور إصدارها.')}</p>
+                <p>${modern(s.draft[0])?L('Verify all days, loans, Modad and net amounts. Release makes this batch visible to employees.','راجع الأيام والسلف ومُدد وصافي الرواتب. تظهر القسائم للموظفين بعد الإصدار.'):L('Verify all amounts and overtime against approved records. Release makes the entire batch visible to employees immediately.','راجع المبالغ والساعات مع السجلات المعتمدة. تظهر الدفعة كاملة للموظفين فور إصدارها.')}</p>
                 <label><input id="prApprove" type="checkbox" onchange="document.getElementById('prRelease').disabled=!this.checked">
-                <span>${L('I verified the full batch','راجعت جميع القسائم')} (${s.draft.length}) · ${labels().net_pay} <bdi>${fmt(sum(s.draft.map(r=>r.net_pay)))} SAR</bdi></span></label>
+                <span>${L('I verified the full batch','راجعت جميع القسائم')} (${s.draft.length}) · ${modern(s.draft[0])?L('Net Salary','صافي الراتب'):labels().net_pay} <bdi>${fmt(sum(s.draft.map(r=>r.net_pay)))} SAR</bdi></span></label>
                 <div class="pr-tools">${button('cancel()',L('Discard batch','إلغاء الدفعة'))}
                 <button class="pr-btn pr-primary" id="prRelease" disabled onclick="payroll.release()">${L('Release all','إصدار الكل')}</button></div></div>`:''}
             <div id="prFeedback" aria-live="polite"></div><div id="prResults">${results(s,currentRows(s))}</div></div>`;
+    }
+    function fieldValue(r,key) {
+        const value=sheet.display(r,key,currentLang==='ar');
+        if(['employee_code','employee_name','payment_method','payroll_note','days'].includes(key)) return safe(value||value===0?value:'—');
+        return fmt(value);
+    }
+    function salaryGrid(rows,indices) {
+        const titles=sheet.headings(currentLang==='ar');
+        const headers=titles.map(label=>`<th scope="col">${label}</th>`).join('');
+        const cells=[...rows].sort(sheet.order).map(r=>`<tr>${sheet.columns.map(([key],i)=>{
+            const value=fieldValue(r,key);
+            const content=i===1?button('open('+indices.get(r)+')',value):value;
+            const tone=i===13?r.payment_method:key;
+            return `<td data-field="${safe(tone)}" data-label="${titles[i]}"><bdi>${content}</bdi></td>`;
+        }).join('')}</tr>`).join('');
+        return `<div class="pr-grid-wrap" tabindex="0" role="region" aria-label="${L('Monthly payroll','مسير الرواتب الشهري')}">
+            <table class="pr-sheet"><thead><tr>${headers}</tr></thead><tbody>${cells}</tbody></table></div>`;
     }
     function results(s,rows) {
         if (!rows.length) return note(currentRows(s).length?L('No matching payslips','لا توجد قسائم مطابقة'):
             L('No payslips released yet','لم تصدر قسائم بعد'));
         const fields = labels();
         const values = [[L('Payslips','القسائم'),rows.length],[grossLabel(),fmt(sum(rows.map(gross)))],
-            [fields.deductions,fmt(sum(rows.map(r=>r.deductions)))],[fields.net_pay,fmt(sum(rows.map(r=>r.net_pay)))]];
+            [rows.some(modern)?L('Total withheld','إجمالي الاستقطاعات'):fields.deductions,fmt(sum(rows.map(withheld)))],
+            [rows.some(modern)?L('Net Salary','صافي الراتب'):fields.net_pay,fmt(sum(rows.map(r=>r.net_pay)))]];
         const indices = new Map(currentRows(s).map((r,i)=>[r,i]));
+        const grid=s.manager?rows.filter(modern):[];
+        const compact=s.manager?rows.filter(r=>!modern(r)):rows;
         const headers = [s.manager?nameLabel():periodLabel(),grossLabel(),fields.deductions,fields.net_pay,L('Details','التفاصيل')];
         const warning = rows.some(mismatch) ? note(L('Some breakdowns are incomplete or do not balance. Check marked slips.','بعض القسائم غير مكتملة أو غير متوازنة. راجع القسائم المحددة.'),true) : '';
         return `${s.manager?`<div class="pr-totals">${values.map(([k,v])=>`<div>${k}<b dir="ltr">${v}</b></div>`).join('')}</div>`:''}
-            ${warning}${table(headers,rows.map(r=>[
+            ${warning}${grid.length?salaryGrid(grid,indices):''}${compact.length?table(headers,compact.map(r=>[
                 `<strong>${s.manager?safe(r.employee_name):displayMonth(r.month_year)}</strong>${mismatch(r)?` <small>${L('Check','مراجعة')}</small>`:''}`,
-                fmt(gross(r)),fmt(cents(r.deductions)==null?null:r.deductions),
+                fmt(gross(r)),fmt(cents(withheld(r))==null?null:withheld(r)),
                 `<strong>${fmt(cents(r.net_pay)==null?null:r.net_pay)}</strong>`,
                 button(`open(${indices.get(r)})`,L('View slip','عرض القسيمة'))
-            ]))}`;
+            ])):''}`;
     }
     function table(headers,rows) {
         if (!rows.length) return note(L('No records','لا توجد سجلات'));
@@ -185,10 +209,11 @@ const payroll = (() => {
         const line = (label,value) => `<div><dt>${label}</dt><dd dir="ltr">${fmt(value)}</dd></div>`;
         const item = key => line(fields[key],cents(row[key])==null?null:row[key]);
         dialog.innerHTML = `<div class="pr-head"><h2 id="prSlipTitle">${s.draft?L('Draft','مسودة'):L('Payslip','قسيمة الراتب')}</h2>
-            <bdi>${displayMonth(row.month_year)}</bdi></div><p><strong>${safe(row.employee_name)}</strong> · SAR</p>
-            ${s.manager?`<small>${L('Employee ID','معرف الموظف')} · <bdi>${safe(row.employee_id)}</bdi></small>`:''}
-            <dl>${earnings.map(item).join('')}${line(hoursLabel(),cents(row.overtime_hours)==null?null:row.overtime_hours)}
-            ${line(grossLabel(),gross(row))}${item('deductions')}${item('net_pay')}</dl>
+            <bdi>${displayMonth(row.month_year)}</bdi></div><p><strong>${modern(row)?fieldValue(row,'employee_name'):safe(row.employee_name)}</strong> · SAR</p>
+            ${s.manager?`<small>${L('Employee ID','معرف الموظف')} · <bdi>${safe(row.employee_code||row.employee_id)}</bdi></small>`:''}
+            <dl>${modern(row)?[2,3,4,5,6,7,8,9,10,11,13,14,12].map(i=>
+                `<div><dt>${sheet.headings(currentLang==='ar')[i]}</dt><dd><bdi>${fieldValue(row,sheet.columns[i][0])}</bdi></dd></div>`).join(''):`${earnings.map(item).join('')}${line(hoursLabel(),cents(row.overtime_hours)==null?null:row.overtime_hours)}
+            ${line(grossLabel(),gross(row))}${item('deductions')}${item('net_pay')}`}</dl>
             ${mismatch(row)?note(L('Incomplete or inconsistent breakdown. Contact payroll.','تفاصيل غير مكتملة أو مبالغ غير متطابقة. تواصل مع مسؤول الرواتب.'),true):''}
             <div class="pr-tools">${button('close()',L('Close','إغلاق'))}
             ${s.draft?'':button('print()',L('Print / Save PDF','طباعة / حفظ PDF'),true)}</div>`;
@@ -203,11 +228,13 @@ const payroll = (() => {
         XLSX.utils.book_append_sheet(book,sheet,'Payroll');
         XLSX.writeFile(book,`SYS-HR-${name}-${session.month}.xlsx`);
     }
-    function report() {
+    function report(legacy=false) {
         if (!valid(session,true) || session.draft || session.busy) return;
-        const rows = filtered(session);
+        const hasSheet=session.rows.some(modern);
+        const rows = filtered(session).filter(r=>!hasSheet || modern(r)!==legacy);
         if (!rows.length) return showToast(L('No payslips to export','لا توجد قسائم للتصدير'),'info');
         const fields = labels();
+        if (hasSheet && !legacy) return sheet.download(rows,session.month);
         writeBook(rows.map(r=>({
             [nameLabel()]:String(r.employee_name || ''), [L('Employee ID','معرف الموظف')]:r.employee_id, [periodLabel()]:r.month_year,
             [hoursLabel()]:r.overtime_hours,
@@ -223,7 +250,7 @@ const payroll = (() => {
         other_allowances:'Other Allowances', commission:'Commission', overtime_hours:'Recorded OT Hours',
         overtime_pay:'Overtime Pay', deductions:'Deductions'
     };
-    const instructions = () => L('Use the current template. Enter all SAR amounts including zeros. Keep IDs, names, months and recorded hours unchanged. Use values only, up to 1,000 rows.',
+    const instructions = () => sheet?sheet.instructions():L('Use the current template. Enter all SAR amounts including zeros. Keep IDs, names, months and recorded hours unchanged. Use values only, up to 1,000 rows.',
         'استخدم النموذج الحالي وأدخل جميع المبالغ بالريال بما فيها الأصفار. لا تعدل الأرقام التعريفية والأسماء والشهر والساعات المسجلة. استخدم قيماً فقط بحد أقصى ١٠٠٠ صف.');
     function parseBook(buffer,inputs,month) {
         const book = XLSX.read(buffer,{type:'array',cellFormula:true,cellDates:true});
@@ -278,6 +305,13 @@ const payroll = (() => {
             if (!inputs.length) return feedback(L('No active employees were returned. No sample payroll rows were added.',
                 'لم يتم العثور على موظفين نشطين. لم تتم إضافة بيانات تجريبية.'));
             if (!file) {
+                if (sheet) {
+                    const available=inputs.filter(r=>!r.released&&!r.future_release);
+                    if(!available.length) return feedback(L('No eligible employees for this month','لا يوجد موظفون مؤهلون لهذا الشهر'));
+                    if(available.some(r=>!r.employee_code)) return feedback(L('Check employee numbers and payroll setup','تحقق من أرقام الموظفين وإعداد الرواتب'),true);
+                    sheet.download(available,s.month,true);
+                    return feedback(instructions());
+                }
                 const data = inputs.filter(r=>!r.released).map(r=>Object.fromEntries(Object.entries(columns)
                     .map(([key,label])=>[label,key==='month_year'?s.month:r[key]??''])));
                 if (!data.length) return feedback(L('All payslips already released','صدرت جميع القسائم بالفعل'));
@@ -288,7 +322,7 @@ const payroll = (() => {
                 if (!/\.xlsx$/i.test(file.name) || file.size>2*1024*1024) throw new Error();
                 const buffer = await file.arrayBuffer();
                 if (!valid(s,true)) return;
-                s.draft = parseBook(buffer,inputs,s.month);
+                s.draft = (sheet?sheet.parse:parseBook)(buffer,inputs,s.month);
                 $('prBody').innerHTML = register(s);
             }
         } catch (error) {

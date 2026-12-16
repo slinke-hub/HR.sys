@@ -1,0 +1,105 @@
+// Run after the Vercel build. Keep all test data, including releases, in memory.
+const assert=require('node:assert/strict');
+const path=require('node:path');
+const fs=require('node:fs');
+const puppeteer=require('puppeteer');
+const {loadShell,root}=require('./web-shell-fixture.cjs');
+(async()=>{
+    const browser=await puppeteer.launch({headless:true});
+    try {
+        const page=await browser.newPage();
+        const errors=[];
+        page.on('pageerror',e=>errors.push(e.message));
+        await loadShell(page,path.join(root,'www-vercel'));
+        for (const ar of [false,true]) {
+            await page.setViewport({width:1480,height:890});
+            const result=await page.evaluate(async ar=>{
+                currentUser={id:'manager'};
+                currentUserRole='ADMIN';
+                currentUserProfile={id:'manager',role:'ADMIN',emp_index:1,full_name:'Payroll Test'};
+                currentLang=window.currentLang=ar?'ar':'en';
+                document.documentElement.dir=ar?'rtl':'ltr';
+                document.documentElement.lang=currentLang;
+                document.documentElement.dataset.theme=ar?'dark':'light';
+                document.getElementById("toast-container")?.replaceChildren();
+                document.body.classList.remove('login-screen');
+                window.appUserPermissions=['dashboard','payroll'];
+                window.appUserDisabledFeatures=[];
+                const month=getRiyadhDateISO().slice(0,7);
+                const people=[{employee_id:'first',employee_code:'MQ-901',employee_name:'Demo One',payroll_name_ar:'موظف تجريبي',base_salary:3000,previous_loan:1565},
+                    {employee_id:'second',employee_code:'MQ-902',employee_name:'Demo Two',payroll_name_ar:'موظف آخر',base_salary:7000.01,previous_loan:null}];
+                window.slips=[];
+                Object.assign(db,{fetchReleasedPayslips:async()=>slips,fetchPayrollInputs:async()=>people,
+                    releaseReviewedPayslips:async(m,rows)=>{slips.push(...rows);return true;}});
+                await renderView('payroll',true);
+                const click=HTMLAnchorElement.prototype.click;
+                const create=URL.createObjectURL;
+                let url,blob;
+                URL.createObjectURL=file=>{blob=file;return create.call(URL,file);};
+                HTMLAnchorElement.prototype.click=function(){url=this.href;};
+                try {await payroll.template();} finally {HTMLAnchorElement.prototype.click=click;URL.createObjectURL=create;}
+                if(!url||!blob) throw Error(document.getElementById('prFeedback')?.innerText||'No payroll template');
+                const bytes=await blob.arrayBuffer();
+                const book=XLSX.read(bytes,{type:'array',cellStyles:true}),sheet=book.Sheets[book.SheetNames[0]];
+                const parse=(bytes,m=month)=>PayrollSheet.parse(bytes,people,m);
+                const fresh=parse(bytes);
+                const change=(key,value)=>sheet[key]={t:typeof value==='string'?'s':'n',v:value};
+                change('G2',500);change('H2',700);change('J2',200);change('K2',100);change('L2',400);
+                change('N2',ar?'كاش':'Cash');change('O2',ar?'مكافأة أداء':'Performance bonus');change('C3',15);change('L3',3500.01);
+                const pack=()=>XLSX.write(book,{type:'array',bookType:'xlsx'});
+                const updated=pack();
+                const report=PayrollSheet.workbook(parse(updated),month,ar,false);
+                const reportSheet=XLSX.read(report,{type:'array',cellStyles:true}).Sheets['Payroll '+month];
+                if(reportSheet.M2.v!==2000||reportSheet.I2.v!==1365||reportSheet.N2.s.fgColor.rgb!=='DEEDC8'||reportSheet.E2.f)
+                    throw Error('Unexpected released report');
+                const zip=XLSX.CFB.read(new Uint8Array(bytes),{type:'array'});
+                const xml=new TextDecoder().decode(XLSX.CFB.find(zip,'/xl/worksheets/sheet1.xml').content);
+                if(!xml.includes('conditionalFormatting')||!xml.includes('sqref="N2:N3"')||!xml.includes('state="frozen"')||ar!==xml.includes('rightToLeft="1"')) throw Error('Workbook layout');
+                if(!xml.includes('r="O3"')) throw Error('Missing note border');
+                const denied=[];
+                for(const [addr,value] of [['F2',0],['C3',32],['H2',2500],['N2','unknown'],['A3','MQ-901'],['E2',1],['M2',{t:'n',v:1,f:'1+1'}]]){
+                    const save=sheet[addr];
+                    if(typeof value==='object')sheet[addr]=value;else change(addr,value);
+                    try{parse(pack());}catch{denied.push(addr);}
+                    sheet[addr]=save;
+                }
+                try{parse(updated,'2001-01');}catch{denied.push('period');}
+                const file=new File([updated],'Payroll.xlsx');
+                await payroll.upload({files:[file]});
+                const rows=parse(updated);
+                return {fresh:fresh[0].actual_salary,denied,ref:sheet['!ref'],days:sheet.C2.v,formulas:[sheet.E2.f,sheet.I2.f,sheet.M2.f],
+                    headers:[...document.querySelectorAll('.pr-sheet th')].map(th=>th.innerText),
+                    rows:rows.map(r=>[r.actual_salary,r.remaining_loan,r.net_pay,r.payment_method]),
+                    feedback:document.querySelector('#prFeedback')?.innerText,fill:sheet.A1.s.fgColor?.rgb};
+            },ar);
+            assert.equal(result.ref,'A1:O3');
+            assert.equal(result.fresh,3000);
+            assert.equal(result.days,30);
+            assert.ok(result.formulas.every(Boolean));
+            assert.equal(result.fill,'627FB2');
+            assert.deepEqual(result.denied,['F2','C3','H2','N2','A3','E2','M2','period']);
+            assert.deepEqual(result.rows,[[3000,1365,2000,'Cash'],[3500.01,0,0,'-']]);
+            assert.equal(result.headers.length,15,result.feedback);
+            assert.equal(result.headers[12],ar?'صافي الراتب':'Net Salary');
+            assert.equal(await page.$('.pr-sheet img'),null);
+            assert.deepEqual(await page.evaluate(()=>['.pr-sheet th','[data-field=days] bdi','[data-field=base_salary] bdi'].map(s=>getComputedStyle(document.querySelector(s)).color)),
+                ['rgb(255, 255, 255)','rgb(27, 64, 112)','rgb(32, 67, 34)']);
+            if(process.env.PAYROLL_SCREENSHOTS) await page.$eval('#payrollWorkspace',n=>n.scrollIntoView());
+            if(process.env.PAYROLL_SCREENSHOTS) await (await page.$('#payrollWorkspace')).screenshot({path:path.join(process.env.PAYROLL_SCREENSHOTS,ar?'pay-ar.png':'pay-en.png')});
+            await page.evaluate(()=>{document.querySelector('#prApprove').click();return payroll.release();});
+            assert.equal(await page.evaluate(()=>slips.length),2);
+            await page.evaluate(async()=>{slips[0].payroll_note='<img src=x>'; await payroll.refresh();});
+            await page.click('.pr-sheet button');
+            assert.match(await page.$eval('#payrollSlip',el=>el.innerText),/1,365.00/);
+            assert.equal(await page.$('#payrollSlip img'),null);
+            await page.evaluate(()=>payroll.close());
+            for (const width of [320,390,768,1360]) {
+                await page.setViewport({width,height:810});
+                assert.ok(await page.$eval('#payrollWorkspace',el=>el.scrollWidth<=el.clientWidth+1),String(width));
+            }
+            await page.evaluate(()=>{clearSessionViewState();});
+        }
+        assert.deepEqual(errors,[]);
+        console.log('PASS bilingual web payroll, styled workbook roundtrip, formulas, validation, release, payslip and mobile layouts');
+    } finally {await browser.close();}
+})().catch(e=>{console.error(e);process.exitCode=1;});

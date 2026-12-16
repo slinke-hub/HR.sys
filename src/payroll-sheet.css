@@ -1,0 +1,38 @@
+
+/* Monthly payroll register. Keep the employee visible while scrolling across amounts. */
+.pr-grid-wrap {max-width:100%;overflow:auto;border:1px solid var(--border-default);border-radius:.8rem;max-height:66vh}
+.pr-sheet {border-spacing:0;width:100%;font-size:.86rem;font-variant-numeric:tabular-nums}
+.pr-sheet :is(th,td) {padding:.72rem .42rem;text-align:center;border-inline-end:1px solid var(--border-default);border-bottom:1px solid var(--border-default);min-width:5.15rem}
+.pr-sheet th {position:sticky;top:0;background:#4b6899;color:white;z-index:2}
+.pr-sheet td {background:var(--bg-surface);white-space:nowrap}
+.pr-sheet td:last-child {white-space:pre-wrap;min-width:8rem;max-width:23rem}
+.pr-sheet td[data-field=days] {background:#dce7ff;color:#22437e;font-weight:bold}
+.pr-sheet td[data-field=base_salary],.pr-sheet td[data-field=Cash] {background:#deedc8;color:#24462b;font-weight:bold}
+.pr-sheet td[data-field=Modad] {background:#cbe1f5;color:#21467e}
+.pr-sheet td[data-field=Transfer] {background:#cedce2;color:#294951}
+.pr-sheet td[data-field=net_pay] {font-weight:750;color:var(--brand-primary)}
+.pr-sheet .pr-btn {color:var(--brand-primary);border:0;padding:0;min-height:2rem;text-align:start}
+.pr-sheet .pr-btn:hover {text-decoration:underline}
+#payrollSlip dd {min-width:0;white-space:pre-wrap}
+@container (min-width:741px) {
+ .pr-sheet :is(td,th):nth-child(2) {position:sticky;inset-inline-start:0;min-width:8rem;text-align:start;white-space:normal;box-shadow:0 0 6px #182e5020}
+ .pr-sheet th:nth-child(2) {z-index:3}
+}
+@container (max-width:740px) {
+ .pr-grid-wrap {max-height:none;border:none}
+ .pr-sheet,.pr-sheet tbody {display:block}
+ .pr-sheet thead {position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
+ .pr-sheet tr {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,9rem),1fr));margin-bottom:.8rem;border:1px solid var(--border-default);border-radius:.8rem;overflow:hidden}
+ .pr-sheet tr td,.pr-sheet tr td:last-child {min-width:0;max-width:none;text-align:start;white-space:normal}
+ .pr-sheet td::before {content:attr(data-label);display:block;font-size:.78rem;opacity:.85;margin-bottom:.25rem}
+ .pr-sheet tr td:last-child {grid-column:1/-1}
+}
+
+#payrollWorkspace .pr-sheet th {color:#fff!important;-webkit-text-fill-color:currentColor}
+#payrollWorkspace .pr-sheet td:is([data-field=days],[data-field=Modad],[data-field=Transfer]) bdi {color:#1b4070!important;-webkit-text-fill-color:currentColor}
+#payrollWorkspace .pr-sheet td:is([data-field=base_salary],[data-field=Cash]) bdi {color:#204322!important;-webkit-text-fill-color:currentColor}
+@container (min-width:1200px) {
+ .pr-sheet {font-size:clamp(.76rem, .95cqi, .9rem)}
+ .pr-sheet :is(td,th) {min-width:0}
+ .pr-sheet th {overflow-wrap:normal}
+}

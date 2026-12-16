@@ -1,18 +1,25 @@
-# Payroll review and release
+# Monthly payroll register
 
-## Operating the register
+The web register uses the 15 columns in the payroll template. The workbook includes employee numbers and names. Payroll records are associated with the internal employee ID, so equal names do not combine loan balances.
 
-Select a month in Payroll. Export report downloads the filtered released rows in SAR. A dash means the corresponding breakdown was unavailable. Older releases retain their stored net values. The register flags incomplete breakdowns and duplicate employee months.
+## Prepare and review a month
 
-1. Download the current template for the chosen month. It lists active employees without releases. Check base salaries against the applicable contracts.
-2. Keep the headers, employee IDs, names, month and recorded hours unchanged. Remove employees outside this batch. Split large rosters into separate workbooks of up to 1,000 employees each.
-3. Fill every monetary cell, including explicit zeros. Use numeric values with up to two decimal places. Enter approved commission, overtime pay, allowances and total deductions manually. Sales, loans, absence records and estimates do not automatically alter pay.
-4. Review one XLSX worksheet at a time, up to 2 MB. Inspect each draft and verify the full batch count and net total. Searching narrows the display. Release always covers the entire batch.
-5. Confirm only after checking all employees. Release makes payslips visible immediately. If confirmation fails, check the refreshed register before trying again. The app has no edit or reversal action for released slips.
+1. Choose the month in Payroll and select **Get template**. The worksheet tab identifies the month. The language of the page determines the header language and worksheet direction.
+2. Check employee numbers, names, monthly Basic Salary and Days. Days defaults to 30. Enter the opening loan when an employee first joins the monthly register. Leave unused adjustment cells blank or enter zero. Record new lending and repayment separately. Modad is the amount already paid through that channel. Choosing a payment method alone does not change the amount.
+3. Leave the three calculated columns intact. The template calculates Actual Salary as Basic Salary × Days ÷ 30, rounded to the nearest halala. Remaining Loan equals Previous Loan + New Loan − Loan Deduction. Net Salary equals Actual Salary − Loan Deduction + Bonus − Deduction − Modad.
+4. Keep the worksheet tab, headers and employee details unchanged. Remove employees outside the batch. Select **Review Excel file**. The app accepts one XLSX worksheet up to 2 MB and 1,000 employees. The register recalculates monetary results independently of cached Excel values. Resolve any invalid row and upload again.
+5. Review all employees before releasing the batch. Select a name to inspect the slip. Search filters the view only. Release publishes every reviewed slip immediately, including the note. No bank payments are initiated. Released slips cannot be edited in this workflow.
+6. Use **Export report** for filtered monthly register data. If earlier and current formats coexist, **Export earlier format** downloads the historical rows separately.
 
-Recorded overtime sums closed shifts on their original attendance dates. An incomplete or automatically closed shift makes that employee’s hours unavailable for the month. Positive overtime pay requires recorded hours above zero and an enabled setting. The service validates hours again when releasing. No rate is assumed.
+Previous Loan carries forward the last released Remaining Loan for each employee. A month without a release leaves that balance unchanged. Earlier releases without loan fields remain historical and do not establish an opening amount. To protect later balances, the app excludes employees who already have a later monthly release. A stale workbook must be regenerated if a new balance was released meanwhile. The separate employee loan request records are unchanged and do not automatically add amounts to payroll.
 
-## Deployment
+## Deployment and verification
+
+Apply the monthly payroll migration after the reviewed payroll migration. The release function checks the existing payroll manager permission and rechecks amounts, roster and loan balances inside the transaction. Release requires an up-to-date web template. Earlier released slips retain the previous breakdown. The Vercel build includes the workbook module and register styles.
+
+Use the disposable local payroll fixture with tests/payroll-sheet.local.sql for local database testing. On HR.sys Security Staging only, tests/payroll-sheet.staging.sql exercises synthetic releases and rolls them back. Run node tests/payroll-data.test.cjs, node tests/payroll-interaction.test.cjs and node tests/payroll-sheet.test.cjs after the Vercel build. The interaction fixtures use synthetic records only.
+
+## Original reviewed payroll deployment reference
 
 Apply the [reviewed payroll migration](../supabase/migrations/20261214150000_reviewed_payroll.sql) to a staging copy before deploying the corresponding web bundle. It depends on the existing released payslip, attendance, payroll settings, profile, role and user permission tables. It revokes direct writes to released payslips. Older clients cannot release through direct inserts after migration. Without the migration, existing reads depend on the old policies and the template and release actions are unavailable.
 
