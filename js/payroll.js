@@ -142,7 +142,7 @@ const payroll = (() => {
                 ${s.rows.some(modern)&&s.rows.some(r=>!modern(r))?button('report(true)',L('Export earlier format','تصدير الصيغة السابقة')):''}
                 ${button('template()',L('Get template','تحميل النموذج'))}
                 <input type="file" id="prFile" hidden accept=".xlsx" onchange="payroll.upload(this)">
-                ${button('choose()',L('Review Excel file','مراجعة ملف إكسل'),!sheet)}
+                ${button('choose()',sheet?L('Import Excel','استيراد إكسل'):L('Review Excel file','مراجعة ملف إكسل'),!sheet)}
                 ${sheet?button('editPayroll()',L('Enter payroll','إدخال الرواتب'),true):''}`:''}</div>
             ${s.manager && !review && !s.rows.length?note(sheet?L('Choose Enter payroll to start or resume your private draft. You can also use Excel.',
                 'اختر إدخال الرواتب لبدء مسودتك الخاصة أو متابعتها. يمكنك أيضاً استخدام إكسل.'):instructions()):''}
@@ -332,15 +332,13 @@ const payroll = (() => {
         };
         const ui=window.PayrollEditor.mount($('prBody'),editor,actions);
         lock(s,false);
+        return ui;
     }
     async function editPayroll() {
         const s=session;
         if(!sheet||!valid(s,true)||s.busy||s.tab!=='dashboard'||!s.rows)return;
         if(s.editor){
-            if(s.draft) {
-                s.editor.query='';
-                s.editor.active=Math.max(0,s.editor.rows.findIndex(r=>r.fields.selected));
-            }
+            if(s.draft)s.editor.query='';
             showEditor(s);
             return;
         }
@@ -370,9 +368,47 @@ const payroll = (() => {
         document.querySelectorAll('.pr-tabs button').forEach(b=>b.disabled=busy || !!s.draft || !!s.editor);
         $('prBody').inert = busy;
     }
+    async function importExcel(s,file) {
+        const feedback=(msg,error=false)=>{
+            if(s.editor) {
+                const el=$('peNotice');
+                el.hidden=false;
+                el.className=error?'pr-note pr-error':'pr-note';
+                el.textContent=msg;
+            } else $('prFeedback').innerHTML=note(safe(msg),error);
+        };
+        lock(s,true);
+        let reading=false;
+        try {
+            let editor=s.editor;
+            if(!editor) {
+                const [roster,saved]=await Promise.all([db.fetchPayrollInputs(s.month),db.payrollDraft(s.month,'load')]);
+                if(!valid(s,true))return;
+                editor=window.PayrollEditor.create(roster,saved,s.month);
+            }
+            reading=true;
+            if(!/\.xlsx$/i.test(file.name)||file.size>2*1024*1024)throw Error();
+            const bytes=await file.arrayBuffer();
+            if(!valid(s,true))return;
+            const imported=sheet.parse(bytes,editor.rows.map(r=>r.emp),s.month);
+            const merged=window.PayrollEditor.merge(editor,imported);
+            if(!merged)return;
+            s.editor=merged;
+            const ui=showEditor(s);
+            ui.message(L('Imported and selected '+imported.rows.length+' rows. Totals recalculated. Save your draft to keep the changes.',
+                'تم استيراد وتحديد '+imported.rows.length+' صف وإعادة حساب الإجماليات. احفظ المسودة للاحتفاظ بالتغييرات.'));
+        } catch(error) {
+            if(!valid(s,true))return;
+            feedback(!reading?L('Unable to load your private draft.','تعذّر تحميل مسودتك الخاصة.'):
+                error instanceof RangeError?error.message:L('Use a single .xlsx worksheet with the 15 payroll columns (2 MB maximum).',
+                'استخدم ورقة واحدة بصيغة ‎.xlsx وبأعمدة الرواتب الخمسة عشر (٢ م ب كحد أقصى).'),true);
+        } finally {if(valid(s,true))lock(s,false);}
+    }
     async function prepare(file) {
         const s = session;
-        if (!valid(s,true) || s.busy || s.draft || s.editor || !s.rows) return;
+        if (!valid(s,true) || s.busy || s.draft || !s.rows) return;
+        if (file && sheet) return importExcel(s,file);
+        if (s.editor) return;
         lock(s,true);
         const feedback = (msg,error=false)=>{ $('prFeedback').innerHTML = note(safe(msg),error); };
         feedback(L('Checking payroll records…','جارٍ التحقق من بيانات الرواتب…'));
@@ -400,7 +436,7 @@ const payroll = (() => {
                 if (!/\.xlsx$/i.test(file.name) || file.size>2*1024*1024) throw new Error();
                 const buffer = await file.arrayBuffer();
                 if (!valid(s,true)) return;
-                s.draft = (sheet?sheet.parse:parseBook)(buffer,inputs,s.month);
+                s.draft = parseBook(buffer,inputs,s.month);
                 $('prBody').innerHTML = register(s);
             }
         } catch (error) {

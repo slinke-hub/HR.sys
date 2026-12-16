@@ -27,6 +27,8 @@ const {loadShell,root}=require('./web-shell-fixture.cjs');
                 const month=getRiyadhDateISO().slice(0,7);
                 const people=[{employee_id:'first',employee_code:'MQ-901',employee_name:'Demo One',payroll_name_ar:'موظف تجريبي',base_salary:3000,previous_loan:1565},
                     {employee_id:'second',employee_code:'MQ-902',employee_name:'Demo Two',payroll_name_ar:'موظف آخر',base_salary:7000.01,previous_loan:null}];
+                for(let i=0;i<6;i++)people.push({employee_id:'demo'+i,employee_code:'MQ-90'+(i+3),
+                    employee_name:'Sample '+(i+3),payroll_name_ar:'موظف تجريبي '+(i+3),base_salary:2500+i*350,previous_loan:i%2?750:0});
                 window.slips=[];
                 Object.assign(db,{fetchReleasedPayslips:async()=>slips,fetchPayrollInputs:async()=>people,
                     releaseReviewedPayslips:async(m,rows)=>{slips.push(...rows);return true;}});
@@ -45,11 +47,11 @@ const {loadShell,root}=require('./web-shell-fixture.cjs');
                 };
                 await payroll.editPayroll();
             },ar);
-            const edit=async(key,value)=>page.evaluate((k,v)=>{
-                const input=document.querySelector('[data-key="'+k+'"]');
+            const edit=async(key,value,index=0)=>page.evaluate((k,v,i)=>{
+                const input=document.querySelectorAll('[data-key="'+k+'"]')[i];
                 input.value=v;input.dispatchEvent(new Event('input',{bubbles:true}));
-            },key,value);
-            const read=key=>page.$eval('[data-result="'+key+'"]',n=>n.innerText);
+            },key,value,index);
+            const read=(key,index=0)=>page.$eval('[data-index="'+index+'"] [data-result="'+key+'"]',n=>n.innerText);
             assert.ok(await page.$('#peReview'),await page.$eval('#prBody',n=>n.innerText.slice(-360)));
             assert.ok(await page.$eval('#peReview',n=>n.disabled));
             assert.ok(await page.$eval('[data-key="previous_loan"]',n=>n.readOnly));
@@ -66,18 +68,27 @@ const {loadShell,root}=require('./web-shell-fixture.cjs');
             assert.equal(await read('actual_salary'),'3,000.00');
             assert.equal(await read('remaining_loan'),'1,365.00');
             assert.equal(await read('net_pay'),'2,000.00');
-            if(process.env.PAYROLL_SCREENSHOTS) await (await page.$('#payrollWorkspace')).screenshot({path:path.join(process.env.PAYROLL_SCREENSHOTS,ar?'entry-ar.png':'entry-en.png')});
-            await page.click('#peNext');
-            assert.equal(await page.$eval('[data-key="previous_loan"]',n=>n.readOnly),false);
-            await edit('previous_loan','100');
-            await edit('loan_deduction','101');
+            for(const key of ['days','base_salary','payment_method']){
+                const tone=await page.$eval('[data-key="'+key+'"]',n=>[getComputedStyle(n).backgroundColor,getComputedStyle(n.parentElement).backgroundColor]);
+                assert.equal(tone[0],'rgba(0, 0, 0, 0)');
+                assert.equal(tone[1],key==='days'?'rgb(220, 231, 255)':'rgb(222, 237, 200)');
+            }
+            if(process.env.PAYROLL_SCREENSHOTS) await (await page.$('#payrollWorkspace')).screenshot({path:path.join(process.env.PAYROLL_SCREENSHOTS,ar?'table-ar.png':'table-en.png')});
+            assert.equal(await page.$$eval('.pe-sheet thead th',n=>n.length),15);
+            assert.equal(await page.$$eval('#peFields tr',n=>n.length),8);
+            await page.focus('[data-key=days]');
+            await page.keyboard.press('Enter');
+            assert.equal(await page.evaluate(()=>document.activeElement.closest('tr').dataset.index),'1');
+            assert.equal(await page.$eval('[data-index="1"] [data-key="previous_loan"]',n=>n.readOnly),false);
+            await edit('previous_loan','100',1);
+            await edit('loan_deduction','101',1);
             await page.click('#peReview');
             assert.equal(await page.$('#prRelease'),null);
-            assert.ok(await page.$eval('#peError',n=>!n.hidden));
-            await edit('loan_deduction','50');
-            await edit('days','15');
-            assert.equal(await read('net_pay'),'3,450.01');
-            await page.click('#peInclude');
+            assert.ok(await page.$eval('#peNotice',n=>!n.hidden));
+            await edit('loan_deduction','50',1);
+            await edit('days','15',1);
+            assert.equal(await read('net_pay',1),'3,450.01');
+            await page.click('[data-index="1"] input[type=checkbox]');
             await page.click('#peSave');
             assert.equal(await page.evaluate(()=>saved.items.length),2);
             assert.equal(await page.evaluate(()=>slips.length),0);
@@ -87,7 +98,7 @@ const {loadShell,root}=require('./web-shell-fixture.cjs');
             await page.waitForSelector('#peFields');
             assert.equal(await read('net_pay'),'2,000.00');
             await page.type('#peSearch','902');
-            assert.equal(await read('remaining_loan'),'50.00');
+            assert.equal(await read('remaining_loan',1),'50.00');
             await page.click('#peAll');
             assert.equal(await page.$eval('#peTotal',n=>n.innerText),'5,450.01 SAR');
             await page.click('#peAll');

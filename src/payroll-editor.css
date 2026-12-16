@@ -1,43 +1,51 @@
 
-/* Direct payroll entry */
+/* Editable monthly payroll. Keep scrolling inside the sheet, including on phones. */
 #payrollWorkspace .pe-panel h3 {margin:0;font-size:1.08rem;font-weight:700}
-#payrollWorkspace .pe-panel small {font-size:.8rem;color:var(--text-secondary)}
-#payrollWorkspace .pe-work {display:grid;grid-template-columns:minmax(14rem,24%) minmax(0,1fr);gap:clamp(1rem,2cqi,2rem);margin:1.1rem 0}
-#payrollWorkspace .pe-work aside {display:flex;flex-direction:column;min-width:0;gap:.75rem}
-.pe-list {border:1px solid var(--border-default);border-radius:.8rem;max-height:24rem;overflow:auto;overscroll-behavior:contain;flex:1 1 auto}
-.pe-person {display:flex;align-items:center;padding-inline:.7rem;gap:.7rem;border-bottom:1px solid var(--border-default)}
-.pe-person:last-child {border:0}
-.pe-person:has([aria-current=true]) {background:var(--brand-primary-soft);box-shadow:inset 3px 0 var(--brand-primary)}
-[dir=rtl] .pe-person:has([aria-current=true]) {box-shadow:inset -3px 0 var(--brand-primary)}
-.pe-person button {display:grid;flex:1;min-width:0;gap:.2rem;text-align:start;font:inherit;background:transparent;border:0;color:inherit;cursor:pointer;padding:.7rem 0;overflow-wrap:anywhere}
-.pe-check {display:flex;gap:.45rem;align-items:center;font-size:.84rem;cursor:pointer}
-#payrollWorkspace .pe-work input[type=checkbox] {accent-color:var(--brand-primary);flex:none;cursor:pointer;margin:0}
-.pe-grid,.pe-results {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:1rem}
-.pe-results {margin-block:1.1rem}
-.pe-total,.pe-results>div {display:grid;gap:.2rem;background:var(--bg-subtle);padding:.9rem;border-radius:.8rem;font-size:.84rem;color:var(--text-secondary);font-variant-numeric:tabular-nums}
-.pe-results strong,.pe-total strong {font-size:clamp(1rem,1.8cqi,1.5rem);color:var(--text-primary)}
-.pe-total,.pe-results>div:last-child {background:var(--brand-primary-soft)}
-.pe-total strong,.pe-results>div:last-child strong {color:var(--brand-primary)}
-#payrollWorkspace .pe-invalid small {color:var(--danger)}
-.pe-grid label {display:flex;flex-direction:column;justify-content:end;gap:.32rem;min-width:0;font-size:.84rem;font-weight:600}
-#payrollWorkspace .pe-grid :is(input,select) {width:100%;font-size:.95rem;font-weight:500;font-variant-numeric:tabular-nums}
-#payrollWorkspace .pe-grid input[readonly] {background:var(--bg-subtle);color:var(--text-secondary)}
-.pe-grid label:last-child {grid-column:1/-1}
-.pe-nav {margin-top:1rem}
-.pe-panel footer {color:var(--text-secondary);font-size:.84rem;border-top:1px solid var(--border-default);padding-top:1rem}
+.pe-controls,.pe-total,.pe-check,.pe-sheet label {display:flex;align-items:center;gap:.6rem}
+.pe-controls {margin:1rem 0;flex-wrap:wrap;gap:.85rem}
+#payrollWorkspace #peSearch {flex:1 1 12rem;max-width:22rem}
+.pe-total {margin-inline-start:auto;flex-wrap:wrap;background:var(--brand-primary-soft);padding:.55rem .9rem;border-radius:.7rem;font-variant-numeric:tabular-nums}
+.pe-total strong {color:var(--brand-primary);font-size:1.04rem}
+.pe-total span,.pe-panel footer,.pe-check {font-size:.84rem;color:var(--text-secondary)}
+.pe-panel footer {padding-top:.85rem}
+.pe-check,.pe-sheet label,.pe-panel input[type=checkbox] {cursor:pointer}
+#payrollWorkspace .pe-panel input[type=checkbox] {flex:none;margin:0}
+.pe-scroll {--code:7rem;--name:8.25rem;overflow:auto;max-height:58vh;border:1px solid var(--border-default);border-radius:.75rem;scroll-padding-block-start:4.5rem;scroll-padding-inline-start:calc(var(--code) + var(--name))}
+.pe-sheet {width:100%;border-collapse:separate;border-spacing:0;table-layout:auto;font-size:clamp(.78rem,.95cqi,.9rem);font-variant-numeric:tabular-nums}
+.pe-sheet :is(td,th) {padding:0;white-space:normal;text-align:center;border-inline-end:1px solid var(--border-default);border-bottom:1px solid var(--border-default);background:var(--bg-surface);line-height:1.25}
+.pe-sheet tr>:first-child {position:sticky;inset-inline-start:0;z-index:2;width:var(--code);min-width:var(--code);max-width:var(--code)}
+.pe-sheet tr>:nth-child(2) {min-width:var(--name);width:var(--name);max-width:var(--name);padding:.48rem;overflow-wrap:anywhere}
+.pe-sheet tbody th {text-align:start;font-weight:600}
+.pe-sheet label {justify-content:center;padding:.6rem .25rem;font-weight:600}
+.pe-sheet tbody small:not(:empty) {display:block;color:var(--danger);font-size:.76rem;margin-top:.25rem}
+.pe-sheet tbody tr.pe-selected>:first-child {background:var(--brand-primary-soft)}
+.pe-sheet tbody tr.pe-invalid>:is(th,:first-child) {background:var(--danger-soft)}
+.pe-sheet tbody tr:focus-within>th {background:var(--brand-primary-soft)}
+#payrollWorkspace .pe-sheet thead th {position:sticky;top:0;background:#4b6899;color:#fff!important;-webkit-text-fill-color:currentColor;z-index:3;padding:.65rem .3rem;border-color:#ffffff38;height:3.5rem;font-weight:650}
+#payrollWorkspace .pe-sheet thead th:is(:first-child,:nth-child(2)) {z-index:4}
+#payrollWorkspace .pe-sheet :is(input[data-key],select) {width:100%;min-width:4.72rem;min-height:2.8rem;border:0;--input-bg:transparent;background:transparent;padding:.55rem .28rem;border-radius:0;font:inherit;text-align:center;color:inherit;box-shadow:none}
+#payrollWorkspace .pe-sheet input[data-key=days] {min-width:3.5rem}
+#payrollWorkspace .pe-sheet input[data-key=payroll_note] {min-width:8.5rem;text-align:start;padding-inline:.55rem}
+#payrollWorkspace .pe-sheet select[data-key] {min-width:6rem;appearance:auto;cursor:pointer;padding-inline:.3rem!important}
+#payrollWorkspace .pe-sheet select option {background:var(--bg-surface);color:var(--text-primary);-webkit-text-fill-color:var(--text-primary)}
+.pe-sheet [data-result],.pe-sheet td:has([readonly]) {background:var(--bg-subtle);font-weight:650}
+.pe-sheet [data-result] {min-width:5.1rem;padding:.4rem}
+#payrollWorkspace .pe-sheet [data-result=net_pay] {color:var(--brand-primary);background:var(--brand-primary-soft);font-weight:750}
+.pe-sheet td:is([data-field=days],[data-method=Modad]) {background:#dce7ff}
+.pe-sheet td:is([data-field=base_salary],[data-method=Cash]) {background:#deedc8}
+.pe-sheet td[data-method=Transfer] {background:#cedce2}
+#payrollWorkspace .pe-sheet :is([data-key=days],[data-method=Modad] select,[data-method=Transfer] select) {--input-text:#1b4070;color:#1b4070!important;-webkit-text-fill-color:currentColor;font-weight:650;color-scheme:light}
+#payrollWorkspace .pe-sheet :is([data-key=base_salary],[data-method=Cash] select) {--input-text:#204322;color:#204322!important;-webkit-text-fill-color:currentColor;font-weight:650;color-scheme:light}
+#payrollWorkspace .pe-sheet [data-key]:focus {outline:2px solid var(--brand-primary);outline-offset:-2px;background:var(--bg-surface)}
+#payrollWorkspace .pe-sheet :is([data-field=days],[data-field=base_salary],[data-method]:not([data-method="-"])) [data-key]:focus {background:white;--input-bg:white;outline-color:#315bac}
 #peEmpty {padding:.75rem}
-@container (max-width:840px){
- #payrollWorkspace .pe-work {grid-template-columns:minmax(0,1fr)}
- .pe-list {max-height:10rem}
- .pe-total {display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap}
+@container (min-width:741px) {
+ .pe-sheet tr>:nth-child(2) {position:sticky;inset-inline-start:var(--code);z-index:2;box-shadow:0 0 6px #182e5020}
 }
-@container (max-width:550px){
- .pe-grid {grid-template-columns:repeat(2,minmax(0,1fr));gap:.75rem}
- .pe-results {grid-template-columns:repeat(2,minmax(0,1fr));gap:.45rem}
- .pe-results>div:last-child {grid-column:1/-1}
- .pe-results>div {padding:.65rem}
- .pe-grid label:has(select) {grid-column:1/-1}
-}
-@container (max-width:340px){
- .pe-grid {grid-template-columns:minmax(0,1fr)}
+@container (max-width:740px) {
+ .pe-scroll {--code:6.3rem;--name:8rem;scroll-padding-inline-start:var(--code)}
+ .pe-total {width:100%;justify-content:space-between}
+ #payrollWorkspace #peSearch {max-width:none;min-width:0}
+ .pe-panel .pr-tools {width:100%}
+ .pe-sheet {font-size:.84rem}
 }

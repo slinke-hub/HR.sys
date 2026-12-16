@@ -33,7 +33,7 @@ window.PayrollSheet = (() => {
         'Keep the month tab, employee numbers and names unchanged. Enter paid days and monthly basic salary. Blank adjustments count as zero. Set Previous Loan only for the first month. Actual Salary, Remaining Loan and Net Salary calculate automatically.',
         'لا تغيّر اسم ورقة الشهر أو أرقام الموظفين وأسماءهم. أدخل عدد الأيام والراتب الأساسي الشهري. تُحتسب التعديلات الفارغة بصفر. أدخل السلف السابقة للشهر الأول فقط. يُحسب الراتب الفعلي والمتبقي من السلفة وصافي الراتب تلقائياً.');
     // One cent-based calculation for direct entry and spreadsheet review.
-    function calculate(emp,values,month,labels,fail,checkResult) {
+    function calculate(emp,values,month,labels,fail) {
         const amount=j=>{
             const v=values[j];
             if(j>3 && (v==null || v==='')) return 0;
@@ -52,9 +52,6 @@ window.PayrollSheet = (() => {
             if(v<0 && j===8) fail(text('Loan deduction exceeds the balance','استقطاع السلف يتجاوز الرصيد'));
             if(v<0 && j===12) fail(text('Net salary cannot be negative','لا يمكن أن يكون صافي الراتب سالباً'));
             if(v>99999999999) fail(labels[j]);
-            // Never trust cached spreadsheet results. Check any manually pasted result.
-            if(checkResult?.(j) && values[j]!=null && values[j]!=='' && amount(j)!==v)
-                fail(labels[j]);
         }
         const method=methods.find(pair=>pair.includes(String(values[13]||'-').trim()))?.[0];
         if(!method) fail(labels[13]);
@@ -70,33 +67,46 @@ window.PayrollSheet = (() => {
         const values=columns.map(([k])=>fields[k]);
         return calculate(emp,values,month,headings(currentLang==='ar'),message=>{throw new RangeError(message);});
     }
+    // Accept a monthly template or an undated table after explicit month confirmation.
+    // Calculated cells are discarded. Workbook formulas are never evaluated or saved.
     function parse(buffer,inputs,month) {
         const book=XLSX.read(buffer,{type:'array',cellFormula:true,cellDates:true,sheetStubs:true});
-        const sheet=book.Sheets[title(month)];
+        const tab=book.SheetNames[0];
+        const sheet=book.Sheets[tab];
         if(book.SheetNames.length!==1 || !sheet?.['!ref']) throw Error();
+        const undated=tab!==title(month);
+        if(undated&&!/^(Sheet\s*1|Payroll|ورقة\s*[1١]|الرواتب|مسير الرواتب)$/i.test(tab.trim()))
+            throw new RangeError(text('Check the worksheet name. Expected ','تحقق من اسم الورقة. الاسم المطلوب ')+title(month));
         const range=XLSX.utils.decode_range(sheet['!ref']);
         if(range.s.r || range.s.c || range.e.r>1000 || range.e.c!==14 || !range.e.r) throw Error();
         for (const [addr,cell] of Object.entries(sheet)) {
             if(addr.startsWith('!')) continue;
-            const n=Number(addr.slice(1));
-            if(cell.F || cell.t==='e' || (cell.f!=null && (!/^([EIM])\d+$/.test(addr) || n<2 || n>range.e.r+1 ||
-                cell.f.toUpperCase()!==formulas(n)[addr[0]]))) throw Error();
+            if(/^[EIM]\d+$/.test(addr)&&Number(addr.slice(1))>=2) continue;
+            if(cell.F || cell.t==='e' || cell.f!=null) throw new RangeError(
+                text('Use a plain value in cell ','أدخل قيمة مباشرة في الخلية ')+addr);
         }
         const [header,...rows]=XLSX.utils.sheet_to_json(sheet,{header:1,raw:true,defval:null,blankrows:true});
-        const ar=header[0]===columns[0][2];
+        const clean=v=>String(v??'').trim().replace(/[\u064B-\u065F]/g,'').replace(/[إأآ]/g,'ا').replace(/\s+/g,' ');
+        const ar=clean(header[0])===columns[0][2];
         const labels=headings(ar);
-        if(labels.some((label,i)=>label!==header[i] && !(ar&&i===6&&header[i]==='السلف الجديدة'))) throw Error();
+        const aliases=ar?{6:['السلف الجديدة'],9:['المكافآت','المكافئات'],14:['ملاحظات']}:{14:['Notes']};
+        if(labels.some((label,i)=>![label,...aliases[i]||[]].some(title=>clean(title)===clean(header[i])))) throw Error();
         const active=new Map(inputs.map(r=>[r.employee_code,r]));
         const seen=new Set();
-        return rows.map((values,i)=>{
+        const parsed=[];
+        rows.forEach((values,i)=>{
+            if(values.every((v,j)=>[4,8,12].includes(j)||v==null||v==='')) return;
             const fail=msg=>{throw new RangeError(text('Row ','الصف ')+(i+2)+' · '+msg);};
-            const emp=active.get(values[0]);
-            if(!emp || !emp.employee_code || !emp.employee_name || display(emp,'employee_name',ar)!==values[1] ||
+            const emp=active.get(String(values[0]??'').trim());
+            if(!emp || !emp.employee_code || !emp.employee_name || display(emp,'employee_name',ar).trim()!==String(values[1]??'').trim() ||
                 seen.has(emp.employee_id) || emp.released || emp.future_release)
                 fail(text('Check employee, month and duplicate releases','تحقق من الموظف والشهر والقسائم السابقة'));
             seen.add(emp.employee_id);
-            return calculate(emp,values,month,labels,fail,j=>!sheet[String.fromCharCode(65+j)+(i+2)]?.f);
+            if(emp.previous_loan!=null && (values[5]==null || values[5]==='')) values[5]=emp.previous_loan;
+            parsed.push(calculate(emp,values,month,labels,fail));
         });
+        if(!parsed.length) throw Error();
+        return {rows:parsed,undated};
     }
     function workbook(rows,month,ar,template) {
         const data=[headings(ar)];
