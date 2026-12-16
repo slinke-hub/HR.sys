@@ -7,18 +7,22 @@ begin
   if not exists(select from auth.users where email='test.manager@hrsys-staging.invalid')
     or exists(select from public.profiles where emp_index=4)
     or exists(select from expense_private.entries) then raise exception 'Requires empty Security Staging ledger'; end if;
-  foreach label in array array['controller','owner','peer','blocked','admin'] loop
+  foreach label in array array['controller','owner','peer','blocked','admin','outsider','second'] loop
     person:=gen_random_uuid(); perform set_config('fixture.'||label,person::text,true);
     select n into strict idx from generate_series(9000,9999)n where not exists(select from public.profiles where emp_index=n) order by n limit 1;
     insert into auth.users(id,email) values(person,'expense-'||label||'@hrsys-staging.invalid');
     insert into public.profiles(id,full_name,role,is_active,task_email_notifications,emp_index)
-      values(person,'Synthetic '||label,case when label='admin' then 'ADMIN' else 'EMPLOYEE' end,true,false,case when label='controller' then 4 else idx end);
-    if label in ('owner','peer') then
+      values(person,'Synthetic '||label,case when label in ('admin','outsider') then 'ADMIN' else 'EMPLOYEE' end,true,false,case when label='controller' then 4 else idx end);
+    if label not in ('blocked','outsider') then
+      insert into expense_private.members(account,employee_no,full_access,requires_admin)
+        select id,emp_index,label in ('controller','admin','second'),label='admin'
+        from public.profiles where id=person;
+    end if;
+    if label in ('blocked','outsider') then
       insert into public.user_permissions(user_id,allowed_pages) values(person,'["expenses_beta"]')
         on conflict(user_id) do update set allowed_pages=excluded.allowed_pages;
     end if;
   end loop;
-  insert into expense_private.controller select id from public.profiles where emp_index=4 and is_active;
   if has_function_privilege('anon','public.expense_overview(uuid)','execute')
     or has_schema_privilege('authenticated','expense_private','usage') then raise exception 'Incorrect grants'; end if;
 end $seed$;
@@ -38,9 +42,16 @@ begin
   if has_function_privilege('authenticated','public.expense_write(uuid,text,jsonb)','execute')
     or has_function_privilege('authenticated','public.expense_ledger(uuid)','execute')
     or has_table_privilege('authenticated','public.expenses','insert') then raise exception 'Legacy write'; end if;
-  perform set_config('request.jwt.claim.sub',blocked::text,true);
-  begin perform public.expense_overview(blocked); raise exception 'No grant'; exception when insufficient_privilege then null; end;
+  if has_function_privilege('anon','public.can_open_expenses()','execute') or
+     has_table_privilege('authenticated','expense_private.members','select') then raise exception 'Membership visibility'; end if;
+  foreach other in array array[blocked,current_setting('fixture.outsider')::uuid] loop
+    perform set_config('request.jwt.claim.sub',other::text,true);
+    if public.can_open_expenses() then raise exception 'Unexpected page grant'; end if;
+    begin perform public.expense_overview(other); raise exception 'No grant'; exception when insufficient_privilege then null; end;
+    begin perform public.expense_transition(other,'invoice',base); raise exception 'No writes'; exception when insufficient_privilege then null; end;
+  end loop;
   perform set_config('request.jwt.claim.sub',employee::text,true);
+  if not public.can_open_expenses() then raise exception 'Owner page'; end if;
   begin perform public.expense_overview(manager); raise exception 'Spoof'; exception when insufficient_privilege then null; end;
   begin perform public.expense_transition(employee,'funds',base); raise exception 'Funds'; exception when insufficient_privilege then null; end;
   begin perform public.expense_transition(employee,'invoice',base||'{"source":"invalid"}'); raise exception 'Source'; exception when check_violation then null; end;
@@ -53,11 +64,18 @@ begin
   begin perform public.expense_transition(employee,'remove',row1); raise exception 'Stale version'; exception when no_data_found then null; end;
   row1:=row1||'{"revision":2}';
   begin perform public.expense_transition(employee,'approve',row1); raise exception 'Self approval'; exception when insufficient_privilege then null; end;
-  foreach other in array array[current_setting('fixture.peer')::uuid,current_setting('fixture.admin')::uuid] loop
+  foreach other in array array[current_setting('fixture.peer')::uuid] loop
     perform set_config('request.jwt.claim.sub',other::text,true);
     if public.expense_overview(other)<>'{"manager":false,"entries":[]}'::jsonb or public.expense_image(other,invoice) is not null then raise exception 'Private read'; end if;
     begin perform public.expense_transition(other,'approve',row1); raise exception 'Private approve'; exception when no_data_found then null; end;
   end loop;
+  perform set_config('request.jwt.claim.sub',manager::text,true);
+  foreach other in array array[manager,current_setting('fixture.admin')::uuid,current_setting('fixture.second')::uuid] loop
+    perform set_config('request.jwt.claim.sub',other::text,true);
+    if not public.can_open_expenses() or (public.expense_overview(other)->>'manager')<>'true'
+      or public.expense_image(other,invoice) is null then raise exception 'Full access'; end if;
+  end loop;
+  manager:=current_setting('fixture.admin')::uuid;
   perform set_config('request.jwt.claim.sub',manager::text,true);
   funds:=public.expense_transition(manager,'funds',jsonb_build_object('day',current_date-2,'item','Advance','amount',500,'key',gen_random_uuid()));
   result:=public.expense_overview(manager);

@@ -7,6 +7,7 @@ let loginMode = 'login';
 let currentUser = null;
 let viewSessionEpoch = 0;
 let pageAccessRefreshPromise = null;
+let expensePageUserId = null;
 const pristineTaskPanelMarkup = document.getElementById('taskSidePanel')?.innerHTML || '';
 function clearSessionViewState() {
     document.getElementById('employeeHandoff')?.close();
@@ -14,6 +15,7 @@ function clearSessionViewState() {
     document.getElementById('crmMoveBackDialog')?.close('cancel');
     viewSessionEpoch += 1;
     pageAccessRefreshPromise = null;
+    expensePageUserId = null;
     window.businessFinancialAccess = { userId: null, allowed: false };
     window.companyEmployeeNameDirectory = [];
     window.companyEmployeeNamesById = {};
@@ -3037,11 +3039,25 @@ window.loadRolePermissions = async function() {
     }
 };
 
+// Only the signed-in account can ask about its own dedicated Expenses access.
+async function loadExpenseAccess(userId) {
+    if (!window.ExpensesV2 || !userId || currentUser?.id !== userId) return;
+    const epoch = viewSessionEpoch;
+    let allowed = false;
+    try {
+        const result = await window.supabaseClient.rpc('can_open_expenses');
+        allowed = !result.error && result.data === true;
+    } catch { /* Keep this page closed if its access check fails. */ }
+    if (epoch === viewSessionEpoch && currentUser?.id === userId) {
+        expensePageUserId = allowed ? userId : null;
+    }
+}
+
 window.loadUserPermissions = async function(userId) {
     if (!userId) return;
     const epoch = viewSessionEpoch;
     try {
-        const userPerms = await db.fetchUserPermissions(userId);
+        const [userPerms] = await Promise.all([db.fetchUserPermissions(userId), loadExpenseAccess(userId)]);
         if (epoch !== viewSessionEpoch || currentUser?.id !== userId) return;
         if (Array.isArray(userPerms)) {
             window.appUserPermissions = userPerms;
@@ -3076,8 +3092,9 @@ function canCurrentUserUseFeature(featureId) {
     return !((permission?.disabled_features || []).includes(featureId));
 }
 function hasExplicitPageGrant(viewId) {
-    if (window.ExpensesV2 && viewId === 'expenses') return hasExplicitPageGrant('expenses_beta');
-    if (window.ExpensesV2 && viewId === 'expenses_beta' && Number(currentUserProfile?.emp_index) === 4) return true;
+    if (window.ExpensesV2 && (viewId === 'expenses' || viewId === 'expenses_beta')) {
+        return !!currentUser?.id && expensePageUserId === currentUser.id;
+    }
     if (viewId === 'users') return canCurrentUserManageUsers();
     if (!viewId || isAdminRole(currentUserRole || currentUserProfile?.role)) return true;
     if (Array.isArray(window.appUserPermissions) && window.appUserPermissions.includes(viewId)) return true;
@@ -3119,6 +3136,10 @@ function applyFeatureAccessControls(root = document) {
 window.applyFeatureAccessControls = applyFeatureAccessControls;
 
 async function canCurrentUserAccessView(viewId) {
+    if (window.ExpensesV2 && (viewId === 'expenses' || viewId === 'expenses_beta')) {
+        await loadExpenseAccess(currentUser?.id);
+        return hasExplicitPageGrant(viewId);
+    }
     if (hasExplicitPageGrant(viewId)) return true;
     if (!currentUser?.id || isAdminRole(currentUserRole || currentUserProfile?.role)) return false;
 
@@ -6686,7 +6707,7 @@ async function renderAdminPageAccess() {
         ['whatsapp_inbox', 'WhatsApp inbox', 'صندوق واتساب', 'message-circle', 'business'], ['hr_suite_beta', 'HR Suite', 'حزمة الموارد البشرية', 'layers-3', 'workforce'],
         ['ats_beta', 'Recruiting', 'التوظيف', 'briefcase', 'workforce'], ['lms_beta', 'Learning', 'التعلم', 'graduation-cap', 'workforce'],
         ['appraisals_beta', 'Appraisals', 'التقييمات', 'star', 'workforce'], ['surveys_beta', 'Surveys', 'الاستبيانات', 'clipboard-list', 'workforce'],
-        ['shifts_beta', 'Shifts', 'المناوبات', 'repeat-2', 'workforce'], ['expenses_beta', window.ExpensesV2 ? 'Expenses' : 'Expenses beta', window.ExpensesV2 ? 'المصروفات' : 'المصروفات التجريبية', 'receipt', 'finance']
+        ['shifts_beta', 'Shifts', 'المناوبات', 'repeat-2', 'workforce'], ...(!window.ExpensesV2 ? [['expenses_beta', 'Expenses beta', 'المصروفات التجريبية', 'receipt', 'finance']] : [])
     ];
     additionalViews.forEach(([id, english, arabic, icon, group]) => {
         if (!availableViews.some(view => view.id === id)) availableViews.push({ id, label: localize(english, arabic), icon, group });
@@ -6763,6 +6784,7 @@ async function renderAdminPageAccess() {
     return `
         <div class="page-access-workspace page-access-reference fade-in-up">
             <header class="page-access-reference-heading"><div><h1>${escapeHTML(localize('Page Access Controls', 'التحكم في صلاحيات الصفحات'))}</h1><p>${escapeHTML(localize('Manage who can access each page or feature based on roles, departments, or individual users.', 'إدارة صلاحية الوصول إلى الصفحات والميزات حسب الأدوار والأقسام والمستخدمين.'))}</p></div><button class="btn btn-secondary page-access-refresh" onclick="renderView('admin_page_access')"><i data-lucide="refresh-cw"></i>${escapeHTML(localize('Refresh', 'تحديث'))}</button></header>
+            ${window.ExpensesV2 ? '<p>' + escapeHTML(localize('Expenses access is managed separately. These controls do not change it.', 'تُدار صلاحيات المصروفات بشكل مستقل ولا تتغير من هنا.')) + '</p>' : ''}
             <section class="page-access-metrics" aria-label="${escapeHTML(localize('Permission summary', 'ملخص الصلاحيات'))}">
                 <article><i data-lucide="users-round"></i><div><strong>${categoryRoleCount}</strong><span>${escapeHTML(localize('Roles & departments', 'الأدوار والأقسام'))}</span></div></article>
                 <article><i data-lucide="layout-grid"></i><div><strong>${availableViews.length + APP_FEATURE_CATALOG.length}</strong><span>${escapeHTML(localize('Pages / features', 'الصفحات والميزات'))}</span></div></article>

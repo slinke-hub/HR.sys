@@ -7,18 +7,22 @@ begin
   if not exists(select from auth.users where email='test.manager@hrsys-staging.invalid')
     or exists(select from public.profiles where emp_index=4)
     or exists(select from expense_private.entries) then raise exception 'Requires empty Security Staging ledger'; end if;
-  foreach label in array array['controller','owner','peer','blocked','admin'] loop
+  foreach label in array array['controller','owner','peer','blocked','admin','outsider','second'] loop
     person:=gen_random_uuid(); perform set_config('fixture.'||label,person::text,true);
     select n into strict idx from generate_series(9000,9999)n where not exists(select from public.profiles where emp_index=n) order by n limit 1;
     insert into auth.users(id,email) values(person,'expense-'||label||'@hrsys-staging.invalid');
     insert into public.profiles(id,full_name,role,is_active,task_email_notifications,emp_index)
-      values(person,'Synthetic '||label,case when label='admin' then 'ADMIN' else 'EMPLOYEE' end,true,false,case when label='controller' then 4 else idx end);
-    if label in ('owner','peer') then
+      values(person,'Synthetic '||label,case when label in ('admin','outsider') then 'ADMIN' else 'EMPLOYEE' end,true,false,case when label='controller' then 4 else idx end);
+    if label not in ('blocked','outsider') then
+      insert into expense_private.members(account,employee_no,full_access,requires_admin)
+        select id,emp_index,label in ('controller','admin','second'),label='admin'
+        from public.profiles where id=person;
+    end if;
+    if label in ('blocked','outsider') then
       insert into public.user_permissions(user_id,allowed_pages) values(person,'["expenses_beta"]')
         on conflict(user_id) do update set allowed_pages=excluded.allowed_pages;
     end if;
   end loop;
-  insert into expense_private.controller select id from public.profiles where emp_index=4 and is_active;
   if has_function_privilege('anon','public.expense_overview(uuid)','execute')
     or has_schema_privilege('authenticated','expense_private','usage') then raise exception 'Incorrect grants'; end if;
   if has_function_privilege('authenticated','expense_private.cash_totals()','execute') then raise exception 'Private totals'; end if;
@@ -38,6 +42,7 @@ begin
   perform set_config('request.jwt.claim.sub',manager::text,true);
   perform public.expense_transition(manager,'funds',jsonb_build_object('key',gen_random_uuid(),'day',current_date-1,'amount',1000,'item','Test advance'));
   select change_token into strict prev from public.expense_refresh;
+  if (select count(*) from public.expense_refresh)<>1 then raise exception 'Token privacy'; end if;
   perform set_config('request.jwt.claim.sub',employee::text,true);
   invoice:=public.expense_transition(employee,'invoice',request);
   if (select count(*) from public.expense_refresh)<>1 or exists(select from public.expense_refresh where viewer<>employee) then raise exception 'Owner scope'; end if;
@@ -59,6 +64,8 @@ declare
   totals record;
 begin
   select * into totals from expense_private.cash_totals();
+  if (select count(*) from public.expense_refresh where viewer in (current_setting('fixture.admin')::uuid,current_setting('fixture.second')::uuid,manager,employee))<>4
+    then raise exception 'Missing refresh'; end if;
   if totals.available<>275 or totals.severity<>1 or totals.reserved<>725 then raise exception 'First threshold'; end if;
   perform set_config('request.jwt.claim.sub',employee::text,true);
   perform public.expense_transition(employee,'edit',request);
@@ -84,9 +91,23 @@ begin
   end loop;
   perform public.expense_transition(manager,'reimburse',request||'{"revision":2}');
   if (select available from expense_private.cash_totals())<>900 then raise exception 'Reimbursement'; end if;
-  if (select count(*) from public.notifications where event_type='expense_cash_low' and user_id=manager and push_sent_at is not null)<>2
-    or exists(select from public.notifications where event_type='expense_cash_low' and user_id=employee)
-    then raise exception 'Private alerts'; end if;
+  foreach other in array array[manager,current_setting('fixture.admin')::uuid,current_setting('fixture.second')::uuid] loop
+    if (select count(*) from public.notifications where event_type='expense_cash_low' and user_id=other and push_sent_at is not null)<>2
+      then raise exception 'Private alerts'; end if;
+  end loop;
+  if exists(select from public.notifications where event_type='expense_cash_low' and user_id in
+    (employee,current_setting('fixture.peer')::uuid,current_setting('fixture.outsider')::uuid,current_setting('fixture.blocked')::uuid))
+    then raise exception 'Unexpected alert'; end if;
+  update expense_private.members set employee_no=employee_no+1 where account=manager;
+  perform set_config('request.jwt.claim.sub',manager::text,true);
+  if public.can_open_expenses() then raise exception 'Reused number'; end if;
+  other:=current_setting('fixture.admin')::uuid;
+  update public.profiles set role='EMPLOYEE' where id=other;
+  perform set_config('request.jwt.claim.sub',other::text,true);
+  if public.can_open_expenses() then raise exception 'Former admin'; end if;
+  update public.profiles set is_active=false where id=employee;
+  perform set_config('request.jwt.claim.sub',employee::text,true);
+  if public.can_open_expenses() then raise exception 'Inactive account'; end if;
 end $exercise$;
 select 'PASS scoped signals, thresholds, approvals, releases, cards, reimbursement and private alerts' as staging;
 rollback;
