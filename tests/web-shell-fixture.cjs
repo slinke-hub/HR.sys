@@ -15,7 +15,7 @@ const database = `${riyadhDate}\nconst db = {
     fetchDocumentRegister: async () => []
 };`;
 
-async function loadShell(page) {
+async function loadShell(page,assets=root) {
     await page.setRequestInterception(true);
     page.on('request', request => {
         const url = new URL(request.url());
@@ -26,7 +26,7 @@ async function loadShell(page) {
         if (file === '/js/db.js') return request.respond({ contentType, body: database });
         if (file === '/runtime-config.js') return request.respond({ contentType, body: '' });
         if (!/^\/(index\.html$|js\/|css\/|images\/)/.test(file)) return request.abort();
-        const body = fs.readFileSync(path.join(root, file));
+        const body = fs.readFileSync(path.join(assets, file));
         return request.respond({ contentType: contentType + '; charset=utf-8', body });
     });
     await page.goto(origin);

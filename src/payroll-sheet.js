@@ -1,0 +1,176 @@
+// Web payroll template. The worksheet name binds the 15 visible columns to a month.
+window.PayrollSheet = (() => {
+    const columns = [
+        ['employee_code','Employee Number','رقم الموظف'],
+        ['employee_name','Employee Name','اسم الموظف'],
+        ['days','Days','عدد الأيام'],
+        ['base_salary','Basic Salary','الراتب الاساسي'],
+        ['actual_salary','Actual Salary','الراتب الفعلي'],
+        ['previous_loan','Previous Loan','السلف السابقة'],
+        ['new_loan','New Loan','السف الجديدة'],
+        ['loan_deduction','Loan Deduction','إستقطاع السلف'],
+        ['remaining_loan','Remaining Loan','المتبقي من السلفة'],
+        ['bonus','Bonus','المكافأت'],
+        ['deductions','Deduction','الخصم'],
+        ['modad','Modad','مُدد'],
+        ['net_pay','Net Salary','صافي الراتب'],
+        ['payment_method','Payment Method','طريقة الدفع'],
+        ['payroll_note','Note','ملاحظة']
+    ];
+    const methods = [['-','-'],['Modad','مدد'],['Cash','كاش'],['Transfer','تحويل']];
+    const headings = ar => columns.map(c=>c[ar?2:1]);
+    const title = month => 'Payroll '+month;
+    const formulas = n => ({E:'ROUND(D'+n+'*C'+n+'/30,2)',I:'ROUND(F'+n+'+G'+n+'-H'+n+',2)',
+        M:'ROUND(E'+n+'-H'+n+'+J'+n+'-K'+n+'-L'+n+',2)'});
+    const display = (row,key,ar) => {
+        if (key==='employee_name' && ar) return row.payroll_name_ar || row.employee_name;
+        if (key==='payment_method') return methods.find(p=>p[0]===row[key])?.[ar?1:0] || '-';
+        return row[key];
+    };
+    const order = (a,b) => String(a.employee_code).localeCompare(String(b.employee_code),'en',{numeric:true});
+    const text = (en,ar) => currentLang==='ar'?ar:en;
+    const instructions = () => text(
+        'Keep the month tab, employee numbers and names unchanged. Enter paid days and monthly basic salary. Blank adjustments count as zero. Set Previous Loan only for the first month. Actual Salary, Remaining Loan and Net Salary calculate automatically.',
+        'لا تغيّر اسم ورقة الشهر أو أرقام الموظفين وأسماءهم. أدخل عدد الأيام والراتب الأساسي الشهري. تُحتسب التعديلات الفارغة بصفر. أدخل السلف السابقة للشهر الأول فقط. يُحسب الراتب الفعلي والمتبقي من السلفة وصافي الراتب تلقائياً.');
+    function parse(buffer,inputs,month) {
+        const book=XLSX.read(buffer,{type:'array',cellFormula:true,cellDates:true,sheetStubs:true});
+        const sheet=book.Sheets[title(month)];
+        if(book.SheetNames.length!==1 || !sheet?.['!ref']) throw Error();
+        const range=XLSX.utils.decode_range(sheet['!ref']);
+        if(range.s.r || range.s.c || range.e.r>1000 || range.e.c!==14 || !range.e.r) throw Error();
+        for (const [addr,cell] of Object.entries(sheet)) {
+            if(addr.startsWith('!')) continue;
+            const n=Number(addr.slice(1));
+            if(cell.F || cell.t==='e' || (cell.f!=null && (!/^([EIM])\d+$/.test(addr) || n<2 || n>range.e.r+1 ||
+                cell.f.toUpperCase()!==formulas(n)[addr[0]]))) throw Error();
+        }
+        const [header,...rows]=XLSX.utils.sheet_to_json(sheet,{header:1,raw:true,defval:null,blankrows:true});
+        const ar=header[0]===columns[0][2];
+        const labels=headings(ar);
+        if(labels.some((label,i)=>label!==header[i] && !(ar&&i===6&&header[i]==='السلف الجديدة'))) throw Error();
+        const active=new Map(inputs.map(r=>[r.employee_code,r]));
+        const seen=new Set();
+        return rows.map((values,i)=>{
+            const fail=msg=>{throw new RangeError(text('Row ','الصف ')+(i+2)+' · '+msg);};
+            const emp=active.get(values[0]);
+            if(!emp || !emp.employee_code || !emp.employee_name || display(emp,'employee_name',ar)!==values[1] ||
+                seen.has(emp.employee_id) || emp.released || emp.future_release)
+                fail(text('Check employee, month and duplicate releases','تحقق من الموظف والشهر والقسائم السابقة'));
+            seen.add(emp.employee_id);
+            const amount=j=>{
+                const v=values[j];
+                if(j>3 && (v==null || v==='')) return 0;
+                if(!['string','number'].includes(typeof v) || !/^\d{1,9}(\.\d{1,2})?$/.test(String(v))) fail(labels[j]);
+                return Math.round(Number(v)*100);
+            };
+            const days=amount(2),base=amount(3),prev=amount(5),loan=amount(6),repay=amount(7);
+            const bonus=amount(9),deduct=amount(10),modad=amount(11);
+            if(days>3100) fail(labels[2]);
+            if(emp.previous_loan!=null && prev!==Math.round(emp.previous_loan*100))
+                fail(text('Previous Loan has changed. Get a fresh template.','تغيّرت السلف السابقة. حمّل النموذج من جديد.'));
+            const actual=Math.round(base*days/3000);
+            const remaining=prev+loan-repay;
+            const net=actual-repay+bonus-deduct-modad;
+            for(const [j,v] of [[4,actual],[8,remaining],[12,net]]) {
+                if(v<0 || v>99999999999) fail(labels[j]);
+                // Never trust cached spreadsheet results. Check any manually pasted result.
+                if(!sheet[String.fromCharCode(65+j)+(i+2)]?.f && values[j]!=null && values[j]!=='' && amount(j)!==v)
+                    fail(labels[j]);
+            }
+            const method=methods.find(pair=>pair.includes(String(values[13]||'-').trim()))?.[0];
+            if(!method) fail(labels[13]);
+            const note=String(values[14]??'').trim();
+            if(note.length>500) fail(labels[14]);
+            return {employee_id:emp.employee_id,employee_code:emp.employee_code,employee_name:emp.employee_name,
+                payroll_name_ar:emp.payroll_name_ar,month_year:month,days:days/100,base_salary:base/100,
+                actual_salary:actual/100,previous_loan:prev/100,new_loan:loan/100,loan_deduction:repay/100,
+                remaining_loan:remaining/100,bonus:bonus/100,deductions:deduct/100,modad:modad/100,net_pay:net/100,
+                payment_method:method,payroll_note:note};
+        });
+    }
+    function workbook(rows,month,ar,template) {
+        const data=[headings(ar)];
+        for(const r of [...rows].sort(order)) {
+            const base=r.base_salary==null || r.base_salary===''?null:Number(r.base_salary);
+            const prior=Number(r.previous_loan??0);
+            const row=template?{...r,days:30,base_salary:base,actual_salary:base??0,previous_loan:prior,
+                remaining_loan:prior,net_pay:base??0,payment_method:'-'}:r;
+            data.push(columns.map(([key],j)=>{
+                const value=display(row,key,ar);
+                return value==null?'':j>=2&&j<=12?Number(value):String(value);
+            }));
+        }
+        const sheet=XLSX.utils.aoa_to_sheet(data);
+        sheet['!cols']=[19,32,13,19,19,19,18,20,22,16,16,16,20,21,38].map(wch=>({wch}));
+        if(template) for(let i=2;i<=data.length;i++) {
+            for(const [col,f] of Object.entries(formulas(i))) sheet[col+i].f=f;
+        }
+        const book=XLSX.utils.book_new();
+        XLSX.utils.book_append_sheet(book,sheet,title(month));
+        const zip=XLSX.CFB.read(new Uint8Array(XLSX.write(book,{type:'array',bookType:'xlsx'})),{type:'array'});
+        const part=path=>XLSX.CFB.find(zip,'/xl/'+path);
+        const replace=(file,s)=>{file.content=new TextEncoder().encode(s);file.size=file.content.length;};
+        const file=part('worksheets/sheet1.xml');
+        const xml=new DOMParser().parseFromString(new TextDecoder().decode(file.content),'application/xml');
+        const ns=xml.documentElement.namespaceURI;
+        const add=(node,key,attrs)=>{
+            const child=xml.createElementNS(ns,key);
+            for(const [k,v] of Object.entries(attrs)) child.setAttribute(k,v);
+            node.append(child);
+            return child;
+        };
+        const view=xml.querySelector('sheetView');
+        if(ar) view.setAttribute('rightToLeft','1');
+        add(view,'pane',{xSplit:2,ySplit:1,topLeftCell:'C2',activePane:'bottomRight',state:'frozen'});
+        for(const tr of xml.querySelectorAll('sheetData row')) {
+            const n=Number(tr.getAttribute('r'));
+            tr.setAttribute('ht',n===1?'38':'30');
+            tr.setAttribute('customHeight','1');
+            for(const c of tr.children) {
+                const col=c.getAttribute('r')[0];
+                const method=methods.findIndex(p=>p.includes(data[n-1][13]));
+                const style=n===1?1:col==='C'?2:col==='D'?3:col==='N'&&method>0?5+method:
+                    col==='M'?5:col>='E'&&col<='L'?4:9;
+                c.setAttribute('s',style);
+            }
+        }
+        if(template) {
+            const rules=add(xml.documentElement,'conditionalFormatting',{sqref:'N2:N'+data.length});
+            methods.slice(1).forEach((pair,i)=>{
+                const rule=add(rules,'cfRule',{type:'cellIs',dxfId:i,priority:i+1,operator:'equal'});
+                add(rule,'formula',{}).textContent='"'+pair[ar?1:0]+'"';
+            });
+            const validations=add(xml.documentElement,'dataValidations',{count:1});
+            add(add(validations,'dataValidation',{type:'list',allowBlank:1,showErrorMessage:1,sqref:'N2:N'+data.length}),
+                'formula1',{}).textContent='"'+methods.map(p=>p[ar?1:0]).join(',')+'"';
+        }
+        replace(file,new XMLSerializer().serializeToString(xml));
+        const styles=[
+            ['627FB2','FFFFFF',0],['819DE0','FFFFFF',0],['A2C183','132A15',2],
+            ['FFFFFF','101828',2],['EFF5FF','10284A',2],['CBE1F5','264F9B',0],
+            ['DEEDC8','245638',0],['CEDCE2','244C60',0],['FFFFFF','101828',0]
+        ];
+        const fonts=styles.map(([,color])=>'<font><b/><sz val="11"/><color rgb="FF'+color+'"/><name val="Calibri"/></font>').join('');
+        const fills=styles.map(([color])=>'<fill><patternFill patternType="solid"><fgColor rgb="FF'+color+'"/><bgColor indexed="64"/></patternFill></fill>').join('');
+        const dxfs=styles.slice(5,8).map(([bg,fg])=>'<dxf><font><b/><color rgb="FF'+fg+'"/></font><fill><patternFill><bgColor rgb="FF'+bg+'"/></patternFill></fill></dxf>').join('');
+        const edges=['left','right','top','bottom'].map(k=>'<'+k+' style="thin"><color rgb="FF2D3748"/></'+k+'>').join('');
+        const xf=styles.map(([,,id],i)=>'<xf numFmtId="'+id+'" fontId="'+(i+1)+'" fillId="'+(i+2)+'" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>').join('');
+        const base='<xf numFmtId="0" fontId="0" fillId="0" borderId="0"/>';
+        replace(part('styles.xml'),'<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'+
+            '<styleSheet xmlns="'+ns+'"><fonts count="10"><font><sz val="11"/><name val="Calibri"/></font>'+fonts+'</fonts>'+
+            '<fills count="11"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill>'+fills+'</fills>'+
+            '<borders count="2"><border><left/><right/><top/><bottom/><diagonal/></border><border>'+edges+'<diagonal/></border></borders>'+
+            '<cellStyleXfs count="1">'+base+'</cellStyleXfs><cellXfs count="10">'+base+xf+'</cellXfs>'+
+            '<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles><dxfs count="3">'+dxfs+'</dxfs></styleSheet>');
+        return new Uint8Array(XLSX.CFB.write(zip,{fileType:'zip',type:'array',compression:true}));
+    }
+    function download(rows,month,template=false) {
+        const bytes=workbook(rows,month,currentLang==='ar',template);
+        const link=document.createElement('a');
+        link.href=URL.createObjectURL(new Blob([bytes],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}));
+        link.download='SYS-HR-Payroll-'+month+(template?'-template':'')+'.xlsx';
+        document.body.append(link);
+        try {link.click();} finally {link.remove();setTimeout(()=>URL.revokeObjectURL(link.href),60000);}
+    }
+    return {columns,headings,display,order,parse,instructions,workbook,download};
+})();

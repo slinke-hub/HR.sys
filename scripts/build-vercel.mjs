@@ -1,6 +1,7 @@
 import { cp, mkdir, mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
 import { dirname, relative, resolve, sep } from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { buildPayrollWeb } from './build-payroll-web.mjs';
 import { buildExpensesWeb } from './build-expenses-web.mjs';
 import { buildCrmWeb } from './build-crm-web.mjs';
 
@@ -132,6 +133,7 @@ try {
   runBuilder(builder, sourceRoot);
   await buildCrmWeb(sourceRoot);
   await buildExpensesWeb(sourceRoot);
+  await buildPayrollWeb(sourceRoot);
   await copySelectedBuild(sourceRoot);
   await verifyOutput(environment);
 } finally {
