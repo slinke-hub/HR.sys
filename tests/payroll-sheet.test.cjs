@@ -90,6 +90,26 @@ const {loadShell,root}=require('./web-shell-fixture.cjs');
                 const xml=new TextDecoder().decode(XLSX.CFB.find(zip,'/xl/worksheets/sheet1.xml').content);
                 if(!xml.includes('conditionalFormatting')||!xml.includes('sqref="N2:N3"')||!xml.includes('state="frozen"')||ar!==xml.includes('rightToLeft="1"')) throw Error('Workbook layout');
                 const root=new DOMParser().parseFromString(xml,'application/xml').documentElement;
+                // A cached number can look correct even if Excel will recalculate it to #VALUE!.
+                const checkEmptyAmounts=(root,addresses)=>{
+                    for(const address of addresses) {
+                        const c=root.querySelector('c[r="'+address+'"]');
+                        if(!c?.hasAttribute('s')||c.hasAttribute('t')||c.children.length)
+                            throw Error('Expected a styled blank amount at '+address);
+                    }
+                };
+                checkEmptyAmounts(root,['G2','H2','J2','K2','L2','G3','H3','J3','K3','L3']);
+                const missing=PayrollSheet.workbook([{...people[0],base_salary:null,new_loan:0}],month,ar,true);
+                const missingZip=XLSX.CFB.read(missing,{type:'array'});
+                const missingXml=new TextDecoder().decode(XLSX.CFB.find(missingZip,'/xl/worksheets/sheet1.xml').content);
+                const blankPay=new DOMParser().parseFromString(missingXml,'application/xml');
+                checkEmptyAmounts(blankPay,['D2','H2','J2','K2','L2']);
+                if(blankPay.querySelector('c[r="G2"] v')?.textContent!=='0')throw Error('Explicit zero lost');
+                let required=false;
+                try{parse(missing);}catch(e){required=e.message.includes(PayrollSheet.headings(ar)[3]);}
+                if(!required)throw Error('Missing basic salary must be filled before import');
+                if(fresh[0].remaining_loan!==1565||fresh[0].net_pay!==3000||fresh[1].remaining_loan!==0||fresh[1].net_pay!==7000.01)
+                    throw Error('Blank inputs changed payroll');
                 const sections=[...root.children].map(node=>node.localName);
                 const order=['sheetData','conditionalFormatting','dataValidations','ignoredErrors'].map(k=>sections.indexOf(k));
                 if(order.some((index,i)=>index<0||i>0&&index<=order[i-1]))throw Error('Invalid Excel worksheet order '+sections);
