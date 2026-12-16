@@ -67,6 +67,33 @@ window.PayrollSheet = (() => {
         const values=columns.map(([k])=>fields[k]);
         return calculate(emp,values,month,headings(currentLang==='ar'),message=>{throw new RangeError(message);});
     }
+    const totalLabel=ar=>ar?'الإجمالي':'Total';
+    const totalFormula=(col,last)=>'SUM('+col+'2:'+col+last+')';
+    // Only ignore the generated footer. Employee rows still go through the normal checks.
+    function hasTotals(sheet,n) {
+        if(n<3 || ![totalLabel(true),totalLabel(false)].includes(sheet['A'+n]?.v))return false;
+        if(['B','N','O'].some(col=>{
+            const cell=sheet[col+n];
+            return cell?.f!=null || cell?.F || (cell?.v!=null && cell.v!=='');
+        }))return false;
+        return [...'CDEFGHIJKLM'].every(col=>{
+            const cell=sheet[col+n];
+            const formula=cell?.f?.toUpperCase();
+            return !cell?.F && (formula===totalFormula(col,n-1) || (n===3&&formula==='SUM('+col+'2)'));
+        });
+    }
+    function addTotals(sheet,data,ar,first) {
+        const last=data.length;
+        const totals=data[0].map((_,j)=>{
+            if(!j)return totalLabel(ar);
+            if(j<first || j>12)return '';
+            // Give readers without a calculation engine an accurate initial value.
+            let cents=0;
+            for(let i=1;i<last;i++)cents+=Math.round(Number(data[i][j]||0)*100);
+            return {t:'n',v:cents/100,f:totalFormula(XLSX.utils.encode_col(j),last)};
+        });
+        XLSX.utils.sheet_add_aoa(sheet,[totals],{origin:'A'+(last+1)});
+    }
     // Accept a monthly template or an undated table after explicit month confirmation.
     // Calculated cells are discarded. Workbook formulas are never evaluated or saved.
     function parse(buffer,inputs,month) {
@@ -78,14 +105,18 @@ window.PayrollSheet = (() => {
         if(undated&&!/^(Sheet\s*1|Payroll|ورقة\s*[1١]|الرواتب|مسير الرواتب)$/i.test(tab.trim()))
             throw new RangeError(text('Check the worksheet name. Expected ','تحقق من اسم الورقة. الاسم المطلوب ')+title(month));
         const range=XLSX.utils.decode_range(sheet['!ref']);
-        if(range.s.r || range.s.c || range.e.r>1000 || range.e.c!==14 || !range.e.r) throw Error();
+        if(range.s.r || range.s.c || range.e.r>1001 || range.e.c!==14 || !range.e.r) throw Error();
+        const footer=hasTotals(sheet,range.e.r+1);
+        if(!footer && range.e.r>1000)throw Error();
         for (const [addr,cell] of Object.entries(sheet)) {
             if(addr.startsWith('!')) continue;
+            if(footer && Number(addr.slice(1))===range.e.r+1)continue;
             if(/^[EIM]\d+$/.test(addr)&&Number(addr.slice(1))>=2) continue;
             if(cell.F || cell.t==='e' || cell.f!=null) throw new RangeError(
                 text('Use a plain value in cell ','أدخل قيمة مباشرة في الخلية ')+addr);
         }
         const [header,...rows]=XLSX.utils.sheet_to_json(sheet,{header:1,raw:true,defval:null,blankrows:true});
+        if(footer)rows.pop();
         const clean=v=>String(v??'').trim().replace(/[\u064B-\u065F]/g,'').replace(/[إأآ]/g,'ا').replace(/\s+/g,' ');
         const ar=clean(header[0])===columns[0][2];
         const labels=headings(ar);
@@ -122,11 +153,27 @@ window.PayrollSheet = (() => {
         }
         const sheet=XLSX.utils.aoa_to_sheet(data);
         sheet['!cols']=[19,32,13,19,19,19,18,20,22,16,16,16,20,21,38].map(wch=>({wch}));
-        if(template) for(let i=2;i<=data.length;i++) {
+        for(let i=2;i<=data.length;i++) {
             for(const [col,f] of Object.entries(formulas(i))) sheet[col+i].f=f;
         }
+        return serialize(sheet,data,ar,template,title(month),false);
+    }
+    function earlierReport(records,ar) {
+        const headers=Object.keys(records[0]);
+        const data=[headers,...records.map(row=>headers.map((key,j)=>{
+            const value=row[key];
+            if(value==null)return '';
+            return j>=3&&j<=12?Number(value):String(value);
+        }))];
+        const sheet=XLSX.utils.aoa_to_sheet(data);
+        sheet['!cols']=headers.map((k,i)=>({wch:i===0?39:Math.max(k.length+3,22)}));
+        return serialize(sheet,data,ar,false,'Payroll',true);
+    }
+    function serialize(sheet,data,ar,template,tab,legacy) {
+        if(data.length<2)throw Error('Empty payroll');
+        addTotals(sheet,data,ar,legacy?3:2);
         const book=XLSX.utils.book_new();
-        XLSX.utils.book_append_sheet(book,sheet,title(month));
+        XLSX.utils.book_append_sheet(book,sheet,tab);
         const zip=XLSX.CFB.read(new Uint8Array(XLSX.write(book,{type:'array',bookType:'xlsx'})),{type:'array'});
         const part=path=>XLSX.CFB.find(zip,'/xl/'+path);
         const replace=(file,s)=>{file.content=new TextEncoder().encode(s);file.size=file.content.length;};
@@ -139,17 +186,27 @@ window.PayrollSheet = (() => {
             node.append(child);
             return child;
         };
+        const bookFile=part('workbook.xml');
+        const wb=new DOMParser().parseFromString(new TextDecoder().decode(bookFile.content),'application/xml');
+        const calc=wb.querySelector('calcPr')||wb.createElementNS(ns,'calcPr');
+        calc.setAttribute('calcMode','auto');
+        calc.setAttribute('fullCalcOnLoad','1');
+        if(!calc.parentNode)wb.documentElement.append(calc);
+        replace(bookFile,new XMLSerializer().serializeToString(wb));
         const view=xml.querySelector('sheetView');
         if(ar) view.setAttribute('rightToLeft','1');
         add(view,'pane',{xSplit:2,ySplit:1,topLeftCell:'C2',activePane:'bottomRight',state:'frozen'});
         for(const tr of xml.querySelectorAll('sheetData row')) {
             const n=Number(tr.getAttribute('r'));
-            tr.setAttribute('ht',n===1?'38':'30');
+            const total=n===data.length+1;
+            tr.setAttribute('ht',n===1?'38':total?'34':'30');
             tr.setAttribute('customHeight','1');
             for(const c of tr.children) {
                 const col=c.getAttribute('r')[0];
-                const method=methods.findIndex(p=>p.includes(data[n-1][13]));
-                const style=n===1?1:col==='C'?2:col==='D'?3:col==='N'&&method>0?5+method:
+                const method=methods.findIndex(p=>p.includes(data[n-1]?.[13]));
+                const firstMoney=legacy?'E':'D';
+                const style=n===1?1:total?(col==='M'?12:col>=firstMoney&&col<'M'?11:10):
+                    legacy?(col>='E'&&col<='M'?4:9):col==='C'?2:col==='D'?3:col==='N'&&method>0?5+method:
                     col==='M'?5:col>='E'&&col<='L'?4:9;
                 c.setAttribute('s',style);
             }
@@ -168,7 +225,8 @@ window.PayrollSheet = (() => {
         const styles=[
             ['627FB2','FFFFFF',0],['819DE0','FFFFFF',0],['A2C183','132A15',2],
             ['FFFFFF','101828',2],['EFF5FF','10284A',2],['CBE1F5','264F9B',0],
-            ['DEEDC8','245638',0],['CEDCE2','244C60',0],['FFFFFF','101828',0]
+            ['DEEDC8','245638',0],['CEDCE2','244C60',0],['FFFFFF','101828',0],
+            ['304D79','FFFFFF',0],['304D79','FFFFFF',4],['086567','FFFFFF',4]
         ];
         const fonts=styles.map(([,color])=>'<font><b/><sz val="11"/><color rgb="FF'+color+'"/><name val="Calibri"/></font>').join('');
         const fills=styles.map(([color])=>'<fill><patternFill patternType="solid"><fgColor rgb="FF'+color+'"/><bgColor indexed="64"/></patternFill></fill>').join('');
@@ -177,18 +235,18 @@ window.PayrollSheet = (() => {
         const xf=styles.map(([,,id],i)=>'<xf numFmtId="'+id+'" fontId="'+(i+1)+'" fillId="'+(i+2)+'" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>').join('');
         const base='<xf numFmtId="0" fontId="0" fillId="0" borderId="0"/>';
         replace(part('styles.xml'),'<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'+
-            '<styleSheet xmlns="'+ns+'"><fonts count="10"><font><sz val="11"/><name val="Calibri"/></font>'+fonts+'</fonts>'+
-            '<fills count="11"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill>'+fills+'</fills>'+
+            '<styleSheet xmlns="'+ns+'"><fonts count="'+(styles.length+1)+'"><font><sz val="11"/><name val="Calibri"/></font>'+fonts+'</fonts>'+
+            '<fills count="'+(styles.length+2)+'"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill>'+fills+'</fills>'+
             '<borders count="2"><border><left/><right/><top/><bottom/><diagonal/></border><border>'+edges+'<diagonal/></border></borders>'+
-            '<cellStyleXfs count="1">'+base+'</cellStyleXfs><cellXfs count="10">'+base+xf+'</cellXfs>'+
+            '<cellStyleXfs count="1">'+base+'</cellStyleXfs><cellXfs count="'+(styles.length+1)+'">'+base+xf+'</cellXfs>'+
             '<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles><dxfs count="3">'+dxfs+'</dxfs></styleSheet>');
         return new Uint8Array(XLSX.CFB.write(zip,{fileType:'zip',type:'array',compression:true}));
     }
-    function download(rows,month,template=false) {
-        const bytes=workbook(rows,month,currentLang==='ar',template);
+    function download(rows,month,template=false,legacy=false) {
+        const bytes=legacy?earlierReport(rows,currentLang==='ar'):workbook(rows,month,currentLang==='ar',template);
         const link=document.createElement('a');
         link.href=URL.createObjectURL(new Blob([bytes],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}));
-        link.download='SYS-HR-Payroll-'+month+(template?'-template':'')+'.xlsx';
+        link.download='SYS-HR-'+(legacy?'SAR':'Payroll')+'-'+month+(template?'-template':'')+'.xlsx';
         document.body.append(link);
         try {link.click();} finally {link.remove();setTimeout(()=>URL.revokeObjectURL(link.href),60000);}
     }
