@@ -110,7 +110,7 @@ const payroll = (() => {
         }
     }
     async function refresh(tab=session?.tab,month=session?.month) {
-        if (!valid(session) || session.busy || session.draft || !Object.hasOwn(tabs(),tab) ||
+        if (!valid(session) || session.busy || session.draft || session.editor || !Object.hasOwn(tabs(),tab) ||
             (!session.manager && tab!=='dashboard')) return;
         const s = session = {...session,month,tab,rows:null};
         $('payrollSlip')?.remove();
@@ -120,7 +120,7 @@ const payroll = (() => {
         if (valid(s)) $('prBody').innerHTML = html;
     }
     function month(input) {
-        if (!valid(session,true) || session.busy || session.draft || !validMonth(input.value)) {
+        if (!valid(session,true) || session.busy || session.draft || session.editor || !validMonth(input.value)) {
             input.value = session?.month || '';
             return;
         }
@@ -142,14 +142,18 @@ const payroll = (() => {
                 ${s.rows.some(modern)&&s.rows.some(r=>!modern(r))?button('report(true)',L('Export earlier format','تصدير الصيغة السابقة')):''}
                 ${button('template()',L('Get template','تحميل النموذج'))}
                 <input type="file" id="prFile" hidden accept=".xlsx" onchange="payroll.upload(this)">
-                ${button('choose()',L('Review Excel file','مراجعة ملف إكسل'),true)}`:''}</div>
-            ${s.manager && !review && !s.rows.length?note(instructions()):''}
+                ${button('choose()',L('Review Excel file','مراجعة ملف إكسل'),!sheet)}
+                ${sheet?button('editPayroll()',L('Enter payroll','إدخال الرواتب'),true):''}`:''}</div>
+            ${s.manager && !review && !s.rows.length?note(sheet?L('Choose Enter payroll to start or resume your private draft. You can also use Excel.',
+                'اختر إدخال الرواتب لبدء مسودتك الخاصة أو متابعتها. يمكنك أيضاً استخدام إكسل.'):instructions()):''}
             ${s.duplicates && !review?note(L('Multiple payslips found for the same employee and month. Totals include every slip.','توجد عدة قسائم لنفس الموظف والشهر. تشمل الإجماليات جميع القسائم.'),true):''}
             ${review?`<div class="pr-review"><strong>${L('Review before release','مراجعة قبل الإصدار')} · ${displayMonth(s.month)}</strong>
                 <p>${modern(s.draft[0])?L('Verify all days, loans, Modad and net amounts. Release makes this batch visible to employees.','راجع الأيام والسلف ومُدد وصافي الرواتب. تظهر القسائم للموظفين بعد الإصدار.'):L('Verify all amounts and overtime against approved records. Release makes the entire batch visible to employees immediately.','راجع المبالغ والساعات مع السجلات المعتمدة. تظهر الدفعة كاملة للموظفين فور إصدارها.')}</p>
                 <label><input id="prApprove" type="checkbox" onchange="document.getElementById('prRelease').disabled=!this.checked">
                 <span>${L('I verified the full batch','راجعت جميع القسائم')} (${s.draft.length}) · ${modern(s.draft[0])?L('Net Salary','صافي الراتب'):labels().net_pay} <bdi>${fmt(sum(s.draft.map(r=>r.net_pay)))} SAR</bdi></span></label>
-                <div class="pr-tools">${button('cancel()',L('Discard batch','إلغاء الدفعة'))}
+                <div class="pr-tools">${s.editor?
+                    button('cancel()',L('Save and exit','حفظ وخروج'))+button('editPayroll()',L('Edit draft','تعديل المسودة')):
+                    button('cancel()',L('Discard batch','إلغاء الدفعة'))}
                 <button class="pr-btn pr-primary" id="prRelease" disabled onclick="payroll.release()">${L('Release all','إصدار الكل')}</button></div></div>`:''}
             <div id="prFeedback" aria-live="polite"></div><div id="prResults">${results(s,currentRows(s))}</div></div>`;
     }
@@ -229,7 +233,7 @@ const payroll = (() => {
         XLSX.writeFile(book,`SYS-HR-${name}-${session.month}.xlsx`);
     }
     function report(legacy=false) {
-        if (!valid(session,true) || session.draft || session.busy) return;
+        if (!valid(session,true) || session.draft || session.editor || session.busy) return;
         const hasSheet=session.rows.some(modern);
         const rows = filtered(session).filter(r=>!hasSheet || modern(r)!==legacy);
         if (!rows.length) return showToast(L('No payslips to export','لا توجد قسائم للتصدير'),'info');
@@ -286,15 +290,89 @@ const payroll = (() => {
             return row;
         });
     }
+    function showEditor(s) {
+        const editor=s.editor;
+        s.draft=null;
+        $('payrollSlip')?.remove();
+        const actions={
+            exit:()=>{
+                if(!valid(s,true)||s.busy)return;
+                if(editor.dirty&&!window.confirm(L('Discard unsaved edits? Your last saved draft will remain.',
+                    'هل تريد تجاهل التغييرات غير المحفوظة؟ ستبقى آخر مسودة محفوظة.')))return;
+                s.editor=null;
+                lock(s,false);
+                refresh();
+            },
+            save:async review=>{
+                if(!valid(s,true)||s.busy||s.editor!==editor)return;
+                const rows=window.PayrollEditor.selected(editor);
+                if(review&&(!rows.length||rows.some(r=>!r.result)))return;
+                lock(s,true);
+                ui.message();
+                try {
+                    const saved=await db.payrollDraft(s.month,'save',editor.revision,window.PayrollEditor.items(editor));
+                    if(!valid(s,true))return;
+                    if(!saved?.revision)throw Error();
+                    editor.revision=saved.revision;
+                    editor.dirty=false;
+                    ui.updateStatus();
+                    if(review) {
+                        s.draft=rows.map(r=>r.result);
+                        $('prBody').innerHTML=register(s);
+                    } else ui.message(L('Saved privately. You can resume this month from Enter payroll.',
+                        'حُفظت المسودة الخاصة. يمكنك متابعة هذا الشهر عبر إدخال الرواتب.'));
+                } catch(e) {
+                    if(valid(s,true))ui.message(e.message==='DRAFT_CHANGED'?
+                        L('A newer draft exists. Return to the register and reopen this month before editing.',
+                          'توجد مسودة أحدث. ارجع إلى السجل وافتح الشهر من جديد قبل التعديل.'):
+                        L('Unable to save. Check your access and refresh the employee list before retrying.',
+                          'تعذّر الحفظ. تحقق من صلاحياتك وحدّث قائمة الموظفين قبل إعادة المحاولة.'),true);
+                } finally {if(valid(s,true))lock(s,false);}
+            }
+        };
+        const ui=window.PayrollEditor.mount($('prBody'),editor,actions);
+        lock(s,false);
+    }
+    async function editPayroll() {
+        const s=session;
+        if(!sheet||!valid(s,true)||s.busy||s.tab!=='dashboard'||!s.rows)return;
+        if(s.editor){
+            if(s.draft) {
+                s.editor.query='';
+                s.editor.active=Math.max(0,s.editor.rows.findIndex(r=>r.fields.selected));
+            }
+            showEditor(s);
+            return;
+        }
+        if(s.draft)return;
+        lock(s,true);
+        try {
+            const [roster,saved]=await Promise.all([db.fetchPayrollInputs(s.month),db.payrollDraft(s.month,'load')]);
+            if(!valid(s,true))return;
+            const editor=window.PayrollEditor.create(roster,saved,s.month);
+            if(!editor.rows.length){
+                $('prFeedback').innerHTML=note(L('No eligible employees for this month','لا يوجد موظفون مؤهلون لهذا الشهر'));
+                return;
+            }
+            s.editor=editor;
+            showEditor(s);
+        } catch {
+            if(valid(s,true)){
+                s.editor=null;
+                $('prBody').innerHTML=register(s);
+                $('prFeedback').innerHTML=failed();
+            }
+        } finally {if(valid(s,true))lock(s,false);}
+    }
     function lock(s,busy) {
         s.busy = busy;
-        $('payrollMonth').disabled = busy || !!s.draft;
-        document.querySelectorAll('.pr-tabs button').forEach(b=>b.disabled=busy || !!s.draft);
+        $('payrollMonth').disabled = busy || !!s.draft || !!s.editor;
+        document.querySelectorAll('.pr-tabs button').forEach(b=>b.disabled=busy || !!s.draft || !!s.editor);
         $('prBody').inert = busy;
     }
     async function prepare(file) {
         const s = session;
-        if (!valid(s,true) || s.busy || s.draft || !s.rows) return;
+        if (!valid(s,true) || s.busy || s.draft || s.editor || !s.rows) return;
         lock(s,true);
         const feedback = (msg,error=false)=>{ $('prFeedback').innerHTML = note(safe(msg),error); };
         feedback(L('Checking payroll records…','جارٍ التحقق من بيانات الرواتب…'));
@@ -335,6 +413,8 @@ const payroll = (() => {
         const s = session;
         if (!valid(s,true) || !s.draft || s.busy) return;
         s.draft = null;
+        s.editor = null;
+        $('payrollSlip')?.remove();
         $('prBody').innerHTML = register(s);
         lock(s,false);
     }
@@ -343,10 +423,15 @@ const payroll = (() => {
         if (!valid(s,true) || s.busy || !s.draft || !$('prApprove')?.checked) return;
         lock(s,true);
         let confirmed = false;
-        try { confirmed = await db.releaseReviewedPayslips(s.month,s.draft); }
+        try {
+            confirmed = s.editor ?
+                (await db.payrollDraft(s.month,'release',s.editor.revision,s.draft))?.released===s.draft.length :
+                await db.releaseReviewedPayslips(s.month,s.draft);
+        }
         catch { /* A lost response may still mean a committed transaction. Reload before another review. */ }
         if (!valid(s,true)) return;
         s.draft = null;
+        s.editor = null;
         lock(s,false);
         showToast(confirmed?L('Payslips released','تم إصدار القسائم'):
             L('Release unconfirmed. Check the register before retrying.','لم يتم تأكيد الإصدار. تحقق من السجل قبل إعادة المحاولة.'),confirmed?'success':'error');
@@ -497,7 +582,7 @@ const payroll = (() => {
         await refresh();
     }
     return {
-        render,reset,month,tab:refresh,refresh,open,report,release,cancel,entry,save,overtime,estimate,
+        render,reset,month,tab:refresh,refresh,open,report,editPayroll,release,cancel,entry,save,overtime,estimate,
         close:()=>$('payrollSlip')?.close(),
         print:()=>{ if (valid(session) && !session.draft && $('payrollSlip')?.open) window.print(); },
         filter:()=>{ if (valid(session)) $('prResults').innerHTML = results(session,filtered(session)); },

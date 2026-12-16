@@ -2,7 +2,16 @@
 
 The web register uses the 15 columns in the payroll template. The workbook includes employee numbers and names. Payroll records are associated with the internal employee ID, so equal names do not combine loan balances.
 
-## Prepare and review a month
+## Enter payroll directly
+
+1. In Payroll, choose the pay period and select **Enter payroll**. Search by employee number or name. A saved draft for this period opens automatically for the manager who created it.
+2. Enter days, salary and adjustments. The form recalculates actual salary, remaining loan, net salary and the selected batch total. The opening loan is editable until the employee has a released monthly loan balance.
+3. Editing selects an employee. Uncheck anyone who should stay in the draft for later. Search filters the list and does not clear selections. Use **Save draft** before leaving the page. Only saved changes persist. Reopen the month if another tab saved a newer version.
+4. **Review selected** saves the private draft and shows the batch. **Edit draft** returns to the form. Only confirm release once every selected slip is correct. Release locks the published rows, leaves other draft entries private and makes no bank payments.
+
+Apply 20261216233000_payroll_drafts.sql after the monthly register migration. Use tests/payroll-drafts.local.sql on a disposable fixture or tests/payroll-drafts.staging.sql on Security Staging. Run node tests/payroll-editor.test.cjs against the built web app.
+
+## Prepare and review a month using Excel
 
 1. Choose the month in Payroll and select **Get template**. The worksheet tab identifies the month. The language of the page determines the header language and worksheet direction.
 2. Check employee numbers, names, monthly Basic Salary and Days. Days defaults to 30. Enter the opening loan when an employee first joins the monthly register. Leave unused adjustment cells blank or enter zero. Record new lending and repayment separately. Modad is the amount already paid through that channel. Choosing a payment method alone does not change the amount.
@@ -15,7 +24,7 @@ Previous Loan carries forward the last released Remaining Loan for each employee
 
 ## Deployment and verification
 
-Apply the monthly payroll migration after the reviewed payroll migration. The release function checks the existing payroll manager permission and rechecks amounts, roster and loan balances inside the transaction. Release requires an up-to-date web template. Earlier released slips retain the previous breakdown. The Vercel build includes the workbook module and register styles.
+Apply the monthly payroll migration after the reviewed payroll migration. The release function checks the existing payroll manager permission and rechecks amounts, roster and loan balances inside the transaction. For Excel uploads, release requires an up-to-date web template. Earlier released slips retain the previous breakdown. The Vercel build includes the workbook module and register styles.
 
 Use the disposable local payroll fixture with tests/payroll-sheet.local.sql for local database testing. On HR.sys Security Staging only, tests/payroll-sheet.staging.sql exercises synthetic releases and rolls them back. Run node tests/payroll-data.test.cjs, node tests/payroll-interaction.test.cjs and node tests/payroll-sheet.test.cjs after the Vercel build. The interaction fixtures use synthetic records only.
 
