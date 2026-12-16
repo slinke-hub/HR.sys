@@ -36,3 +36,21 @@
  .pr-sheet :is(td,th) {min-width:0}
  .pr-sheet th {overflow-wrap:normal}
 }
+
+/* Keep the totals aligned with the amount columns as the payroll sheet scrolls. */
+.pe-scroll,.pr-grid-wrap {scroll-padding-block-end:3.5rem}
+#payrollWorkspace .pr-sum>:is(th,td) {
+ position:sticky;top:auto;bottom:0;z-index:2;background:#304d79;color:white!important;
+ -webkit-text-fill-color:currentColor;font-weight:700;text-align:center;
+ padding:.76rem .26rem;border-top:2px solid #91b5ee;border-inline-end:1px solid #ffffff33;
+ border-bottom:0;font-variant-numeric:tabular-nums;line-height:1.2
+}
+#payrollWorkspace .pr-sum>:is(:first-child,:nth-child(2)) {z-index:3}
+#payrollWorkspace .pr-sum>[data-total] {white-space:nowrap}
+#payrollWorkspace .pr-sum>[data-total=net_pay] {background:#086567}
+#payrollWorkspace .pr-partial>:is(:first-child,:nth-child(2)) {background:#874514;white-space:normal}
+@container (max-width:740px) {
+ .pr-sheet tfoot {display:block}
+ #payrollWorkspace .pr-sheet .pr-sum>:is(th,td) {position:static;min-width:0;white-space:normal;overflow-wrap:anywhere;border-top:none}
+ .pr-sheet .pr-sum td:nth-child(2)::before,.pr-sheet .pr-sum td:last-child {display:none}
+}

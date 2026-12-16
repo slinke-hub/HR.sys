@@ -162,6 +162,24 @@ const payroll = (() => {
         if(['employee_code','employee_name','payment_method','payroll_note','days'].includes(key)) return safe(value||value===0?value:'—');
         return fmt(value);
     }
+    const dayCount = new Intl.NumberFormat('en-US',{maximumFractionDigits:2});
+    // Sum the rounded amounts for each employee, including those outside the release selection.
+    function totalRow(rows) {
+        if(!rows.length)return '';
+        const complete=rows.filter(Boolean);
+        const partial=complete.length!==rows.length;
+        const label=partial?L('Subtotal','الإجمالي الجزئي'):L('Total','الإجمالي');
+        const count=partial?L(complete.length+' of '+rows.length+' valid',complete.length+' من '+rows.length+' مكتمل'):
+            L(rows.length+' visible',rows.length+' ظاهر');
+        const labels=sheet.headings(currentLang==='ar');
+        const amounts=sheet.columns.slice(2,13).map(([key],i)=>{
+            const value=complete.length?sum(complete.map(r=>r[key])):null;
+            const display=key==='days'&&value!==null?dayCount.format(value):fmt(value);
+            return `<td data-total="${key}" data-label="${labels[i+2]}"><bdi dir="ltr">${display}</bdi></td>`;
+        }).join('');
+        return `<tr class="pr-sum${partial?' pr-partial':''}"><th scope="row">${label}</th>
+            <td>${count}</td>${amounts}<td colspan="2" aria-hidden="true"></td></tr>`;
+    }
     function salaryGrid(rows,indices) {
         const titles=sheet.headings(currentLang==='ar');
         const headers=titles.map(label=>`<th scope="col">${label}</th>`).join('');
@@ -172,7 +190,7 @@ const payroll = (() => {
             return `<td data-field="${safe(tone)}" data-label="${titles[i]}"><bdi>${content}</bdi></td>`;
         }).join('')}</tr>`).join('');
         return `<div class="pr-grid-wrap" tabindex="0" role="region" aria-label="${L('Monthly payroll','مسير الرواتب الشهري')}">
-            <table class="pr-sheet"><thead><tr>${headers}</tr></thead><tbody>${cells}</tbody></table></div>`;
+            <table class="pr-sheet"><thead><tr>${headers}</tr></thead><tbody>${cells}</tbody><tfoot>${totalRow(rows)}</tfoot></table></div>`;
     }
     function results(s,rows) {
         if (!rows.length) return note(currentRows(s).length?L('No matching payslips','لا توجد قسائم مطابقة'):
@@ -295,6 +313,7 @@ const payroll = (() => {
         s.draft=null;
         $('payrollSlip')?.remove();
         const actions={
+            totalRow,
             exit:()=>{
                 if(!valid(s,true)||s.busy)return;
                 if(editor.dirty&&!window.confirm(L('Discard unsaved edits? Your last saved draft will remain.',

@@ -103,6 +103,7 @@ window.PayrollEditor = (() => {
               <table class="pe-sheet">
                 <thead><tr>${labels.map(label=>`<th scope="col">${label}</th>`).join('')}</tr></thead>
                 <tbody id="peFields">${body}</tbody>
+                <tfoot id="peSums"></tfoot>
               </table>
               <p id="peEmpty" hidden>${t('No matches','لا توجد نتائج')}</p>
             </div>
@@ -122,7 +123,9 @@ window.PayrollEditor = (() => {
         function totals() {
             const chosen=selected(state);
             const visible=nodes.filter(n=>!n.hidden);
-            const count=visible.filter(n=>n.querySelector('input').checked).length;
+            const shown=visible.map(n=>state.rows[n.dataset.index]);
+            const count=shown.filter(row=>row.fields.selected).length;
+            find('peSums').innerHTML=actions.totalRow(shown.map(row=>row.result));
             find('peAll').disabled=!visible.length;
             find('peAll').checked=count>0&&count===visible.length;
             find('peAll').indeterminate=count>0&&count<visible.length;
