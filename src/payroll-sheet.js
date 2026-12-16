@@ -264,6 +264,12 @@ window.PayrollSheet = (() => {
             tr.setAttribute('customHeight','1');
             for(const c of tr.children) {
                 const col=c.getAttribute('r')[0];
+                // SheetJS emits empty strings as text. Excel arithmetic needs real blanks.
+                // Keep the cell itself so empty inputs still have their border and number format.
+                if(n>1 && !total && col>=(legacy?'D':'C') && col<='M' && c.getAttribute('t')==='str' && !c.textContent) {
+                    c.removeAttribute('t');
+                    c.replaceChildren();
+                }
                 const method=methods.findIndex(p=>p.includes(data[n-1]?.[13]));
                 const firstMoney=legacy?'E':'D';
                 const style=n===1?1:total?(col==='M'?12:col>=firstMoney&&col<'M'?11:10):
