@@ -32,6 +32,44 @@ window.PayrollSheet = (() => {
     const instructions = () => text(
         'Keep the month tab, employee numbers and names unchanged. Enter paid days and monthly basic salary. Blank adjustments count as zero. Set Previous Loan only for the first month. Actual Salary, Remaining Loan and Net Salary calculate automatically.',
         'لا تغيّر اسم ورقة الشهر أو أرقام الموظفين وأسماءهم. أدخل عدد الأيام والراتب الأساسي الشهري. تُحتسب التعديلات الفارغة بصفر. أدخل السلف السابقة للشهر الأول فقط. يُحسب الراتب الفعلي والمتبقي من السلفة وصافي الراتب تلقائياً.');
+    // One cent-based calculation for direct entry and spreadsheet review.
+    function calculate(emp,values,month,labels,fail,checkResult) {
+        const amount=j=>{
+            const v=values[j];
+            if(j>3 && (v==null || v==='')) return 0;
+            if(!['string','number'].includes(typeof v) || !/^\d{1,9}(\.\d{1,2})?$/.test(String(v))) fail(labels[j]);
+            return Math.round(Number(v)*100);
+        };
+        const days=amount(2),base=amount(3),prev=amount(5),loan=amount(6),repay=amount(7);
+        const bonus=amount(9),deduct=amount(10),modad=amount(11);
+        if(days>3100) fail(labels[2]);
+        if(emp.previous_loan!=null && prev!==Math.round(emp.previous_loan*100))
+            fail(text('Previous Loan has changed. Get a fresh template.','تغيّرت السلف السابقة. حمّل النموذج من جديد.'));
+        const actual=Math.round(base*days/3000);
+        const remaining=prev+loan-repay;
+        const net=actual-repay+bonus-deduct-modad;
+        for(const [j,v] of [[4,actual],[8,remaining],[12,net]]) {
+            if(v<0 && j===8) fail(text('Loan deduction exceeds the balance','استقطاع السلف يتجاوز الرصيد'));
+            if(v<0 && j===12) fail(text('Net salary cannot be negative','لا يمكن أن يكون صافي الراتب سالباً'));
+            if(v>99999999999) fail(labels[j]);
+            // Never trust cached spreadsheet results. Check any manually pasted result.
+            if(checkResult?.(j) && values[j]!=null && values[j]!=='' && amount(j)!==v)
+                fail(labels[j]);
+        }
+        const method=methods.find(pair=>pair.includes(String(values[13]||'-').trim()))?.[0];
+        if(!method) fail(labels[13]);
+        const note=String(values[14]??'').trim();
+        if(note.length>500) fail(labels[14]);
+        return {employee_id:emp.employee_id,employee_code:emp.employee_code,employee_name:emp.employee_name,
+            payroll_name_ar:emp.payroll_name_ar,month_year:month,days:days/100,base_salary:base/100,
+            actual_salary:actual/100,previous_loan:prev/100,new_loan:loan/100,loan_deduction:repay/100,
+            remaining_loan:remaining/100,bonus:bonus/100,deductions:deduct/100,modad:modad/100,net_pay:net/100,
+            payment_method:method,payroll_note:note};
+    }
+    function direct(emp,fields,month) {
+        const values=columns.map(([k])=>fields[k]);
+        return calculate(emp,values,month,headings(currentLang==='ar'),message=>{throw new RangeError(message);});
+    }
     function parse(buffer,inputs,month) {
         const book=XLSX.read(buffer,{type:'array',cellFormula:true,cellDates:true,sheetStubs:true});
         const sheet=book.Sheets[title(month)];
@@ -57,35 +95,7 @@ window.PayrollSheet = (() => {
                 seen.has(emp.employee_id) || emp.released || emp.future_release)
                 fail(text('Check employee, month and duplicate releases','تحقق من الموظف والشهر والقسائم السابقة'));
             seen.add(emp.employee_id);
-            const amount=j=>{
-                const v=values[j];
-                if(j>3 && (v==null || v==='')) return 0;
-                if(!['string','number'].includes(typeof v) || !/^\d{1,9}(\.\d{1,2})?$/.test(String(v))) fail(labels[j]);
-                return Math.round(Number(v)*100);
-            };
-            const days=amount(2),base=amount(3),prev=amount(5),loan=amount(6),repay=amount(7);
-            const bonus=amount(9),deduct=amount(10),modad=amount(11);
-            if(days>3100) fail(labels[2]);
-            if(emp.previous_loan!=null && prev!==Math.round(emp.previous_loan*100))
-                fail(text('Previous Loan has changed. Get a fresh template.','تغيّرت السلف السابقة. حمّل النموذج من جديد.'));
-            const actual=Math.round(base*days/3000);
-            const remaining=prev+loan-repay;
-            const net=actual-repay+bonus-deduct-modad;
-            for(const [j,v] of [[4,actual],[8,remaining],[12,net]]) {
-                if(v<0 || v>99999999999) fail(labels[j]);
-                // Never trust cached spreadsheet results. Check any manually pasted result.
-                if(!sheet[String.fromCharCode(65+j)+(i+2)]?.f && values[j]!=null && values[j]!=='' && amount(j)!==v)
-                    fail(labels[j]);
-            }
-            const method=methods.find(pair=>pair.includes(String(values[13]||'-').trim()))?.[0];
-            if(!method) fail(labels[13]);
-            const note=String(values[14]??'').trim();
-            if(note.length>500) fail(labels[14]);
-            return {employee_id:emp.employee_id,employee_code:emp.employee_code,employee_name:emp.employee_name,
-                payroll_name_ar:emp.payroll_name_ar,month_year:month,days:days/100,base_salary:base/100,
-                actual_salary:actual/100,previous_loan:prev/100,new_loan:loan/100,loan_deduction:repay/100,
-                remaining_loan:remaining/100,bonus:bonus/100,deductions:deduct/100,modad:modad/100,net_pay:net/100,
-                payment_method:method,payroll_note:note};
+            return calculate(emp,values,month,labels,fail,j=>!sheet[String.fromCharCode(65+j)+(i+2)]?.f);
         });
     }
     function workbook(rows,month,ar,template) {
@@ -172,5 +182,5 @@ window.PayrollSheet = (() => {
         document.body.append(link);
         try {link.click();} finally {link.remove();setTimeout(()=>URL.revokeObjectURL(link.href),60000);}
     }
-    return {columns,headings,display,order,parse,instructions,workbook,download};
+    return {columns,methods,direct,headings,display,order,parse,instructions,workbook,download};
 })();

@@ -1,0 +1,121 @@
+// Run after the Vercel build. Keep all test data, including releases, in memory.
+const assert=require('node:assert/strict');
+const path=require('node:path');
+const puppeteer=require('puppeteer');
+const {loadShell,root}=require('./web-shell-fixture.cjs');
+(async()=>{
+    const browser=await puppeteer.launch({headless:true});
+    try {
+        const page=await browser.newPage();
+        const errors=[];
+        page.on('pageerror',e=>errors.push(e.message));
+        await loadShell(page,path.join(root,'www-vercel'));
+        for (const ar of [false,true]) {
+            await page.setViewport({width:1480,height:890});
+            await page.evaluate(async ar=>{
+                currentUser={id:'manager'};
+                currentUserRole='ADMIN';
+                currentUserProfile={id:'manager',role:'ADMIN',emp_index:1,full_name:'Payroll Test'};
+                currentLang=window.currentLang=ar?'ar':'en';
+                document.documentElement.dir=ar?'rtl':'ltr';
+                document.documentElement.lang=currentLang;
+                document.documentElement.dataset.theme=ar?'dark':'light';
+                document.getElementById("toast-container")?.replaceChildren();
+                document.body.classList.remove('login-screen');
+                window.appUserPermissions=['dashboard','payroll'];
+                window.appUserDisabledFeatures=[];
+                const month=getRiyadhDateISO().slice(0,7);
+                const people=[{employee_id:'first',employee_code:'MQ-901',employee_name:'Demo One',payroll_name_ar:'موظف تجريبي',base_salary:3000,previous_loan:1565},
+                    {employee_id:'second',employee_code:'MQ-902',employee_name:'Demo Two',payroll_name_ar:'موظف آخر',base_salary:7000.01,previous_loan:null}];
+                window.slips=[];
+                Object.assign(db,{fetchReleasedPayslips:async()=>slips,fetchPayrollInputs:async()=>people,
+                    releaseReviewedPayslips:async(m,rows)=>{slips.push(...rows);return true;}});
+                await renderView('payroll',true);
+                window.saved={revision:null,items:[]};
+                db.payrollDraft=async(m,action,rev,rows)=>{
+                    if(m!==month)throw Error();
+                    if(action==='load')return structuredClone(saved);
+                    if(rev!==saved.revision)throw Error('DRAFT_CHANGED');
+                    if(action==='save'){
+                        window.saved={revision:crypto.randomUUID?.()||String(Math.random()),items:structuredClone(rows)};
+                        return {revision:saved.revision};
+                    }
+                    if(action==='release'){slips.push(...rows);return {released:rows.length};}
+                    throw Error();
+                };
+                await payroll.editPayroll();
+            },ar);
+            const edit=async(key,value)=>page.evaluate((k,v)=>{
+                const input=document.querySelector('[data-key="'+k+'"]');
+                input.value=v;input.dispatchEvent(new Event('input',{bubbles:true}));
+            },key,value);
+            const read=key=>page.$eval('[data-result="'+key+'"]',n=>n.innerText);
+            assert.ok(await page.$('#peReview'),await page.$eval('#prBody',n=>n.innerText.slice(-360)));
+            assert.ok(await page.$eval('#peReview',n=>n.disabled));
+            assert.ok(await page.$eval('[data-key="previous_loan"]',n=>n.readOnly));
+            await edit('days',ar?'١٥':'15');
+            assert.equal(await read('actual_salary'),'1,500.00');
+            await edit('base_salary','6000');
+            await edit('new_loan','500');
+            await edit('loan_deduction','700');
+            await edit('bonus','200');
+            await edit('deductions','100');
+            await edit('modad','400');
+            await edit('payment_method','Cash');
+            await edit('payroll_note',ar?'مكافأة أداء':'Performance bonus');
+            assert.equal(await read('actual_salary'),'3,000.00');
+            assert.equal(await read('remaining_loan'),'1,365.00');
+            assert.equal(await read('net_pay'),'2,000.00');
+            if(process.env.PAYROLL_SCREENSHOTS) await (await page.$('#payrollWorkspace')).screenshot({path:path.join(process.env.PAYROLL_SCREENSHOTS,ar?'entry-ar.png':'entry-en.png')});
+            await page.click('#peNext');
+            assert.equal(await page.$eval('[data-key="previous_loan"]',n=>n.readOnly),false);
+            await edit('previous_loan','100');
+            await edit('loan_deduction','101');
+            await page.click('#peReview');
+            assert.equal(await page.$('#prRelease'),null);
+            assert.ok(await page.$eval('#peError',n=>!n.hidden));
+            await edit('loan_deduction','50');
+            await edit('days','15');
+            assert.equal(await read('net_pay'),'3,450.01');
+            await page.click('#peInclude');
+            await page.click('#peSave');
+            assert.equal(await page.evaluate(()=>saved.items.length),2);
+            assert.equal(await page.evaluate(()=>slips.length),0);
+            await page.click('#peExit');
+            await page.waitForSelector('#prFind');
+            await page.click('[onclick="payroll.editPayroll()"]');
+            await page.waitForSelector('#peFields');
+            assert.equal(await read('net_pay'),'2,000.00');
+            await page.type('#peSearch','902');
+            assert.equal(await read('remaining_loan'),'50.00');
+            await page.click('#peAll');
+            assert.equal(await page.$eval('#peTotal',n=>n.innerText),'5,450.01 SAR');
+            await page.click('#peAll');
+            await page.click('#peReview');
+            await page.waitForSelector('#prApprove');
+            assert.equal(await page.$$eval('.pr-sheet tbody tr',nodes=>nodes.length),1);
+            await page.click('#prApprove');
+            await page.click('[onclick="payroll.editPayroll()"]');
+            await page.waitForSelector('#peFields');
+            await edit('bonus','300');
+            assert.equal(await read('net_pay'),'2,100.00');
+            for(const width of [320,390,768,1360]){
+                await page.setViewport({width,height:900});
+                assert.ok(await page.$eval('#payrollWorkspace',n=>n.scrollWidth<=n.clientWidth+1),String(width));
+            }
+            await page.click('#peReview');
+            await page.waitForSelector('#prApprove');
+            assert.ok(await page.$eval('#prRelease',n=>n.disabled));
+            await page.click('#prApprove');
+            await page.evaluate(()=>Promise.all([payroll.release(),payroll.release()]));
+            assert.deepEqual(await page.evaluate(()=>slips.map(r=>r.net_pay)),[2100]);
+            await page.evaluate(async()=>{await payroll.editPayroll();window.saved.revision='newer';});
+            await page.click('#peSave');
+            assert.ok(await page.$eval('#peNotice',n=>n.classList.contains('pr-error')));
+            await page.evaluate(()=>clearSessionViewState());
+            assert.equal(await page.$('#peFields'),null);
+        }
+        assert.deepEqual(errors,[]);
+        console.log('PASS direct entry, English and Arabic live results, partial batch, save, resume, review, edit and isolation');
+    } finally {await browser.close();}
+})().catch(e=>{console.error(e);process.exitCode=1;});

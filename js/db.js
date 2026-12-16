@@ -5553,6 +5553,13 @@ const db = {
         if (error || !Array.isArray(data)) throw new Error('Payroll inputs unavailable');
         return data;
     },
+    async payrollDraft(month, action, revision = null, items = null) {
+        const {data,error}=await supabaseClient.rpc('payroll_draft',{
+            p_month:month,p_action:action,p_revision:revision,p_items:items
+        });
+        if (error || !data) throw new Error(error?.message==='DRAFT_CHANGED'?'DRAFT_CHANGED':'Draft unavailable');
+        return data;
+    },
     async releaseReviewedPayslips(month, rows) {
         const { data, error } = await supabaseClient.rpc('release_reviewed_payslips', {
             p_month: month, p_rows: rows
