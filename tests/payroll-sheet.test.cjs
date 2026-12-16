@@ -30,7 +30,12 @@ const {loadShell,root}=require('./web-shell-fixture.cjs');
                     {employee_id:'second',employee_code:'MQ-902',employee_name:'Demo Two',payroll_name_ar:'موظف آخر',base_salary:7000.01,previous_loan:null}];
                 window.slips=[];
                 Object.assign(db,{fetchReleasedPayslips:async()=>slips,fetchPayrollInputs:async()=>people,
-                    releaseReviewedPayslips:async(m,rows)=>{slips.push(...rows);return true;}});
+                    payrollDraft:async(m,action,rev,items)=>{
+                        if(action==='load')return {revision:null,items:[]};
+                        if(action==='save')return {revision:'saved'};
+                        if(action==='release'&&rev==='saved'){slips.push(...items);return {released:items.length};}
+                        throw Error();
+                    }});
                 await renderView('payroll',true);
                 const click=HTMLAnchorElement.prototype.click;
                 const create=URL.createObjectURL;
@@ -41,7 +46,7 @@ const {loadShell,root}=require('./web-shell-fixture.cjs');
                 if(!url||!blob) throw Error(document.getElementById('prFeedback')?.innerText||'No payroll template');
                 const bytes=await blob.arrayBuffer();
                 const book=XLSX.read(bytes,{type:'array',cellStyles:true}),sheet=book.Sheets[book.SheetNames[0]];
-                const parse=(bytes,m=month)=>PayrollSheet.parse(bytes,people,m);
+                const parse=(bytes,m=month)=>PayrollSheet.parse(bytes,people,m).rows;
                 const fresh=parse(bytes);
                 const change=(key,value)=>sheet[key]={t:typeof value==='string'?'s':'n',v:value};
                 change('G2',500);change('H2',700);change('J2',200);change('K2',100);change('L2',400);
@@ -57,17 +62,54 @@ const {loadShell,root}=require('./web-shell-fixture.cjs');
                 if(!xml.includes('conditionalFormatting')||!xml.includes('sqref="N2:N3"')||!xml.includes('state="frozen"')||ar!==xml.includes('rightToLeft="1"')) throw Error('Workbook layout');
                 if(!xml.includes('r="O3"')) throw Error('Missing note border');
                 const denied=[];
-                for(const [addr,value] of [['F2',0],['C3',32],['H2',2500],['N2','unknown'],['A3','MQ-901'],['E2',1],['M2',{t:'n',v:1,f:'1+1'}]]){
+                for(const [addr,value] of [['F2',0],['C3',32],['H2',2500],['N2','unknown'],['A3','MQ-901'],['D2',{t:'n',v:1,f:'1+1'}]]){
                     const save=sheet[addr];
                     if(typeof value==='object')sheet[addr]=value;else change(addr,value);
                     try{parse(pack());}catch{denied.push(addr);}
                     sheet[addr]=save;
                 }
                 try{parse(updated,'2001-01');}catch{denied.push('period');}
-                const file=new File([updated],'Payroll.xlsx');
+                const formulas=[sheet.E2.f,sheet.I2.f,sheet.M2.f];
+                change('E2',1);change('I2',21);change('M2',99);
+                const file=new File([pack()],'Payroll.xlsx');
                 await payroll.upload({files:[file]});
+                const grid=document.querySelector('#peFields');
+                if(!grid||slips.length||document.querySelector('#prRelease'))throw Error('Expected editable import');
+                const values=()=>[...grid.rows[0].querySelectorAll('[data-result]')].map(n=>n.innerText);
+                if(values().join('|')!=='3,000.00|1,365.00|2,000.00')throw Error('Stale spreadsheet results');
+                const bonus=grid.querySelector('[data-key=bonus]');
+                bonus.value='210';bonus.dispatchEvent(new Event('input',{bubbles:true}));
+                if(values()[2]!=='2,010.00')throw Error('Import not editable');
+                // Test a partial, undated workbook over unsaved edits. Reject bad input without mutating the table.
+                const originalConfirm=window.confirm;
+                let confirms=0;
+                try {
+                    const subset=XLSX.utils.book_new();
+                    const cells=XLSX.utils.sheet_to_json(sheet,{raw:true,header:1,defval:null});
+                    if(ar){cells[0][6]='السلف الجديدة';cells[0][9]='المكافآت';cells[0][14]='ملاحظات';}
+                    cells[1][5]=null;
+                    const partial=XLSX.utils.aoa_to_sheet(cells.slice(0,2));
+                    XLSX.utils.book_append_sheet(subset,partial,'Sheet1');
+                    const send=()=>payroll.upload({files:[new File([XLSX.write(subset,{type:'array',bookType:'xlsx'})],'Partial.xlsx')]});
+                    window.confirm=()=>{confirms++;return false;};
+                    await send();
+                    if(confirms!==1||values()[2]!=='2,010.00')throw Error('Cancel changed the table');
+                    partial.A2.v='MQ-unknown';
+                    await send();
+                    if(!document.querySelector('#peNotice.pr-error')||confirms!==1||values()[2]!=='2,010.00')throw Error('Invalid partial import');
+                    partial.A2.v='MQ-901';
+                    window.confirm=()=>{confirms++;return true;};
+                    await send();
+                    const updatedGrid=document.querySelector('#peFields');
+                    if(confirms!==2||updatedGrid.rows[0].querySelector('[data-result=net_pay]').innerText!=='2,000.00'||
+                        updatedGrid.rows[1].querySelector('input').checked||updatedGrid.rows[1].querySelector('[data-key=days]').value!=='15')
+                        throw Error('Partial import failed');
+                    updatedGrid.rows[1].querySelector('input').click();
+                } finally {window.confirm=originalConfirm;}
+                document.querySelector('#peReview').click();
+                await Promise.resolve();
                 const rows=parse(updated);
-                return {fresh:fresh[0].actual_salary,denied,ref:sheet['!ref'],days:sheet.C2.v,formulas:[sheet.E2.f,sheet.I2.f,sheet.M2.f],
+                return {fresh:fresh[0].actual_salary,denied,ref:sheet['!ref'],days:sheet.C2.v,formulas,
                     headers:[...document.querySelectorAll('.pr-sheet th')].map(th=>th.innerText),
                     rows:rows.map(r=>[r.actual_salary,r.remaining_loan,r.net_pay,r.payment_method]),
                     feedback:document.querySelector('#prFeedback')?.innerText,fill:sheet.A1.s.fgColor?.rgb};
@@ -77,7 +119,7 @@ const {loadShell,root}=require('./web-shell-fixture.cjs');
             assert.equal(result.days,30);
             assert.ok(result.formulas.every(Boolean));
             assert.equal(result.fill,'627FB2');
-            assert.deepEqual(result.denied,['F2','C3','H2','N2','A3','E2','M2','period']);
+            assert.deepEqual(result.denied,['F2','C3','H2','N2','A3','D2','period']);
             assert.deepEqual(result.rows,[[3000,1365,2000,'Cash'],[3500.01,0,0,'-']]);
             assert.equal(result.headers.length,15,result.feedback);
             assert.equal(result.headers[12],ar?'صافي الراتب':'Net Salary');

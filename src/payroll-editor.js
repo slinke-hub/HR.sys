@@ -21,7 +21,7 @@ window.PayrollEditor = (() => {
                 if(changed) fields.selected=false;
                 return {emp,fields,touched:!!item,changed};
             });
-        const state={month,rows,revision:saved.revision,dirty:false,query:'',active:Math.max(0,rows.findIndex(r=>r.touched))};
+        const state={month,rows,revision:saved.revision,dirty:false,query:''};
         for(const row of rows) calculate(row,month);
         return state;
     }
@@ -37,34 +37,79 @@ window.PayrollEditor = (() => {
     const items=state=>state.rows.filter(r=>r.touched||r.fields.selected).map(r=>r.fields);
     const selected=state=>state.rows.filter(r=>r.fields.selected);
     const name=r=>sheet.display(r.emp,'employee_name',currentLang==='ar');
+    function merge(state,imported) {
+        const byId=new Map(imported.rows.map(r=>[r.employee_id,r]));
+        const matches=state.rows.filter(r=>byId.has(r.emp.employee_id));
+        if(matches.length!==byId.size) throw Error();
+        const overlaps=matches.filter(r=>r.touched).length;
+        const other=selected(state).some(r=>!byId.has(r.emp.employee_id));
+        if(imported.undated||overlaps||other) {
+            const prompt=t(`Import ${matches.length} rows into ${state.month}?`,`استيراد ${matches.length} صف إلى شهر ${state.month}؟`);
+            if(!window.confirm([prompt,
+                imported.undated?t('The worksheet has no month. Check the pay period.','الورقة بدون شهر. تأكد من شهر الرواتب.'):'',
+                overlaps?t(`This replaces ${overlaps} matching draft rows, including blank fields.`,`سيتم استبدال ${overlaps} صف من المسودة، بما في ذلك الحقول الفارغة.`):'',
+                other?t('Other rows stay in the draft and will be unchecked.','ستبقى الصفوف الأخرى في المسودة دون تحديد.'):''
+            ].filter(Boolean).join('\n')))return null;
+        }
+        const rows=state.rows.map(row=>{
+            const values=byId.get(row.emp.employee_id);
+            const fields={...row.fields,selected:!!values};
+            if(!values)return {...row,fields};
+            for(const key of Object.keys(fields)) {
+                if(key!=='selected' && key!=='employee_id')fields[key]=values[key];
+            }
+            const next={emp:row.emp,fields,touched:true,changed:false};
+            calculate(next,state.month);
+            if(next.error)throw new RangeError(next.error);
+            return next;
+        });
+        return {...state,rows,dirty:true,query:''};
+    }
     function mount(host,state,actions) {
-        const labels=sheet.headings(currentLang==='ar');
+        const ar=currentLang==='ar';
+        const labels=sheet.headings(ar);
         const find=id=>host.querySelector('#'+id);
-        const list=state.rows.map((row,i)=>`<div class="pe-person" data-index="${i}">
-            <input type="checkbox" aria-label="${t('Include','تضمين')} ${safe(row.emp.employee_code)}" ${row.fields.selected?'checked':''}>
-            <button type="button"><strong>${safe(name(row))}</strong><small><bdi>${safe(row.emp.employee_code)}</bdi> · <bdi></bdi></small></button>
-        </div>`).join('');
+        const cell=(row,j)=>{
+            const {emp,fields}=row,key=sheet.columns[j][0],v=fields[key],code=safe(emp.employee_code);
+            const fixed=j===5&&emp.previous_loan!=null;
+            const label=`${labels[j]} · ${code}`;
+            if(j===0)return `<td><label><input type="checkbox" aria-label="${t('Include','تضمين')} ${code}"><bdi>${code}</bdi></label></td>`;
+            if(j===1)return `<th scope="row"><bdi>${safe(name(row))}</bdi><small></small></th>`;
+            if([4,8,12].includes(j))return `<td data-result="${key}" dir="ltr"></td>`;
+            const control=j===13?`<select data-key="${key}" aria-label="${label}">${sheet.methods.map(m=>
+                `<option value="${m[0]}" ${m[0]===v?'selected':''}>${m[ar?1:0]}</option>`).join('')}</select>`:
+                `<input data-key="${key}" autocomplete="off" value="${safe(v)}" aria-label="${label}"
+                    ${fixed?'readonly tabindex="-1" title="'+t('Carried over','رصيد مرحّل')+'"':''}
+                    ${j===14?'maxlength="500" dir="auto"':'inputmode="decimal" maxlength="16" dir="ltr" placeholder="'+(j===2||j===3?'—':'0.00')+'"'}>`;
+            return `<td data-field="${key}">${control}</td>`;
+        };
+        const body=state.rows.map((row,i)=>`<tr data-index="${i}">${labels.map((_,j)=>cell(row,j)).join('')}</tr>`).join('');
         host.innerHTML=`<section class="pr-panel pe-panel">
             <header class="pr-head"><div><h3>${t('Enter payroll','إدخال الرواتب')} · <bdi>${state.month}</bdi></h3>
               <span id="peStatus" role="status"></span></div>
               <div class="pr-tools"><button class="pr-btn" id="peExit">${t('Back to register','العودة إلى السجل')}</button>
+              <input type="file" id="prFile" hidden accept=".xlsx" onchange="payroll.upload(this)">
+              <button class="pr-btn" id="peImport">${t('Import Excel','استيراد إكسل')}</button>
               <button class="pr-btn" id="peSave">${t('Save draft','حفظ المسودة')}</button>
               <button class="pr-btn pr-primary" id="peReview">${t('Review selected','مراجعة المحدد')}</button></div>
             </header>
             <p id="peNotice" role="alert" hidden></p>
-            <div class="pe-work">
-              <aside>
-                <input id="peSearch" type="search" autocomplete="off" value="${safe(state.query)}" aria-label="${t('Search employees','بحث عن موظف')}" placeholder="${t('Name or employee number','الاسم أو الرقم الوظيفي')}">
-                <label class="pe-check"><input type="checkbox" id="peAll">${t('Select visible employees','تحديد الموظفين الظاهرين')}</label>
-                <div class="pe-list">${list}<p id="peEmpty" hidden>${t('No matches','لا توجد نتائج')}</p></div>
-                <div class="pe-total" aria-live="polite"><span id="peCount"></span><strong id="peTotal"></strong></div>
-              </aside>
-              <section id="peFields"></section>
+            <div class="pe-controls">
+              <input id="peSearch" type="search" autocomplete="off" value="${safe(state.query)}" aria-label="${t('Search employees','بحث عن موظف')}" placeholder="${t('Name or employee number','الاسم أو الرقم الوظيفي')}">
+              <label class="pe-check"><input type="checkbox" id="peAll">${t('Select visible','تحديد الظاهر')}</label>
+              <div class="pe-total" aria-live="polite"><span id="peCount"></span><strong id="peTotal" dir="ltr"></strong></div>
             </div>
-            <footer>${t('Editing a row selects it. Review saves a private draft. Only release makes payslips visible to employees.',
-                'يُحدد الموظف تلقائياً عند التعديل. تحفظ المراجعة مسودة خاصة. تظهر القسائم للموظفين بعد الإصدار فقط.')}</footer>
+            <div class="pe-scroll" tabindex="0" role="region" aria-label="${t('Monthly payroll','مسير الرواتب الشهري')}">
+              <table class="pe-sheet">
+                <thead><tr>${labels.map(label=>`<th scope="col">${label}</th>`).join('')}</tr></thead>
+                <tbody id="peFields">${body}</tbody>
+              </table>
+              <p id="peEmpty" hidden>${t('No matches','لا توجد نتائج')}</p>
+            </div>
+            <footer>${t('Editing selects the row. Press Enter to move down. Shaded totals and carried loans are calculated automatically.',
+                'يُحدّد الصف عند التعديل. اضغط Enter للانتقال للأسفل. تُحسب الإجماليات المظللة والسلف المرحّلة تلقائياً.')}</footer>
         </section>`;
-        const nodes=[...host.querySelectorAll('.pe-person')];
+        const nodes=[...find('peFields').rows];
         const message=(msg='',error=false)=>{
             find('peNotice').hidden=!msg;
             find('peNotice').className=error?'pr-note pr-error':'pr-note';
@@ -91,57 +136,13 @@ window.PayrollEditor = (() => {
         function refreshRow(i) {
             const row=state.rows[i],el=nodes[i];
             el.querySelector('input').checked=row.fields.selected;
-            el.querySelector('small bdi:last-child').textContent=row.error?t('Check','مراجعة'):amount(row.result.net_pay);
-            el.classList.toggle('pe-invalid',!!row.error&&row.fields.selected);
-            if(i!==state.active) return;
-            for(const out of host.querySelectorAll('[data-result]')) out.textContent=amount(row.result?.[out.dataset.result]);
-            if(find('peInclude')) {
-                find('peInclude').checked=row.fields.selected;
-                find('peError').hidden=!row.error;
-                find('peError').textContent=row.error?t('Check ','تحقق من ')+row.error:'';
-            }
-        }
-        function draw(i) {
-            nodes[state.active].querySelector('button').removeAttribute('aria-current');
-            state.active=i;
-            nodes[i].querySelector('button').setAttribute('aria-current','true');
-            const {fields,emp,changed}=state.rows[i];
-            const field=j=>{
-                const key=sheet.columns[j][0],v=fields[key];
-                const fixed=j===5&&emp.previous_loan!=null;
-                const control=j===13?`<select data-key="${key}">${sheet.methods.map(m=>
-                    `<option value="${m[0]}" ${m[0]===v?'selected':''}>${m[currentLang==='ar'?1:0]}</option>`).join('')}</select>`:
-                    `<input data-key="${key}" autocomplete="off" value="${safe(v)}" ${fixed?'readonly':''}
-                      ${j===14?'maxlength="500" dir="auto"':'inputmode="decimal" maxlength="16" dir="ltr" placeholder="0.00"'}>`;
-                return `<label>${labels[j]}${fixed?' · '+t('Carried over','مرحّل'):''}${control}</label>`;
-            };
-            const output=j=>`<div><span>${labels[j]}</span><strong dir="ltr" data-result="${sheet.columns[j][0]}"></strong></div>`;
-            find('peFields').innerHTML=`<div class="pr-head"><h3>${safe(name(state.rows[i]))} <small><bdi>${safe(emp.employee_code)}</bdi></small></h3>
-                <label class="pe-check"><input id="peInclude" type="checkbox">${t('Include in payroll','تضمين في المسير')}</label></div>
-                ${changed?`<p class="pr-note">${t('The carried loan has changed. Review before selecting.','تغيّر الرصيد المرحّل. راجعه قبل التحديد.')}</p>`:''}
-                <div class="pe-results" aria-live="polite">${[4,8,12].map(output).join('')}</div>
-                <p class="pr-note pr-error" role="alert" id="peError" hidden></p>
-                <div class="pe-grid">${[2,3,13,5,6,7,9,10,11,14].map(field).join('')}</div>
-                <div class="pr-head pe-nav"><span>${t('Monthly salary ÷ 30 × days · SAR','الراتب الشهري ÷ ٣٠ × الأيام · ر.س')}</span>
-                <div class="pr-tools"><button id="pePrevious" class="pr-btn">${t('Previous','السابق')}</button>
-                <button id="peNext" class="pr-btn">${t('Next employee','الموظف التالي')}</button></div></div>`;
-            find('peInclude').onchange=e=>include(i,e.target.checked);
-            find('pePrevious').onclick=()=>move(-1);
-            find('peNext').onclick=()=>move(1);
-            refreshRow(i);
-            navigation();
-        }
-        function nearest(step) {
-            for(let i=state.active+step;nodes[i];i+=step) if(!nodes[i].hidden)return i;
-            return -1;
-        }
-        function navigation() {
-            find('pePrevious').disabled=nearest(-1)<0;
-            find('peNext').disabled=nearest(1)<0;
-        }
-        function move(step) {
-            const i=nearest(step);
-            if(i>=0){draw(i);nodes[i].scrollIntoView({block:'nearest'});}
+            el.classList.toggle('pe-selected',row.fields.selected);
+            el.classList.toggle('pe-invalid',!!row.error&&(row.touched||row.fields.selected));
+            el.querySelector('small').textContent=row.error&&(row.touched||row.fields.selected)?
+                t('Check ','تحقق من ')+row.error:row.changed?t('Loan balance changed','تغيّر رصيد السلفة'):'';
+            el.querySelector('select').parentElement.dataset.method=row.fields.payment_method;
+            el.querySelector('[data-key=payroll_note]').title=row.fields.payroll_note;
+            for(const out of el.querySelectorAll('[data-result]'))out.textContent=amount(row.result?.[out.dataset.result]);
         }
         function include(i,on) {
             const row=state.rows[i];
@@ -159,14 +160,10 @@ window.PayrollEditor = (() => {
                 const p=state.rows[i].emp;
                 n.hidden=![p.employee_code,p.employee_name,p.payroll_name_ar].some(v=>String(v||'').toLowerCase().includes(term));
             });
-            const first=nodes.findIndex(n=>!n.hidden);
-            find('peFields').hidden=first<0;
-            if(first>=0&&nodes[state.active].hidden)draw(first);
-            navigation();
             totals();
         }
+        const bodyEl=find('peFields');
         nodes.forEach((node,i)=>{
-            node.querySelector('button').onclick=()=>draw(i);
             node.querySelector('input').onchange=e=>include(i,e.target.checked);
             refreshRow(i);
         });
@@ -178,28 +175,44 @@ window.PayrollEditor = (() => {
             state.dirty=true;
             message();totals();
         };
-        find('peFields').oninput=e=>{
+        bodyEl.oninput=e=>{
             const el=e.target,key=el.dataset.key;
             if(!key||el.readOnly)return;
-            const row=state.rows[state.active];
+            const i=Number(el.closest('tr').dataset.index);
+            const row=state.rows[i];
             row.fields[key]=key==='payroll_note'?el.value:normalize(el.value);
             calculate(row,state.month);
-            include(state.active,true);
+            include(i,true);
         };
+        bodyEl.onkeydown=e=>{
+            if(e.key!=='Enter'||e.isComposing||!e.target.dataset.key||e.target.tagName==='SELECT')return;
+            e.preventDefault();
+            const step=e.shiftKey?-1:1;
+            for(let row=e.target.closest('tr')[step>0?'nextElementSibling':'previousElementSibling'];row;
+                row=row[step>0?'nextElementSibling':'previousElementSibling']) {
+                const next=row.querySelector('[data-key="'+e.target.dataset.key+'"]');
+                if(!row.hidden&&!next.readOnly){next.focus();next.select();break;}
+            }
+        };
+        find('peImport').onclick=()=>find('prFile').click();
         find('peExit').onclick=actions.exit;
         find('peSave').onclick=()=>actions.save(false);
         find('peReview').onclick=()=>{
             const bad=state.rows.findIndex(r=>r.fields.selected&&r.error);
             if(bad>=0) {
                 find('peSearch').value='';
-                filter();draw(bad);nodes[bad].scrollIntoView({block:'nearest'});
-                find('peFields').querySelector('input[data-key]').focus();
+                filter();
+                const row=state.rows[bad];
+                message(row.emp.employee_code+' · '+row.error,true);
+                const j=labels.indexOf(row.error);
+                const cell=nodes[bad].cells[j]?.querySelector('[data-key]:not([readonly])');
+                (cell||nodes[bad].querySelector('[data-key]')).focus();
                 return;
             }
             actions.save(true);
         };
-        draw(state.active);filter();
+        filter();
         return {message,updateStatus};
     }
-    return {create,mount,items,selected};
+    return {create,merge,mount,items,selected};
 })();
