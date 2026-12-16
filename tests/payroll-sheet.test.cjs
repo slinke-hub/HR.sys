@@ -55,14 +55,43 @@ const {loadShell,root}=require('./web-shell-fixture.cjs');
                 const updated=pack();
                 const report=PayrollSheet.workbook(parse(updated),month,ar,false);
                 const reportSheet=XLSX.read(report,{type:'array',cellStyles:true}).Sheets['Payroll '+month];
-                if(reportSheet.M2.v!==2000||reportSheet.I2.v!==1365||reportSheet.N2.s.fgColor.rgb!=='DEEDC8'||reportSheet.E2.f)
+                if(reportSheet.M2.v!==2000||reportSheet.I2.v!==1365||reportSheet.N2.s.fgColor.rgb!=='DEEDC8'||reportSheet.E2.f!==sheet.E2.f||reportSheet.M2.f!==sheet.M2.f)
                     throw Error('Unexpected released report');
+                const label=ar?'الإجمالي':'Total';
+                function checkTotals(ws,values,last=3) {
+                    const total=last+1;
+                    if(ws['A'+total]?.v!==label||ws['M'+total]?.s.fgColor.rgb!=='086567'||ws['D'+total]?.s.fgColor.rgb!=='304D79')
+                        throw Error('Missing or unstyled payroll total');
+                    for(const [i,col] of [...'CDEFGHIJKLM'].entries()){
+                        const cell=ws[col+total];
+                        if(cell.f!=='SUM('+col+'2:'+col+last+')'||cell.v!==values[i])throw Error('Incorrect total '+col+total+' '+cell.f+' '+cell.v);
+                    }
+                    if(ws['N'+total]?.f||ws['O'+total]?.f)throw Error('Unexpected text column formula');
+                }
+                checkTotals(sheet,[60,10000.01,10000.01,1565,0,0,1565,0,0,0,10000.01]);
+                checkTotals(reportSheet,[45,10000.01,6500.01,1565,500,700,1365,200,100,3900.01,2000]);
+                if(parse(report).length!==2)throw Error('Reimport treated totals as employees');
+                const single=PayrollSheet.workbook(parse(updated).slice(0,1),month,ar,false);
+                checkTotals(XLSX.read(single,{type:'array',cellStyles:true}).Sheets['Payroll '+month],
+                    [30,3000,3000,1565,500,700,1365,200,100,400,2000],2);
+                if(parse(single).length!==1)throw Error('Single row import');
+                if(!ar) {
+                    const staff=Array.from({length:1000},(_,i)=>({...people[0],employee_id:'sample-'+i,employee_code:'TEST-'+i}));
+                    const full=PayrollSheet.workbook(staff,month,false,true);
+                    const fullRows=PayrollSheet.parse(full,staff,month).rows;
+                    if(fullRows.length!==1000)throw Error('Footer changed employee capacity');
+                    const max=XLSX.read(full,{type:'array'}).Sheets['Payroll '+month];
+                    if(max.M1002.f!=='SUM(M2:M1001)'||max.M1002.v!==3000000)throw Error('Large total');
+                }
+                const settings=new TextDecoder().decode(XLSX.CFB.find(XLSX.CFB.read(report,{type:'array'}),'/xl/workbook.xml').content);
+                if(!settings.includes('calcMode="auto"')||!settings.includes('fullCalcOnLoad="1"'))throw Error('Automatic recalculation missing');
+                window.syntheticPayroll={template:Array.from(new Uint8Array(bytes)),report:Array.from(report)};
                 const zip=XLSX.CFB.read(new Uint8Array(bytes),{type:'array'});
                 const xml=new TextDecoder().decode(XLSX.CFB.find(zip,'/xl/worksheets/sheet1.xml').content);
                 if(!xml.includes('conditionalFormatting')||!xml.includes('sqref="N2:N3"')||!xml.includes('state="frozen"')||ar!==xml.includes('rightToLeft="1"')) throw Error('Workbook layout');
                 if(!xml.includes('r="O3"')) throw Error('Missing note border');
                 const denied=[];
-                for(const [addr,value] of [['F2',0],['C3',32],['H2',2500],['N2','unknown'],['A3','MQ-901'],['D2',{t:'n',v:1,f:'1+1'}]]){
+                for(const [addr,value] of [['F2',0],['C3',32],['H2',2500],['N2','unknown'],['A3','MQ-901'],['D2',{t:'n',v:1,f:'1+1'}],['C4',{t:'n',v:2,f:'SUM(C2:C4)'}],['B4','Demo']]){
                     const save=sheet[addr];
                     if(typeof value==='object')sheet[addr]=value;else change(addr,value);
                     try{parse(pack());}catch{denied.push(addr);}
@@ -116,12 +145,12 @@ const {loadShell,root}=require('./web-shell-fixture.cjs');
                     rows:rows.map(r=>[r.actual_salary,r.remaining_loan,r.net_pay,r.payment_method]),
                     feedback:document.querySelector('#prFeedback')?.innerText,fill:sheet.A1.s.fgColor?.rgb};
             },ar);
-            assert.equal(result.ref,'A1:O3');
+            assert.equal(result.ref,'A1:O4');
             assert.equal(result.fresh,3000);
             assert.equal(result.days,30);
             assert.ok(result.formulas.every(Boolean));
             assert.equal(result.fill,'627FB2');
-            assert.deepEqual(result.denied,['F2','C3','H2','N2','A3','D2','period']);
+            assert.deepEqual(result.denied,['F2','C3','H2','N2','A3','D2','C4','B4','period']);
             assert.deepEqual(result.rows,[[3000,1365,2000,'Cash'],[3500.01,0,0,'-']]);
             assert.equal(result.headers.length,15,result.feedback);
             assert.equal(result.headers[12],ar?'صافي الراتب':'Net Salary');
@@ -144,9 +173,30 @@ const {loadShell,root}=require('./web-shell-fixture.cjs');
                 await page.setViewport({width,height:810});
                 assert.ok(await page.$eval('#payrollWorkspace',el=>el.scrollWidth<=el.clientWidth+1),String(width));
             }
+            const legacy=await page.evaluate(async()=>{
+                const original=URL.createObjectURL,click=HTMLAnchorElement.prototype.click;
+                let data;
+                try{
+                    URL.createObjectURL=file=>{data=file;return original.call(URL,file);};
+                    HTMLAnchorElement.prototype.click=()=>{};
+                    window.slips=[{employee_name:'Demo',employee_id:'first',month_year:getRiyadhDateISO().slice(0,7),
+                        base_salary:1200,housing_allowance:100,transportation_allowance:0,other_allowances:0,
+                        commission:0,overtime_hours:2,overtime_pay:50,deductions:20,net_pay:1330}];
+                    await payroll.refresh();
+                    payroll.report();
+                    const legacy=XLSX.read(await data.arrayBuffer(),{type:'array'}).Sheets.Payroll;
+                    return [legacy.A3.v,legacy.D3.f,legacy.K3.v,legacy.M3.f,legacy.M3.v];
+                }finally{URL.createObjectURL=original;HTMLAnchorElement.prototype.click=click;}
+            });
+            assert.deepEqual(legacy,[ar?'الإجمالي':'Total','SUM(D2:D2)',1350,'SUM(M2:M2)',1330]);
+            if(process.env.PAYROLL_TEST_FILES){
+                const samples=await page.evaluate(()=>window.syntheticPayroll);
+                for(const [kind,bytes] of Object.entries(samples))
+                    fs.writeFileSync(path.join(process.env.PAYROLL_TEST_FILES,kind+(ar?'-ar':'-en')+'.xlsx'),Buffer.from(bytes));
+            }
             await page.evaluate(()=>{clearSessionViewState();});
         }
         assert.deepEqual(errors,[]);
-        console.log('PASS bilingual web payroll, styled workbook roundtrip, formulas, validation, release, payslip and mobile layouts');
+        console.log('PASS bilingual web payroll, live totals, earlier reports, styled workbook roundtrip, formulas, validation, release, payslip and mobile layouts');
     } finally {await browser.close();}
 })().catch(e=>{console.error(e);process.exitCode=1;});

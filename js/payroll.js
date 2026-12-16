@@ -244,10 +244,11 @@ const payroll = (() => {
         dialog.showModal();
     }
     function writeBook(data,name) {
-        const sheet = XLSX.utils.json_to_sheet(data);
-        sheet['!cols'] = Object.keys(data[0]).map((k,i)=>({wch:i===0?39:Math.max(k.length+3,22)}));
+        if(sheet&&name==='SAR')return sheet.download(data,session.month,false,true);
+        const worksheet = XLSX.utils.json_to_sheet(data);
+        worksheet['!cols'] = Object.keys(data[0]).map((k,i)=>({wch:i===0?39:Math.max(k.length+3,22)}));
         const book = XLSX.utils.book_new();
-        XLSX.utils.book_append_sheet(book,sheet,'Payroll');
+        XLSX.utils.book_append_sheet(book,worksheet,'Payroll');
         XLSX.writeFile(book,`SYS-HR-${name}-${session.month}.xlsx`);
     }
     function report(legacy=false) {
