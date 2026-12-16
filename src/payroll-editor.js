@@ -21,7 +21,8 @@ window.PayrollEditor = (() => {
                 if(changed) fields.selected=false;
                 return {emp,fields,touched:!!item,changed};
             });
-        const state={month,rows,revision:saved.revision,dirty:false,query:''};
+        // Retain the roster for import diagnostics. Only eligible rows are editable or saved.
+        const state={month,rows,roster:inputs,revision:saved.revision,dirty:false,query:''};
         for(const row of rows) calculate(row,month);
         return state;
     }

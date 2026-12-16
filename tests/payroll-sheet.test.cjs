@@ -123,6 +123,43 @@ const {loadShell,root}=require('./web-shell-fixture.cjs');
                     if(!question.includes(custom)||!question.includes(month)||document.querySelector('#peFields')||slips.length)
                         throw Error('Unconfirmed renamed worksheet changed payroll');
                 } finally {window.confirm=confirmBefore;}
+                // Codes are authoritative, names may use either registered language.
+                const identityBook=(code,name,second=false)=>{
+                    const cells=XLSX.utils.sheet_to_json(sheet,{raw:true,header:1,defval:null}).slice(0,second?3:2);
+                    cells[1][0]=code;cells[1][1]=name;
+                    if(second){cells[2][0]='mq-01';cells[2][1]=name;}
+                    const copy=XLSX.utils.book_new();
+                    XLSX.utils.book_append_sheet(copy,XLSX.utils.aoa_to_sheet(cells),'Payroll '+month);
+                    return XLSX.write(copy,{type:'array',bookType:'xlsx'});
+                };
+                const first={...people[0],employee_code:'MQ-01'};
+                for(const [code,name] of [[1,'Demo One'],['mq 1',' DEMO\u00a0 One '],['MQ‑٠١','مُوظف تـجريبي'],
+                    ['\u200fMQ - ۰۱\u200e','موظف تجريبي'],['MQ01','Demo One']]) {
+                    const result=PayrollSheet.parse(identityBook(code,name),[first],month).rows[0];
+                    if(result.employee_code!=='MQ-01'||result.employee_id!=='first'||result.employee_name!=='Demo One'||result.net_pay!==2000)
+                        throw Error('Incorrect canonical employee match');
+                }
+                const expectedError=(bytes,roster,marker)=>{
+                    let message='';
+                    try{PayrollSheet.parse(bytes,roster,month);}catch(e){message=e.message;}
+                    if(!message.includes(marker))throw Error('Missing payroll error '+marker+' in '+message);
+                };
+                const validEmployee=identityBook('MQ-01','Demo One');
+                expectedError(validEmployee,[first,{...people[1],employee_code:'mq1'}],ar?'مكرر':'Multiple profiles');
+                expectedError(identityBook('1','Demo One',true),[first],ar?'الموظف مكرر':'Duplicate employee');
+                expectedError(identityBook('MQ-99','Demo One'),[first],'A2');
+                expectedError(identityBook('','Demo One'),[first],'A2');
+                expectedError(identityBook('MQ-01','Demo Two'),[first,people[1]],'B2');
+                expectedError(identityBook('MQ-01',''),[first],'B2');
+                expectedError(identityBook('MQ-01','Demo'),[first],'B2');
+                for(const [flag,marker] of [['released',ar?'صدرت قسيمة هذا':'already released'],['future_release',ar?'لشهر لاحق':'later payslip']]){
+                    people[0][flag]=true;
+                    try {
+                        await payroll.upload({files:[new File([updated],'Locked.xlsx')]});
+                        if(!document.querySelector('#prFeedback')?.innerText.includes(marker)||document.querySelector('#peFields')||slips.length)
+                            throw Error('Missing release lock '+flag);
+                    } finally {delete people[0][flag];}
+                }
                 const formulas=[sheet.E2.f,sheet.I2.f,sheet.M2.f];
                 change('E2',1);change('I2',21);change('M2',99);
                 const file=new File([pack()],'Payroll.xlsx');
@@ -154,6 +191,13 @@ const {loadShell,root}=require('./web-shell-fixture.cjs');
                     await send();
                     if(!document.querySelector('#peNotice.pr-error')||confirms!==1||values()[2]!=='2,010.00')throw Error('Invalid partial import');
                     partial.A2.v='MQ-901';
+                    partial.B2.v='Demo Two';
+                    await send();
+                    const mismatch=document.querySelector('#peNotice.pr-error')?.innerText;
+                    if(!mismatch?.includes('B2')||!mismatch.includes(ar?'موظف تجريبي':'Demo One')||confirms!==1||values()[2]!=='2,010.00')
+                        throw Error('Mismatched name changed the draft');
+                    partial.A2.v='mq‑٩٠١';
+                    partial.B2.v=ar?'DEMO  ONE':'مُوظف تجريبي';
                     window.confirm=()=>{confirms++;return true;};
                     await send();
                     const updatedGrid=document.querySelector('#peFields');
@@ -222,6 +266,6 @@ const {loadShell,root}=require('./web-shell-fixture.cjs');
             await page.evaluate(()=>{clearSessionViewState();});
         }
         assert.deepEqual(errors,[]);
-        console.log('PASS bilingual web payroll, renamed worksheet confirmation and period checks, live totals, earlier reports, styled workbook roundtrip, formulas, validation, release, payslip and mobile layouts');
+        console.log('PASS bilingual web payroll, employee matching and release locks, renamed worksheet confirmation and period checks, live totals, earlier reports, styled workbook roundtrip, formulas, validation, release, payslip and mobile layouts');
     } finally {await browser.close();}
 })().catch(e=>{console.error(e);process.exitCode=1;});

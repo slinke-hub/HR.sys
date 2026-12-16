@@ -410,7 +410,7 @@ const payroll = (() => {
             if(!/\.xlsx$/i.test(file.name)||file.size>2*1024*1024)throw Error();
             const bytes=await file.arrayBuffer();
             if(!valid(s,true))return;
-            const imported=sheet.parse(bytes,editor.rows.map(r=>r.emp),s.month);
+            const imported=sheet.parse(bytes,editor.roster,s.month);
             const merged=window.PayrollEditor.merge(editor,imported);
             if(!merged)return;
             s.editor=merged;

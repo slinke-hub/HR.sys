@@ -121,6 +121,48 @@ window.PayrollSheet = (() => {
         }
         return name||text('Untitled','بدون عنوان');
     }
+    // Match a unique roster number first. Names corroborate the number and never select a different employee.
+    const identityText=value=>String(value??'').normalize('NFC').replace(/\p{Cf}/gu,'').trim().replace(/\s+/g,' ');
+    function employeeNumber(value) {
+        const code=identityText(value).toUpperCase().replace(/[٠-٩]/g,d=>String(d.charCodeAt(0)-1632))
+            .replace(/[۰-۹]/g,d=>String(d.charCodeAt(0)-1776));
+        const mq=/^(?:MQ ?[\p{Pd}−]? ?)?(\d+)$/u.exec(code);
+        return mq?'MQ-'+mq[1].replace(/^0+/,'').padStart(2,'0'):code;
+    }
+    const employeeName=value=>identityText(value).toLowerCase().replace(/[\u0640\u064B-\u065F\u0670]/g,'')
+        .replace(/[إأآٱ]/g,'ا');
+    function employeeMatcher(inputs,month) {
+        const roster=new Map(),seen=new Map();
+        for(const emp of inputs) {
+            const key=employeeNumber(emp.employee_code);
+            if(key)roster.set(key,roster.has(key)?null:emp);
+        }
+        return (values,n,fail)=>{
+            const code=employeeNumber(values[0]);
+            const emp=roster.get(code);
+            const codeError=(en,ar)=>fail('A'+n+' · '+text(en,ar));
+            if(!code)codeError('Enter the employee number.','أدخل رقم الموظف.');
+            if(emp===null)codeError('Multiple profiles share this number. Check the employee records.',
+                'رقم الموظف مكرر في النظام. راجع سجلات الموظفين.');
+            if(!emp)codeError('Number missing from the active roster. Check this month’s template.',
+                'الرقم غير موجود في قائمة الموظفين النشطين. راجع نموذج هذا الشهر.');
+            if(emp.released)codeError('Payslip already released for '+month+'.','صدرت قسيمة هذا الموظف لشهر '+month+'.');
+            if(emp.future_release)codeError('A later payslip has already been released. Check the selected month.',
+                'صدرت قسيمة لهذا الموظف لشهر لاحق. تحقق من الشهر المحدد.');
+            if(!emp.employee_id||!identityText(emp.employee_name))codeError('Incomplete employee profile. Check payroll setup.',
+                'بيانات الموظف غير مكتملة. راجع إعداد الرواتب.');
+            if(seen.has(emp.employee_id))codeError('Duplicate employee. First listed in A'+seen.get(emp.employee_id)+'.',
+                'الموظف مكرر. ظهر أولاً في A'+seen.get(emp.employee_id)+'.');
+            const name=employeeName(values[1]);
+            if(!name||![emp.employee_name,emp.payroll_name_ar].some(v=>employeeName(v)===name)) {
+                const expected=identityText(display(emp,'employee_name',currentLang==='ar'));
+                fail('B'+n+' · '+text('Name mismatch. Verify A'+n+' before editing. The registered name for '+emp.employee_code+' is “'+expected+'”.',
+                    'الاسم غير مطابق. تحقق من A'+n+' قبل التعديل. الاسم المسجل للرقم '+emp.employee_code+' هو «'+expected+'».'));
+            }
+            seen.set(emp.employee_id,n);
+            return emp;
+        };
+    }
     // Calculated cells are discarded. Workbook formulas are never evaluated or saved.
     function parse(buffer,inputs,month) {
         const book=XLSX.read(buffer,{type:'array',cellFormula:true,cellDates:true,sheetStubs:true});
@@ -146,17 +188,12 @@ window.PayrollSheet = (() => {
         const labels=headings(ar);
         const aliases=ar?{6:['السلف الجديدة'],9:['المكافآت','المكافئات'],14:['ملاحظات']}:{14:['Notes']};
         if(labels.some((label,i)=>![label,...aliases[i]||[]].some(title=>clean(title)===clean(header[i])))) throw Error();
-        const active=new Map(inputs.map(r=>[r.employee_code,r]));
-        const seen=new Set();
+        const matchEmployee=employeeMatcher(inputs,month);
         const parsed=[];
         rows.forEach((values,i)=>{
             if(values.every((v,j)=>[4,8,12].includes(j)||v==null||v==='')) return;
             const fail=msg=>{throw new RangeError(text('Row ','الصف ')+(i+2)+' · '+msg);};
-            const emp=active.get(String(values[0]??'').trim());
-            if(!emp || !emp.employee_code || !emp.employee_name || display(emp,'employee_name',ar).trim()!==String(values[1]??'').trim() ||
-                seen.has(emp.employee_id) || emp.released || emp.future_release)
-                fail(text('Check employee, month and duplicate releases','تحقق من الموظف والشهر والقسائم السابقة'));
-            seen.add(emp.employee_id);
+            const emp=matchEmployee(values,i+2,fail);
             if(emp.previous_loan!=null && (values[5]==null || values[5]==='')) values[5]=emp.previous_loan;
             parsed.push(calculate(emp,values,month,labels,fail));
         });
