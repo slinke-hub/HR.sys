@@ -3076,8 +3076,8 @@ function canCurrentUserUseFeature(featureId) {
     return !((permission?.disabled_features || []).includes(featureId));
 }
 function hasExplicitPageGrant(viewId) {
-    if (window.ExpensesV2 && viewId === 'expenses_beta' &&
-        (Number(currentUserProfile?.emp_index) === 4 || hasExplicitPageGrant('expenses'))) return true;
+    if (window.ExpensesV2 && viewId === 'expenses') return hasExplicitPageGrant('expenses_beta');
+    if (window.ExpensesV2 && viewId === 'expenses_beta' && Number(currentUserProfile?.emp_index) === 4) return true;
     if (viewId === 'users') return canCurrentUserManageUsers();
     if (!viewId || isAdminRole(currentUserRole || currentUserProfile?.role)) return true;
     if (Array.isArray(window.appUserPermissions) && window.appUserPermissions.includes(viewId)) return true;
@@ -3157,11 +3157,6 @@ window.updateSidebarVisibility = async function () {
 
     const isAdmin = isAdminRole(normalizedRole);
     const canManageUsers = canCurrentUserManageUsers();
-    const legacyExpenses = document.querySelector('[data-view="expenses"] span');
-    if (window.ExpensesV2 && legacyExpenses) {
-        legacyExpenses.removeAttribute('data-i18n');
-        legacyExpenses.textContent = currentLang === 'ar' ? 'طلبات التعويض' : 'Expense requests';
-    }
     const canShowPage = viewId => viewId==='notifications' ? inbox.allowed() : hasExplicitPageGrant(viewId);
 
     document.querySelectorAll('.sidebar-nav > .nav-item[data-view]').forEach(item => {
@@ -6674,7 +6669,7 @@ async function renderAdminPageAccess() {
         { id: 'projects', label: localize('Projects', 'المشاريع'), icon: 'briefcase-business', group: 'business' },
         { id: 'clients', label: localize('Clients', 'العملاء'), icon: 'contact-round', group: 'business' },
         { id: 'payroll', label: localize('Payroll', 'الرواتب'), icon: 'wallet-cards', group: 'finance' },
-        { id: 'expenses', label: window.ExpensesV2 ? localize('Expense requests', 'طلبات التعويض') : localize('Expenses', 'المصروفات'), icon: 'receipt', group: 'finance' },
+        ...(!window.ExpensesV2 ? [{ id: 'expenses', label: localize('Expenses', 'المصروفات'), icon: 'receipt', group: 'finance' }] : []),
         { id: 'documents', label: localize('Documents', 'المستندات'), icon: 'files', group: 'records' },
         { id: 'custody_handover', label: localize('Custody & Handover', 'العهد والتسليم'), icon: 'package-check', group: 'records' },
         { id: 'archived', label: localize('Archived Records', 'السجلات المؤرشفة'), icon: 'archive', group: 'records' }
@@ -13941,6 +13936,7 @@ window.renderView = async function (viewId, isBack = false) {
     }
     // Preserve old bookmarks/notification links while keeping Task Manager as
     // the single canonical destination.
+    if (window.ExpensesV2 && viewId === 'expenses') viewId = 'expenses_beta';
     if (viewId === 'tasks_v2') viewId = 'tasks';
     // Community has been retired; send old links/bookmarks to the dashboard.
     if (viewId === 'community') viewId = 'dashboard';
@@ -14057,7 +14053,7 @@ window.renderView = async function (viewId, isBack = false) {
                 content = await renderPayrollModule();
                 if (!content) return;
                 break;
-            case 'expenses': content = await renderExpenses(); break;
+            case 'expenses': content = window.ExpensesV2 ? '' : await renderExpenses(); break;
             case 'analytics': content = await renderAnalytics(); break;
             case 'admin': content = await renderAdmin(); break;
             case 'admin_page_access': content = await renderAdminPageAccess(); break;
@@ -19752,7 +19748,7 @@ async function renderEmployeeRequestsWithApprovalHistory() {
     const [leaves, docs, expenses, genericRequests, workflows] = await Promise.all([
         db.fetchLeaveRequests(visibleEmployeeIds),
         db.fetchDocuments(visibleEmployeeIds),
-        db.fetchExpenses(visibleEmployeeIds),
+        window.ExpensesV2 ? [] : db.fetchExpenses(visibleEmployeeIds),
         db.fetchGenericRequests(visibleEmployeeIds),
         db.fetchRequestApprovalWorkflows()
     ]);
@@ -19930,7 +19926,7 @@ async function renderEmployeeRequestsWithApprovalHistory() {
         <div class="page-header fade-in-up">
             <div>
                 <h1 class="page-title">${t('req_all')}</h1>
-                <p class="page-subtitle">${t('req_sub')}</p>
+                <p class="page-subtitle">${window.ExpensesV2 ? (currentLang === 'ar' ? 'عرض طلبات الموظفين ومتابعتها.' : 'View and track employee requests.') : t('req_sub')}</p>
             </div>
             ${isAdmin ? `<button type="button" class="btn-primary" data-testid="admin-new-employee-request" onclick="showNewRequestModal(true)"><i data-lucide="file-signature"></i> ${t('leave_new_req') || t('ui_new_request') || 'New Request'}</button>` : ''}
             ${!isAdmin && canCurrentUserUseFeature('request_edit') ? `<button type="button" class="btn btn-primary" onclick="showNewRequestModal(true)"><i data-lucide="plus"></i>${peopleLabel('My new request','طلب شخصي جديد')}</button>` : ''}
@@ -19979,7 +19975,7 @@ async function renderEmployeeRequestsWithApprovalHistory() {
                     <select id="reqType" class="form-control" onchange="filterRequests()">
                         <option value="ALL">${t('req_type_all')}</option>
                         <option value="Leave">${t('req_type_leave')}</option>
-                        <option value="Expense">${t('req_type_exp')}</option>
+                        ${window.ExpensesV2 ? '' : '<option value="Expense">' + t('req_type_exp') + '</option>'}
                         <option value="Document">Document / Financial</option>
                         ${[...new Set(allRequests.map(request => request.type))].filter(type => !['Leave', 'Expense', 'Document', 'Loan Request'].includes(type)).map(type => `<option value="${escapeHTML(type)}">${escapeHTML(type)}</option>`).join('')}
                         <option value="Loan Request">Loan Request</option>
@@ -20267,7 +20263,7 @@ async function renderArchivedRequests() {
 
     // Fetch data
     const [leaves, docs, expenses, genericRequests, workflows] = await Promise.all([
-        db.fetchLeaveRequests(), db.fetchDocuments(), db.fetchExpenses(),
+        db.fetchLeaveRequests(), db.fetchDocuments(), window.ExpensesV2 ? [] : db.fetchExpenses(),
         db.fetchGenericRequests(), db.fetchRequestApprovalWorkflows()
     ]);
     const workflowMap = new Map(workflows.map(workflow => [`${workflow.source_table}:${workflow.source_id}`, workflow]));
@@ -21174,7 +21170,7 @@ async function renderApprovals() {
     const [allTasks, allUsers, allProjects, departments, workflows, leaves, documents, expenses, genericRequests] = await Promise.all([
         db.fetchTasks(), db.fetchUsers(), db.fetchProjects(), db.fetchDepartments(),
         db.fetchRequestApprovalWorkflows(), db.fetchLeaveRequests(), db.fetchDocuments(),
-        db.fetchExpenses(), db.fetchGenericRequests()
+        window.ExpensesV2 ? [] : db.fetchExpenses(), db.fetchGenericRequests()
     ]);
     const profile = (allUsers || []).find(user => user.id === currentUser?.id) || currentUserProfile || {};
     const isAdmin = isTaskAdmin();

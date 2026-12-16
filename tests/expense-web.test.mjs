@@ -20,7 +20,7 @@ const entries = [
   {id:'4',kind:'invoice',day:'2026-12-04',item:'Espresso beans',department:'Coffee Corner',amount:120.01},
   {id:'5',kind:'invoice',day:'2026-12-05',item:'Party decorations',department:'Party',amount:45},
   {id:'6',kind:'invoice',day:'2026-12-06',item:'Acrylic paints',department:'Art',amount:995}
-].map((r,i)=>({...r,revision:1,code:90+i,owner:String(i),employee:'Example User'}));
+].map((r,i)=>({...r,status:'approved',source:r.kind==='invoice'?'cash':null,posted:r.day,revision:1,code:90+i,owner:String(i),employee:'Example User'}));
 const data=ledger({manager:true,entries});
 assert.equal(data.remaining,-11000);
 const en=s=>s;
@@ -28,20 +28,40 @@ const rows = (wb,i)=>X.utils.sheet_to_json(wb.Sheets[wb.SheetNames[i]],{header:1
 const read = wb=>X.read(X.write(wb,{type:'buffer',bookType:'xlsx'}));
 const wb=read(report(X,data,'2026-12-04','2026-12-05',en));
 assert.equal(rows(wb,0).length,4);
-assert.deepEqual(rows(wb,0)[1].slice(4),[1100,120.01,930]);
-assert.equal(rows(wb,0).at(-1)[5],165.01);
+assert.deepEqual(rows(wb,0)[1].slice(6),[120.01,120.01,1100,930]);
+assert.equal(rows(wb,0).at(-1)[7],165.01);
 assert.equal(rows(wb,1)[1][4],950.01);
 assert.equal(rows(wb,1).at(-1)[4],885);
 const own=ledger({manager:false,entries:[{...entries[1],item:'=SUM(5,1)'}]});
 const privateReport=read(report(X,own,'2026-12-02','2026-12-02',en));
 assert.equal(privateReport.SheetNames.length,1);
 assert.equal(privateReport.Sheets.Invoices.B2.t,'s');
-assert.equal(rows(privateReport,0)[0].length,5);
+assert.equal(rows(privateReport,0)[0].length,8);
 assert.equal(report(X,own,'2027-01-01','2027-01-02',en),null);
+
+const mixed=ledger({manager:true,entries:[
+  entries[0],
+  {...entries[1],posted:null,status:'pending'},
+  {...entries[3],source:'personal',posted:'2026-12-09',status:'reimbursed'},
+  {...entries[4],source:'card',posted:null},
+  {...entries[5],source:'personal',status:'approved',posted:null},
+  {...entries[4],status:'void',reversed:'2026-12-12'}
+]});
+assert.equal(mixed.spent,12001);
+assert.equal(mixed.approved,116001);
+assert.equal(mixed.cards,4500);
+assert.equal(mixed.pending,4999);
+assert.equal(mixed.reimbursements,99500);
+assert.equal(mixed.remaining,87999);
+const paidLater=read(report(X,mixed,'2026-12-09','2026-12-09',en));
+assert.equal(rows(paidLater,1)[1][4],955);
+assert.equal(rows(paidLater,1).at(-1)[4],834.99);
+assert.equal(rows(read(report(X,mixed,'2026-12-12','2026-12-12',en)),1).at(-1)[4],879.99);
 
 const root=resolve(import.meta.dirname,'../www-vercel');
 const html=await readFile(resolve(root,'index.html'),'utf8');
 assert.ok(html.indexOf('js/expenses.js?')>0 && html.indexOf('js/expenses.js?')<html.indexOf('js/app.js?'));
+assert.ok(!html.includes('data-view="expenses"') && html.includes('data-view="expenses_beta"'));
 const styles=html.match(/<link [^>]*href="css\/[^"]+"[^>]*>/g).join('\n');
 const scripts=['vendor/xlsx.full.min','vendor/tesseract/tesseract.min','document-ocr','expenses'].map(s=>'<script src="/js/'+s+'.js"></script>').join('');
 const server=createServer(async(req,res)=>{
@@ -70,9 +90,12 @@ try {
   await page.goto(origin);
   await page.evaluate(entries=>{
     window.records=entries;
+    Object.assign(records[5],{status:'pending',posted:null});
+    Object.assign(records[4],{status:'approved',source:'personal',posted:null});
+    Object.assign(records[1],{status:'approved',source:'card',posted:null});
     window.ops=[];
     window.demo=(manager,lang)=>ExpensesV2.mount(document.querySelector('#expenseInvoices'),{rpc:async(name,args)=>{
-      if(name==='expense_ledger') return {data:{manager,entries:manager?records:records.slice(1,2)}};
+      if(name==='expense_overview') return {data:{manager,entries:manager?records:records.slice(1,2)}};
       ops.push([name,args]);
       return {data:'saved'};
     }},lang,'synthetic');
@@ -93,6 +116,7 @@ try {
   const wait=s=>page.waitForSelector(s,{visible:true});
   await wait('article');
   assert.equal(await page.$$eval('article',els=>els.length),4);
+  assert.ok(await page.$$eval('.ex-filters label',els=>els.every(el=>el.clientHeight<50 && el.scrollWidth<=el.clientWidth+1)));
   if(process.env.EXPENSE_QA) await page.screenshot({path:process.env.EXPENSE_QA+'.png'});
   await page.click('button[aria-label="Edit invoice"]');
   await wait('dialog input');
@@ -111,6 +135,7 @@ try {
   console.log('Synthetic image OCR',scanned,errors);
   assert.deepEqual(scanned,['2026-12-15','Balloons','115.00']);
   await page.select('dialog [name=department]','Party');
+  await page.select('dialog [name=source]','cash');
   await page.click('dialog [type=submit]');
   await page.waitForFunction(()=>ops.length===3);
   assert.ok(await page.evaluate(()=>ops[2][1].payload.image.length>200));
@@ -134,14 +159,42 @@ try {
   await page.type('[name=item]','Manual');
   await page.type('[name=amount]','7.80');
   await page.select('[name=department]','Art');
+  await page.select('dialog [name=source]','personal');
   await page.click('dialog [type=submit]');
   await page.waitForFunction(()=>ops.length===4);
   assert.equal(await page.evaluate(()=>ops[3][1].payload.item),'Manual');
+  assert.equal(await page.evaluate(()=>ops[3][1].payload.source),'personal');
+  await page.click('article .ex-link');
+  await wait('dialog footer button.ex-blue');
+  await page.click('dialog footer button.ex-blue');
+  await wait('dialog [type=submit]');
+  await page.click('dialog [type=submit]');
+  await page.waitForFunction(()=>ops.length===5);
+  assert.equal(await page.evaluate(()=>ops[4][1].operation),'approve');
+  await page.evaluate(()=>document.querySelectorAll('article .ex-link')[1].click());
+  await wait('dialog footer button.ex-blue');
+  await page.click('dialog footer button.ex-blue');
+  await wait('dialog [name=note]');
+  await page.type('dialog [name=note]','Test paid');
+  await page.click('dialog [type=submit]');
+  await page.waitForFunction(()=>ops.length===6);
+  assert.equal(await page.evaluate(()=>ops[5][1].operation),'reimburse');
+  assert.equal(await page.evaluate(()=>ops[5][1].payload.note),'Test paid');
+  for (const [index,action] of [[0,'reject'],[1,'void']]) {
+    await page.evaluate(i=>document.querySelectorAll('article .ex-link')[i].click(),index);
+    await wait('dialog footer button');
+    await page.click('dialog footer button');
+    await wait('dialog [name=note]');
+    await page.type('dialog [name=note]','Test reason');
+    await page.click('dialog [type=submit]');
+    await page.waitForFunction(n=>ops.length===n,{},7+index);
+    assert.equal(await page.evaluate(()=>ops.at(-1)[1].operation),action);
+  }
   await page.setViewport({width:390,height:850});
   await page.evaluate(()=>{document.documentElement.dir='rtl';demo(false,'ar');});
   await wait('.ex-private');
   if(process.env.EXPENSE_QA) await page.screenshot({path:process.env.EXPENSE_QA+'-ar.png'});
-  assert.ok(await page.evaluate(()=>!document.querySelector('.ex-balance') && document.querySelector('.ex-page').scrollWidth<=document.querySelector('.ex-page').clientWidth+1));
+  assert.ok(await page.evaluate(()=>!document.querySelector('.ex-balance,article [aria-label="حذف"],article [aria-label="تعديل الفاتورة"]') && document.querySelector('.ex-page').scrollWidth<=document.querySelector('.ex-page').clientWidth+1));
   assert.deepEqual(errors,[]);
   console.log('PASS: invoice parsing, Excel, shared balance, permissions UI, real OCR, dialogs and Arabic mobile');
 } finally {
