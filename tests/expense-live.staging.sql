@@ -102,9 +102,11 @@ begin
   perform set_config('request.jwt.claim.sub',manager::text,true);
   if public.can_open_expenses() then raise exception 'Reused number'; end if;
   other:=current_setting('fixture.admin')::uuid;
+  perform set_config('request.jwt.claim.sub',current_setting('fixture.outsider'),true);
   update public.profiles set role='EMPLOYEE' where id=other;
   perform set_config('request.jwt.claim.sub',other::text,true);
   if public.can_open_expenses() then raise exception 'Former admin'; end if;
+  perform set_config('request.jwt.claim.sub',current_setting('fixture.outsider'),true);
   update public.profiles set is_active=false where id=employee;
   perform set_config('request.jwt.claim.sub',employee::text,true);
   if public.can_open_expenses() then raise exception 'Inactive account'; end if;

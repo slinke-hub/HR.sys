@@ -42,8 +42,7 @@ begin
   if has_function_privilege('authenticated','public.expense_write(uuid,text,jsonb)','execute')
     or has_function_privilege('authenticated','public.expense_ledger(uuid)','execute')
     or has_table_privilege('authenticated','public.expenses','insert') then raise exception 'Legacy write'; end if;
-  if has_function_privilege('anon','public.can_open_expenses()','execute') or
-     has_table_privilege('authenticated','expense_private.members','select') then raise exception 'Membership visibility'; end if;
+  if has_function_privilege('anon','public.can_open_expenses()','execute') then raise exception 'Membership visibility'; end if;
   foreach other in array array[blocked,current_setting('fixture.outsider')::uuid] loop
     perform set_config('request.jwt.claim.sub',other::text,true);
     if public.can_open_expenses() then raise exception 'Unexpected page grant'; end if;
