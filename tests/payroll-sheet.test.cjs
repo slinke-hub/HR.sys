@@ -89,6 +89,13 @@ const {loadShell,root}=require('./web-shell-fixture.cjs');
                 const zip=XLSX.CFB.read(new Uint8Array(bytes),{type:'array'});
                 const xml=new TextDecoder().decode(XLSX.CFB.find(zip,'/xl/worksheets/sheet1.xml').content);
                 if(!xml.includes('conditionalFormatting')||!xml.includes('sqref="N2:N3"')||!xml.includes('state="frozen"')||ar!==xml.includes('rightToLeft="1"')) throw Error('Workbook layout');
+                const root=new DOMParser().parseFromString(xml,'application/xml').documentElement;
+                const sections=[...root.children].map(node=>node.localName);
+                const order=['sheetData','conditionalFormatting','dataValidations','ignoredErrors'].map(k=>sections.indexOf(k));
+                if(order.some((index,i)=>index<0||i>0&&index<=order[i-1]))throw Error('Invalid Excel worksheet order '+sections);
+                const list=root.querySelector('dataValidations > dataValidation');
+                if(list?.getAttribute('sqref')!=='N2:N3'||list.querySelector('formula1')?.textContent!==(ar?'"-,مدد,كاش,تحويل"':'"-,Modad,Cash,Transfer"')||
+                   root.querySelectorAll('conditionalFormatting > cfRule').length!==3)throw Error('Payment method dropdown or formatting lost');
                 if(!xml.includes('r="O3"')) throw Error('Missing note border');
                 const denied=[];
                 for(const [addr,value] of [['F2',0],['C3',32],['H2',2500],['N2','unknown'],['A3','MQ-901'],['D2',{t:'n',v:1,f:'1+1'}],['C4',{t:'n',v:2,f:'SUM(C2:C4)'}],['B4','Demo']]){

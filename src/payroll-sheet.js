@@ -273,14 +273,17 @@ window.PayrollSheet = (() => {
             }
         }
         if(template) {
-            const rules=add(xml.documentElement,'conditionalFormatting',{sqref:'N2:N'+data.length});
+            // Excel requires formatting and validations before SheetJS's ignoredErrors.
+            const controls=xml.createDocumentFragment();
+            const rules=add(controls,'conditionalFormatting',{sqref:'N2:N'+data.length});
             methods.slice(1).forEach((pair,i)=>{
                 const rule=add(rules,'cfRule',{type:'cellIs',dxfId:i,priority:i+1,operator:'equal'});
                 add(rule,'formula',{}).textContent='"'+pair[ar?1:0]+'"';
             });
-            const validations=add(xml.documentElement,'dataValidations',{count:1});
+            const validations=add(controls,'dataValidations',{count:1});
             add(add(validations,'dataValidation',{type:'list',allowBlank:1,showErrorMessage:1,sqref:'N2:N'+data.length}),
                 'formula1',{}).textContent='"'+methods.map(p=>p[ar?1:0]).join(',')+'"';
+            xml.querySelector('sheetData').after(controls);
         }
         replace(file,new XMLSerializer().serializeToString(xml));
         const styles=[
