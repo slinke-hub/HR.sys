@@ -1,4 +1,5 @@
 import React from 'react';
+import {departmentName} from './invoice.mjs';
 import {AlertTriangle, Check, Undo2, X} from 'lucide-react';
 import {awaiting,vocabulary} from './invoice-ledger.mjs';
 
@@ -49,7 +50,7 @@ export function Timeline({row,t,ar,currency}) {
       <b>{words[event.action]} · {event.by}</b>
       <small>{new Date(event.at).toLocaleString(ar?'ar-SA-u-ca-gregory':'en-GB',{timeZone:'Asia/Riyadh',dateStyle:'medium',timeStyle:'short'})}</small>
       {event.note && <p>{event.note}</p>}
-      {event.details && <p>{event.details.day} · {event.details.item} · {event.details.department} {words[event.details.source]} · {currency(Math.round(event.details.amount*100))}</p>}
+      {event.details && <p>{event.details.day} · {event.details.item} · {departmentName(event.details.department,t)} {words[event.details.source]} · {currency(Math.round(event.details.amount*100))}</p>}
     </div>)}
   </details>;
 }

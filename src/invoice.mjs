@@ -1,4 +1,6 @@
-export const departments = ['Art', 'Party', 'Coffee Corner'];
+const arabicDepartments = new Map([['Art','آرت'],['Party','بارتي'],['Coffee Corner','ركن القهوة']]);
+export const departments = [...arabicDepartments.keys()];
+export const departmentName = (code,t) => t(code,arabicDepartments.get(code) ?? code);
 export const cents = value => Math.round(Number(value) * 100);
 export const today = () => new Intl.DateTimeFormat('sv-SE', {timeZone:'Asia/Riyadh'}).format(new Date());
 
@@ -59,8 +61,10 @@ export function parseInvoice(raw = '') {
     const label = line.match(/^(?:item|description|product|الصنف|المنتج|البيان|الوصف)\s*[:\-]\s*(.+)$/i);
     if (label) item ||= label[1];
     if (/^(?:department|القسم)\s*[:\-]/i.test(line)) {
-      department = departments.find((d,j) => line.toLowerCase().endsWith(d.toLowerCase()) ||
-        line.endsWith(['الفن','الحفلات','ركن القهوة'][j])) || '';
+      // Continue to recognize older receipts without displaying the old labels.
+      department = departments.find(d => line.toLowerCase().endsWith(d.toLowerCase()) ||
+        line.endsWith(arabicDepartments.get(d))) ||
+        (line.endsWith('الفن') ? 'Art' : line.endsWith('الحفلات') ? 'Party' : '');
     }
     if (excluded.test(line)) continue;
     const strong=finalTotal.test(line);

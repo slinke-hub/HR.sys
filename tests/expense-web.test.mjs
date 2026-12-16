@@ -17,6 +17,10 @@ assert.equal(parseInvoice('التاريخ ١٥ ديسمبر ٢٠٢٦\nالمبل
 assert.equal(parseInvoice('إجمالي ضريبة 45.00\nالاجمالي شامل الضريبة\n٣٤٥٫٠٠ ر.س').expense,'345.00');
 assert.equal(parseInvoice('Total due: SAR 1,250.00\nCash 1500.00').expense,'1250.00');
 assert.equal(parseInvoice('2 Coloured paper A4 50.00').item,'Coloured paper A4');
+const departmentOptions=[['Art','آرت'],['Party','بارتي'],['Coffee Corner','ركن القهوة']];
+for(const [code,label] of [...departmentOptions,['Art','الفن'],['Party','الحفلات']]){
+  assert.equal(parseInvoice('القسم: '+label).department,code);
+}
 const entries = [
   {id:'1',kind:'funds',day:'2026-12-01',item:'First advance',amount:1000},
   {id:'2',kind:'invoice',day:'2026-12-02',item:'Drawing supplies',department:'Art',amount:49.99},
@@ -240,6 +244,7 @@ try {
   const formatted=X.read(excel,{cellStyles:true});
   assert.equal(formatted.SheetNames.length,3);
   assert.equal(rows(formatted,0).length,4);
+  assert.deepEqual(rows(formatted,0).slice(1,3).map(r=>r[2]),['Coffee Corner','Party']);
   assert.equal(formatted.Sheets.Invoices.G2.v,120.01);
   assert.equal(formatted.Sheets.Invoices.G2.t,'n');
   assert.equal(formatted.Sheets.Invoices.A2.w,'2026-12-04');
@@ -294,7 +299,15 @@ try {
   await page.evaluate(()=>{document.documentElement.dir='rtl';demo(true,'ar');});
   await wait('.ex-cash');
   assert.ok(await page.$eval('.ex-page',el=>el.scrollWidth<=el.clientWidth+1));
-  if(process.env.EXPENSE_QA) await page.screenshot({path:process.env.EXPENSE_QA+'-cash-ar.png'});
+  assert.deepEqual(await page.$$eval('.ex-options select[aria-label="القسم"] option',opts=>opts.slice(1).map(o=>[o.value,o.textContent])),departmentOptions);
+  const arBook=X.read(await exportFile('xlsx','2026-12-01','2026-12-06','-departments-ar'),{cellStyles:true});
+  const arSheet=arBook.Sheets[arBook.SheetNames[0]];
+  assert.deepEqual(['C2','C3','C4'].map(ref=>arSheet[ref].v),['آرت','ركن القهوة','بارتي']);
+  assert.deepEqual(['C2','C3','C4'].map(ref=>arSheet[ref].s.fgColor.rgb.slice(-6)),['EDE6FF','FBE3F0','FFE8D3']);
+  if(process.env.EXPENSE_QA) {
+    await exportFile('pdf','2026-12-01','2026-12-06','-departments-ar');
+    await page.screenshot({path:process.env.EXPENSE_QA+'-cash-ar.png'});
+  }
   await page.evaluate(()=>demo(false,'ar'));
   await wait('.ex-private');
   if(process.env.EXPENSE_QA) await page.screenshot({path:process.env.EXPENSE_QA+'-ar.png'});
