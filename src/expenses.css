@@ -1,0 +1,118 @@
+.ex-page {
+  --blue:#245ac6;
+  --edge:1px solid var(--border-default);
+  color:var(--text-primary);
+  font-size:.91rem;
+  display:grid;
+  grid-template-columns:minmax(0,1fr);
+  gap:22px;
+  max-width:1500px;
+  margin:auto;
+  container:expenses / inline-size;
+}
+[data-theme="dark"] .ex-page { --blue:#83b3ff; }
+.ex-page * {box-sizing:border-box}
+.ex-page :is(h1,h2,h3,p) {color:inherit;letter-spacing:normal;margin:0;line-height:1.45;overflow-wrap:anywhere}
+.ex-page h1 {font-size:1.8rem;font-weight:750}
+.ex-page h2 {font-size:1.21rem}
+.ex-page h2 small {font-size:.83rem;border-radius:18px;color:var(--blue);background:color-mix(in srgb,var(--blue) 12%,transparent);padding:3px 10px;vertical-align:middle}
+.ex-page h3 {font-size:1.07rem}
+.ex-page :is(p,label,article span,.ex-amounts span) {font-size:.825rem;color:var(--text-secondary);font-weight:450}
+.ex-page p {margin-block-start:4px}
+.ex-page :is(header,footer,.ex-actions,.ex-balance,.ex-filters) {display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.ex-page>header,.ex-page dialog header,.ex-page .ex-balance {justify-content:space-between}
+.ex-page footer {justify-content:flex-end}
+.ex-page svg {width:18px;height:18px;flex-shrink:0;stroke-width:1.8}
+.ex-page :is(button, select, input:not([hidden])) {
+  font:inherit;font-size:.86rem;line-height:1.3;min-height:41px;
+  background:var(--bg-surface);border:var(--edge);color:var(--text-primary);
+  padding:9px 12px;border-radius:10px;min-width:0;max-width:100%;margin:0;
+}
+.ex-page input[hidden] {display:none}
+.ex-page :is(button,select) {cursor:pointer}
+.ex-page button {display:inline-flex;gap:8px;justify-content:center;align-items:center;font-weight:600;transition:background .15s,border-color .15s}
+.ex-page button:hover {border-color:var(--blue);background:var(--bg-subtle)}
+.ex-page button:disabled {opacity:.6;cursor:progress}
+.ex-page button:has(svg:only-child) {padding:9px}
+.ex-page :focus-visible {outline:2px solid var(--blue);outline-offset:2px}
+.ex-page button.ex-blue {padding-inline:17px;background:#2865df;border-color:#2865df;color:white}
+.ex-page button.ex-blue:hover {background:#1b52c1}
+.ex-page button.ex-delete {background:#b42318;color:white}
+.ex-page button[aria-pressed=true] {color:var(--blue);border-color:var(--blue);background:color-mix(in srgb,var(--blue) 10%,transparent)}
+.ex-page :is(.ex-red,[role=alert]) {color:var(--danger)}
+.ex-page :is(.ex-green,[role=status]) {color:var(--success)}
+.ex-page :is(article,.ex-empty,.ex-balance,.ex-filters) {background:var(--bg-surface);border:var(--edge);border-radius:17px;padding:20px;box-shadow:0 3px 12px #08132806}
+.ex-page .ex-balance {background:linear-gradient(100deg,color-mix(in srgb,var(--blue) 9%,var(--bg-surface)),var(--bg-surface));gap:18px}
+.ex-page .ex-balance .ex-amounts {flex:1 1 440px}
+.ex-page .ex-filters {padding:14px;gap:10px}
+.ex-page .ex-filters label {display:flex;align-items:center;gap:7px}
+.ex-page .ex-filters select {max-width:min(100%,220px);text-overflow:ellipsis}
+.ex-page .ex-search {flex:1 1 180px;position:relative}
+.ex-page .ex-search svg {position:absolute;inset-inline-start:12px}
+.ex-page .ex-search input {width:100%;padding-inline-start:38px}
+.ex-page .ex-empty {text-align:center;padding:60px 16px}
+.ex-page .ex-empty svg {width:46px;height:46px;color:var(--blue);margin:0 auto 15px}
+.ex-page .ex-grid {display:grid;gap:17px;grid-template-columns:repeat(2,minmax(0,1fr))}
+.ex-page article {display:flex;flex-direction:column;gap:17px;min-width:0}
+.ex-page article header {justify-content:flex-start;flex-wrap:nowrap;gap:13px;flex:1}
+.ex-page article .ex-icon {width:48px;height:48px;border-radius:14px;display:grid;place-items:center;flex-shrink:0;background:color-mix(in srgb,currentColor 13%,transparent)}
+.ex-page .ex-icon svg {width:25px;height:25px}
+/* The host themes also target unclassed spans and all button text. */
+#expenseInvoices .ex-page button.ex-blue, #expenseInvoices .ex-page button.ex-delete,
+#expenseInvoices .ex-page button:is(.ex-blue,.ex-delete) svg {color:white!important;-webkit-text-fill-color:white!important}
+#expenseInvoices .ex-page button.ex-red, #expenseInvoices .ex-page button.ex-red svg {color:var(--danger)!important}
+#expenseInvoices .ex-page :is(article,.ex-balance) :is(span:not(.ex-icon),p) {color:var(--text-secondary)!important}
+#expenseInvoices .ex-page .ex-icon.ex-i0 {color:#9863ef!important}
+#expenseInvoices .ex-page .ex-icon.ex-i1 {color:#e78634!important}
+#expenseInvoices .ex-page .ex-icon.ex-i2 {color:#dd659e!important}
+.ex-page .ex-meta {display:grid;grid-template-columns:1fr 1fr;gap:12px;align-items:center}
+.ex-page :is(.ex-meta>div,.ex-meta label,.ex-amounts>div,.ex-form label) {display:grid;gap:6px;min-width:0}
+.ex-page .ex-meta b {min-height:38px;font-size:.86rem;display:flex;align-items:center;gap:7px;font-weight:550}
+.ex-page .ex-meta select {min-height:38px;width:100%;background:var(--bg-subtle)}
+.ex-page .ex-amounts {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:9px;font-variant-numeric:tabular-nums}
+.ex-page article .ex-amounts {padding-block:16px;border-block:1px dashed var(--border-default)}
+.ex-page .ex-amounts>div {align-content:space-between}
+.ex-page .ex-amounts>div+div {border-inline-start:var(--edge);padding-inline-start:12px}
+.ex-page .ex-amounts strong {font-size:1.07rem;overflow-wrap:anywhere}
+.ex-page .ex-amounts small {font-size:.68rem;font-weight:500;color:var(--text-secondary)}
+.ex-page .ex-private {display:inline-flex;align-items:center;gap:4px}
+.ex-page .ex-private svg {width:14px}
+.ex-page article footer button {border-color:transparent;background:transparent;min-height:34px}
+.ex-page button.ex-link {color:var(--blue);margin-inline-end:auto;padding-inline:0}
+.ex-page .ex-list {grid-template-columns:1fr}
+.ex-page dialog {position:fixed;inset:0;margin:auto;border:var(--edge);border-radius:20px;background:var(--bg-surface);color:var(--text-primary);padding:24px;width:min(580px,94vw);max-height:90dvh;box-shadow:0 24px 95px #030c2740;overflow:auto}
+.ex-page dialog::backdrop {background:#050d21ad;backdrop-filter:blur(4px)}
+.ex-page dialog :is(header,p,img) {margin-block-end:18px}
+.ex-page dialog img {display:block;max-width:100%;margin-inline:auto;border-radius:9px}
+.ex-page dialog form img {width:100%;max-height:200px;object-fit:contain;background:var(--bg-subtle)}
+.ex-page dialog footer {margin-top:18px;overflow-wrap:anywhere}
+.ex-page dialog footer div {margin-inline-end:auto;min-width:0}
+.ex-page dialog .ex-amounts {margin-block:16px}
+.ex-page progress {width:100%;accent-color:#2865df}
+.ex-page .ex-form {display:grid;grid-template-columns:1fr 1fr;gap:15px;margin-bottom:16px}
+@container expenses (min-width:1050px) {
+  .ex-page .ex-list article {display:grid;grid-template-columns:1.1fr 1.35fr 1.75fr auto;align-items:center;gap:14px;padding:15px}
+  .ex-page .ex-list .ex-amounts {border:none}
+  .ex-page .ex-list footer {max-width:126px;gap:0;justify-content:center}
+}
+@container expenses (max-width:865px) {
+  .ex-page .ex-grid {grid-template-columns:1fr}
+  .ex-page .ex-list article {gap:5px;padding:13px}
+  .ex-page .ex-list .ex-icon {display:none}
+  .ex-page .ex-list .ex-amounts {padding-block:8px}
+}
+@container expenses (max-width:530px) {
+  .ex-page :is(article,.ex-balance,.ex-filters) {padding:13px}
+  .ex-page :is(.ex-actions,.ex-filters) {gap:7px}
+  .ex-page .ex-search {flex-basis:100%}
+  .ex-page .ex-filters label:not(.ex-search) {min-width:0;flex:1 1 110px;flex-direction:column;align-items:stretch}
+  .ex-page .ex-filters input {width:100%}
+  .ex-page .ex-search {min-width:100%}
+  .ex-page .ex-filters select {flex:1 1 120px}
+  .ex-page .ex-amounts {gap:5px}
+  .ex-page .ex-amounts>div+div {padding-inline-start:6px}
+  .ex-page .ex-amounts strong {font-size:.93rem}
+  .ex-page :is(button,.ex-amounts span) {font-size:.77rem}
+  .ex-page .ex-form {grid-template-columns:1fr}
+  .ex-page dialog {padding:16px}
+}
