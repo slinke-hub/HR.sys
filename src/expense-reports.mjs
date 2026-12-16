@@ -1,3 +1,4 @@
+import {departmentName} from './invoice.mjs';
 import {vocabulary} from './invoice-ledger.mjs';
 import {pageReport} from './expense-pages.mjs';
 
@@ -14,7 +15,8 @@ function sections(X,book,t) {
   const w=vocabulary(t);
   const statuses=new Map([[w.approved,'success'],[w.reimbursed,'info'],[w.pending,'warning'],
     [w.awaiting,'warning'],[w.rejected,'danger'],[w.void,'muted']]);
-  const departments=new Map([['Art','art'],['Party','party'],['Coffee Corner','coffee']]);
+  const departments=new Map([[departmentName('Art',t),'art'],[departmentName('Party',t),'party'],
+    [departmentName('Coffee Corner',t),'coffee']]);
   return book.SheetNames.map((name,index)=>{
     const sheet=book.Sheets[name];
     const range=X.utils.decode_range(sheet['!ref']);

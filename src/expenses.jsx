@@ -4,7 +4,7 @@ import {CalendarDays, Coffee, Eye, FileSpreadsheet, FileText, Printer, Grid2X2, 
   Palette, PartyPopper, Pencil, Plus, ReceiptText, RefreshCw, ScanLine, Search, Trash2, X} from 'lucide-react';
 import {watchExpenses} from './expense-sync.mjs';
 import {preparePhoto,scanPhoto} from './invoice-scan.mjs';
-import {departments, today} from './invoice.mjs';
+import {departments, departmentName, today} from './invoice.mjs';
 import {Overview,State,Actions,Decision,Timeline} from './expense-review.jsx';
 import {ledger, report, employee, between, vocabulary, states, sources, awaiting} from './invoice-ledger.mjs';
 import {resetPrint} from './expense-pages.mjs';
@@ -49,7 +49,7 @@ function Expenses({client,lang,actor}) {
     funds:t('Add funds','تسجيل مبلغ مسلّم'),history:t('Funds history','سجل المبالغ المسلّمة'),from:t('From','من'),to:t('To','إلى'),
     retry:t('Try again','إعادة المحاولة'),all:t('All departments','جميع الأقسام'),currency:t('SAR','ر.س')
   };
-  const deptName = d=>ar?['الفن','الحفلات','ركن القهوة'][departments.indexOf(d)]:d;
+  const deptName = d=>departmentName(d,t);
   const options = departments.map(d=><option key={d} value={d}>{deptName(d)}</option>);
   const invalid = t('Choose an end date on or after the start date.','اختر تاريخ نهاية لا يسبق تاريخ البداية.');
   const retry = t('Could not complete this action. Refresh and check your access.','تعذر إكمال الإجراء. حدّث الصفحة وتحقق من صلاحياتك.');

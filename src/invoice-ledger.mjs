@@ -1,4 +1,4 @@
-import {cents} from './invoice.mjs';
+import {cents,departmentName} from './invoice.mjs';
 
 export const sources = ['cash','personal','card'];
 export const states = ['pending','approved','reimbursed','rejected','void'];
@@ -84,7 +84,7 @@ export function report(X, data, from, to, t) {
   const header = [date,item,t('Department','القسم'),t('Employee','الموظف'),words.source,words.status,
     expense,t('Approved (SAR)','المعتمد (ر.س)')];
   if (all) header.push(t('Handed to date (SAR)','المسلّم حتى التاريخ'),remaining);
-  const rows = invoices.map(r=>[day(r),r.item,r.department,employee(r),words[r.source],awaiting(r)?words.awaiting:words[r.status],
+  const rows = invoices.map(r=>[day(r),r.item,departmentName(r.department,t),employee(r),words[r.source],awaiting(r)?words.awaiting:words[r.status],
     amount(r.amount),['approved','reimbursed'].includes(r.status)?amount(r.amount):0,...(all?[amount(r.handed),amount(r.remaining)]:[])]);
   const sum=invoices.filter(r=>['approved','reimbursed'].includes(r.status)).reduce((s,r)=>s+r.amount,0);
   rows.push([null,t('Approved total','إجمالي المعتمد'),null,null,null,null,null,amount(sum)]);
