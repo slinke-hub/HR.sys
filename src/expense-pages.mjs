@@ -24,7 +24,9 @@ function lines(ctx,str,max) {
 function paginate(ctx,tables,ar){
   const pages=[];
   for(const {index,name,rows} of tables) {
-    const weights=index===2?[64,36]:index===1?[16,36,16,16,16]:
+    const cols=rows[0].length;
+    const weights=cols===2?[64,36]:cols===5?[16,36,16,16,16]:
+      cols===7?[15,12,12,17,14,15,15]:cols===6?[16,14,20,14,18,18]:
       rows[0].length===10?[96,132,94,126,101,137,95,100,109,112]:[100,176,110,155,120,130,110,115];
     const total=weights.reduce((s,n)=>s+n,0);
     const layout=rows.map((row,i)=>{
@@ -55,7 +57,7 @@ function paginate(ctx,tables,ar){
       y+=layout[0].h;
     }
     page=pages.at(-1);
-    start(index===2 && page && page.end+60+layout.reduce((n,r)=>n+r.h,0)<bottom);
+    start(cols===2 && page && page.end+60+layout.reduce((n,r)=>n+r.h,0)<bottom);
     for(let i=1;i<layout.length;i++){
       const row=layout[i];
       const next=i===layout.length-2 ? layout.at(-1).h : 0;

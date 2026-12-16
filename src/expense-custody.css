@@ -1,0 +1,32 @@
+.ex-page .ec-panel,.ex-page .ec-wallet,.ex-page .ec-form {display:grid;grid-template-columns:minmax(0,1fr);gap:16px}
+.ex-page :is(.ec-wallet,.ec-request,.ec-tools>details) {background:var(--bg-surface);border:var(--edge);border-radius:16px;padding:18px;min-width:0}
+.ex-page .ec-wallet {background:linear-gradient(112deg,color-mix(in srgb,var(--blue) 10%,var(--bg-surface)),var(--bg-surface))}
+.ex-page :is(.ec-wallet header,.ec-request,.ec-line,.ec-targets>div,.ec-panel h2,.ec-panel h3,.ec-panel summary) {display:flex;align-items:center;flex-wrap:wrap;gap:10px;justify-content:space-between}
+.ex-page :is(.ec-panel summary,.ec-panel h2,.ec-panel h3) {justify-content:flex-start}
+.ex-page .ec-panel :is(span,p) {font-size:.84rem;color:var(--text-secondary)}
+.ex-page .ec-panel bdi {font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.ex-page .ec-request {border-inline-start:4px solid var(--blue);background:color-mix(in srgb,var(--blue) 6%,var(--bg-surface))}
+.ex-page .ec-request strong {font-size:1.45rem}
+.ex-page .ec-stats {display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:14px}
+.ex-page .ec-stats strong {display:block;font-size:clamp(1.05rem,2cqi,1.5rem);margin-top:4px}
+.ex-page .ec-stats small {font-size:.72rem}
+.ex-page .ec-stats>div:last-child strong {color:var(--success)}
+.ex-page .ec-targets {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,285px),1fr));gap:10px}
+.ex-page .ec-targets>div {background:var(--bg-surface);border:var(--edge);padding:12px;border-radius:12px}
+.ex-page .ec-targets>div>div {flex:1 1 110px;min-width:0;font-weight:650}
+.ex-page .ec-tools {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,270px),1fr));align-items:start;gap:10px}
+.ex-page .ec-tools details[open] {grid-column:1/-1}
+.ex-page .ec-panel summary {cursor:pointer;font-weight:600;list-style:none}
+.ex-page .ec-panel summary::after {content:'+';margin-inline-start:auto;color:var(--blue)}
+.ex-page .ec-panel details[open]>summary::after {content:'−'}
+.ex-page :is(.ec-line,.ec-week details,.ec-week .ex-actions) {margin-top:12px;border-top:var(--edge);padding-top:12px;overflow-wrap:anywhere}
+.ex-page .ec-line>div {min-width:0}
+.ex-page .ec-line>p {flex-basis:100%}
+.ex-page .ec-form label:not(.ex-confirm) {display:grid;gap:7px}
+.ex-page .ec-form p {margin:0}
+@container expenses (max-width:760px){
+ .ex-page .ec-stats {grid-template-columns:repeat(2,minmax(0,1fr))}
+ .ex-page .ec-stats>div:last-child {grid-column:1/-1}
+ .ex-page .ec-stats>div:last-child strong {font-size:1.5rem}
+ .ex-page :is(.ec-wallet,.ec-request,.ec-tools>details) {padding:14px}
+}
