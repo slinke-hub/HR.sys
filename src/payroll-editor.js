@@ -43,10 +43,10 @@ window.PayrollEditor = (() => {
         if(matches.length!==byId.size) throw Error();
         const overlaps=matches.filter(r=>r.touched).length;
         const other=selected(state).some(r=>!byId.has(r.emp.employee_id));
-        if(imported.undated||overlaps||other) {
+        if(imported.confirmTab||overlaps||other) {
             const prompt=t(`Import ${matches.length} rows into ${state.month}?`,`استيراد ${matches.length} صف إلى شهر ${state.month}؟`);
             if(!window.confirm([prompt,
-                imported.undated?t('The worksheet has no month. Check the pay period.','الورقة بدون شهر. تأكد من شهر الرواتب.'):'',
+                imported.confirmTab?t(`Check that the worksheet “${imported.confirmTab}” belongs to this month.`,`تأكد من أن الورقة «${imported.confirmTab}» تخص هذا الشهر.`):'',
                 overlaps?t(`This replaces ${overlaps} matching draft rows, including blank fields.`,`سيتم استبدال ${overlaps} صف من المسودة، بما في ذلك الحقول الفارغة.`):'',
                 other?t('Other rows stay in the draft and will be unchecked.','ستبقى الصفوف الأخرى في المسودة دون تحديد.'):''
             ].filter(Boolean).join('\n')))return null;
