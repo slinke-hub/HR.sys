@@ -77,9 +77,11 @@ const {loadShell,root}=require('./web-shell-fixture.cjs');
                 if(!grid||slips.length||document.querySelector('#prRelease'))throw Error('Expected editable import');
                 const values=()=>[...grid.rows[0].querySelectorAll('[data-result]')].map(n=>n.innerText);
                 if(values().join('|')!=='3,000.00|1,365.00|2,000.00')throw Error('Stale spreadsheet results');
+                const importedNet=()=>document.querySelector('#peSums [data-total=net_pay]').innerText;
+                if(importedNet()!=='2,000.00')throw Error('Incorrect imported total');
                 const bonus=grid.querySelector('[data-key=bonus]');
                 bonus.value='210';bonus.dispatchEvent(new Event('input',{bubbles:true}));
-                if(values()[2]!=='2,010.00')throw Error('Import not editable');
+                if(values()[2]!=='2,010.00'||importedNet()!=='2,010.00')throw Error('Import not editable');
                 // Test a partial, undated workbook over unsaved edits. Reject bad input without mutating the table.
                 const originalConfirm=window.confirm;
                 let confirms=0;
@@ -110,7 +112,7 @@ const {loadShell,root}=require('./web-shell-fixture.cjs');
                 await Promise.resolve();
                 const rows=parse(updated);
                 return {fresh:fresh[0].actual_salary,denied,ref:sheet['!ref'],days:sheet.C2.v,formulas,
-                    headers:[...document.querySelectorAll('.pr-sheet th')].map(th=>th.innerText),
+                    headers:[...document.querySelectorAll('.pr-sheet thead th')].map(th=>th.innerText),
                     rows:rows.map(r=>[r.actual_salary,r.remaining_loan,r.net_pay,r.payment_method]),
                     feedback:document.querySelector('#prFeedback')?.innerText,fill:sheet.A1.s.fgColor?.rgb};
             },ar);
@@ -131,6 +133,9 @@ const {loadShell,root}=require('./web-shell-fixture.cjs');
             await page.evaluate(()=>{document.querySelector('#prApprove').click();return payroll.release();});
             assert.equal(await page.evaluate(()=>slips.length),2);
             await page.evaluate(async()=>{slips[0].payroll_note='<img src=x>'; await payroll.refresh();});
+            assert.equal(await page.$eval('.pr-sheet [data-total=actual_salary]',n=>n.innerText),'6,500.01');
+            await page.type('#prFind','901');
+            assert.equal(await page.$eval('.pr-sheet [data-total=actual_salary]',n=>n.innerText),'3,000.00');
             await page.click('.pr-sheet button');
             assert.match(await page.$eval('#payrollSlip',el=>el.innerText),/1,365.00/);
             assert.equal(await page.$('#payrollSlip img'),null);

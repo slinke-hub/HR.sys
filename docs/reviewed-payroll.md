@@ -6,6 +6,8 @@ The web register uses the 15 columns in the payroll template. The workbook inclu
 
 1. In Payroll, choose the pay period and select **Enter payroll**. Search by employee number or name. A saved draft for this period opens automatically for the manager who created it.
 2. All eligible employees appear in one editable table. Enter days, salary and adjustments in their cells. Use Tab to move across, Enter to move down and Shift+Enter to move up in a text or number column. The table recalculates actual salary, remaining loan, net salary and the selected batch total. The opening loan is editable until the employee has a released monthly loan balance.
+The bottom row totals days and each monetary column for the employees shown, including unchecked employees. Search narrows these totals. If draft rows are incomplete or invalid, the subtotal counts only valid rows and shows how many were included. The selected net amount above the table covers the release selection across searches.
+
 3. Editing selects an employee. Uncheck anyone who should stay in the draft for later. Search filters the list and does not clear selections. Use **Save draft** before leaving the page. Only saved changes persist. Reopen the month if another tab saved a newer version.
 4. **Review selected** saves the private draft and shows the batch. **Edit draft** returns to the table. Only confirm release once every selected slip is correct. Release locks the published rows, leaves other draft entries private and makes no bank payments.
 
