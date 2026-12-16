@@ -5553,6 +5553,12 @@ const db = {
         if (error || !Array.isArray(data)) throw new Error('Payroll inputs unavailable');
         return data;
     },
+    async addPayrollPeople(people) {
+        const {data,error}=await supabaseClient.rpc('payroll_add_people',{p_people:people.map(({employee_name,source_code})=>({employee_name,source_code}))});
+        if(error||!Array.isArray(data)||data.length!==people.length)throw new Error(
+            error?.code==='23505'||error?.message==='PAYROLL_PERSON_EXISTS'?'PAYROLL_PERSON_EXISTS':'PAYROLL_PERSON_FAILED');
+        return data;
+    },
     async payrollDraft(month, action, revision = null, items = null) {
         const {data,error}=await supabaseClient.rpc('payroll_draft',{
             p_month:month,p_action:action,p_revision:revision,p_items:items

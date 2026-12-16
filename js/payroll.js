@@ -66,6 +66,7 @@ const payroll = (() => {
     }
     function reset() {
         session = null;
+        $('pePeople')?.close();
         $('payrollSlip')?.remove();
         $('payrollWorkspace')?.remove();
         for (const id of ['payrollLogSalesModal','payrollLogAbsenceModal','payrollNewLoanModal']) {
@@ -101,7 +102,7 @@ const payroll = (() => {
             if (!Array.isArray(data)) throw new Error();
             s.rows = data.filter(r=>(s.manager?r.month_year===s.month:r.employee_id===s.user) &&
                 (r.status === undefined || ['RELEASED','PAID'].includes(String(r.status).toUpperCase())));
-            const keys = s.rows.map(r=>r.month_year+'/'+r.employee_id);
+            const keys = s.rows.map(r=>r.month_year+'/'+(r.payroll_person_id||r.employee_id));
             s.duplicates = keys.length!==new Set(keys).size;
             return register(s);
         } catch {
@@ -148,7 +149,7 @@ const payroll = (() => {
                 'اختر إدخال الرواتب لبدء مسودتك الخاصة أو متابعتها. يمكنك أيضاً استخدام إكسل.'):instructions()):''}
             ${s.duplicates && !review?note(L('Multiple payslips found for the same employee and month. Totals include every slip.','توجد عدة قسائم لنفس الموظف والشهر. تشمل الإجماليات جميع القسائم.'),true):''}
             ${review?`<div class="pr-review"><strong>${L('Review before release','مراجعة قبل الإصدار')} · ${displayMonth(s.month)}</strong>
-                <p>${modern(s.draft[0])?L('Verify all days, loans, Modad and net amounts. Release makes this batch visible to employees.','راجع الأيام والسلف ومُدد وصافي الرواتب. تظهر القسائم للموظفين بعد الإصدار.'):L('Verify all amounts and overtime against approved records. Release makes the entire batch visible to employees immediately.','راجع المبالغ والساعات مع السجلات المعتمدة. تظهر الدفعة كاملة للموظفين فور إصدارها.')}</p>
+                <p>${modern(s.draft[0])?L('Verify days, loans, Modad and net amounts. PR records stay visible only to payroll managers. Employees see their own payslips.','راجع الأيام والسلف ومُدد وصافي الرواتب. تظهر سجلات PR لمسؤولي الرواتب فقط. يرى كل موظف قسيمته.'):L('Verify all amounts and overtime against approved records. Release makes the entire batch visible to employees immediately.','راجع المبالغ والساعات مع السجلات المعتمدة. تظهر الدفعة كاملة للموظفين فور إصدارها.')}</p>
                 <label><input id="prApprove" type="checkbox" onchange="document.getElementById('prRelease').disabled=!this.checked">
                 <span>${L('I verified the full batch','راجعت جميع القسائم')} (${s.draft.length}) · ${modern(s.draft[0])?L('Net Salary','صافي الراتب'):labels().net_pay} <bdi>${fmt(sum(s.draft.map(r=>r.net_pay)))} SAR</bdi></span></label>
                 <div class="pr-tools">${s.editor?
@@ -309,12 +310,62 @@ const payroll = (() => {
             return row;
         });
     }
+    // The dialog is outside the locked sheet. No identity is saved on cancel or on a failed workbook check.
+    async function registerPeople(s,people) {
+        const manual=!people;
+        const dialog=document.createElement('dialog');
+        dialog.id='pePeople';
+        dialog.setAttribute('aria-labelledby','pePeopleHeading');
+        dialog.innerHTML=`<form method="dialog">
+            <h3 id="pePeopleHeading">${L('Add to payroll only','إضافة للرواتب فقط')}</h3>
+            <p>${L('These names will be saved for future payrolls with their own loan balances. Only payroll managers can see them. No account or login will be created.',
+                'ستُحفظ هذه الأسماء للرواتب القادمة مع أرصدة سلف مستقلة. يراها مسؤولو الرواتب فقط. لن يُنشأ حساب أو تسجيل دخول.')}</p>
+            ${manual?`<label>${L('Full name','الاسم الكامل')}<input name="person" maxlength="120" required autocomplete="off" autofocus></label>`:
+            `<ol>${people.map(p=>`<li><bdi>${safe(p.employee_name)}</bdi> <bdi>${safe(p.source_code||'')}</bdi></li>`).join('')}</ol>`}
+            <p>${L('Each person gets a PR number. Save the draft separately to keep the amounts.',
+              'سيحصل كل شخص على رقم PR. احفظ المسودة بشكل منفصل للاحتفاظ بالمبالغ.')}</p>
+            <div class="pr-tools"><button class="pr-btn" type="button" id="peCancelPeople">${L('Cancel','إلغاء')}</button>
+            <button class="pr-btn pr-primary" id="peConfirmPeople" value="add">${L('Confirm and add','تأكيد الإضافة')}</button></div>
+        </form>`;
+        document.body.append(dialog);
+        dialog.querySelector('#peCancelPeople').onclick=()=>dialog.close();
+        const closed=new Promise(resolve=>dialog.onclose=resolve);
+        dialog.showModal();
+        await closed;
+        const name=dialog.querySelector('input')?.value.trim().replace(/\s+/g,' ');
+        dialog.remove();
+        if(!valid(s,true)||dialog.returnValue!=='add')return null;
+        if(manual&&(!name||/^[=+@-]/.test(name)))throw new RangeError(L('Enter a valid full name.','أدخل اسماً كاملاً صالحاً.'));
+        try {
+            return await db.addPayrollPeople(manual?[{employee_name:name}]:people);
+        } catch(e) {
+            throw new RangeError(e.message==='PAYROLL_PERSON_EXISTS'?
+                L('A name or number already exists. Check the roster and refresh before trying again.',
+                  'الاسم أو الرقم مسجل بالفعل. راجع القائمة وحدّثها قبل المحاولة مجدداً.'):
+                L('Could not confirm new names. Check the payroll register before trying again.',
+                  'تعذر تأكيد الأسماء الجديدة. راجع سجل الرواتب قبل المحاولة مجدداً.'));
+        }
+    }
     function showEditor(s) {
         const editor=s.editor;
         s.draft=null;
         $('payrollSlip')?.remove();
         const actions={
             totalRow,
+            addName:async()=>{
+                if(!valid(s,true)||s.busy||s.editor!==editor)return;
+                lock(s,true);
+                try {
+                    const added=await registerPeople(s);
+                    if(!added||!valid(s,true))return;
+                    s.editor=window.PayrollEditor.withPeople(editor,added);
+                    showEditor(s);
+                    const input=$('peFields').rows[s.editor.rows.length-1].querySelector('[data-key=base_salary]');
+                    input.focus();
+                } catch(e) {
+                    if(valid(s,true))ui.message(e instanceof RangeError?e.message:L('Unable to add name.','تعذرت إضافة الاسم.'),true);
+                } finally {if(valid(s,true))lock(s,false);}
+            },
             exit:()=>{
                 if(!valid(s,true)||s.busy)return;
                 if(editor.dirty&&!window.confirm(L('Discard unsaved edits? Your last saved draft will remain.',
@@ -368,10 +419,6 @@ const payroll = (() => {
             const [roster,saved]=await Promise.all([db.fetchPayrollInputs(s.month),db.payrollDraft(s.month,'load')]);
             if(!valid(s,true))return;
             const editor=window.PayrollEditor.create(roster,saved,s.month);
-            if(!editor.rows.length){
-                $('prFeedback').innerHTML=note(L('No eligible employees for this month','لا يوجد موظفون مؤهلون لهذا الشهر'));
-                return;
-            }
             s.editor=editor;
             showEditor(s);
         } catch {
@@ -411,8 +458,10 @@ const payroll = (() => {
             const bytes=await file.arrayBuffer();
             if(!valid(s,true))return;
             const imported=sheet.parse(bytes,editor.roster,s.month);
-            const merged=window.PayrollEditor.merge(editor,imported);
-            if(!merged)return;
+            if(!window.PayrollEditor.approveImport(editor,imported))return;
+            const added=imported.added.length?await registerPeople(s,imported.added):[];
+            if(!added||!valid(s,true))return;
+            const merged=window.PayrollEditor.merge(editor,imported,added);
             s.editor=merged;
             const ui=showEditor(s);
             ui.message(L('Imported and selected '+imported.rows.length+' rows. Totals recalculated. Save your draft to keep the changes.',
