@@ -1,6 +1,7 @@
 import { cp, mkdir, mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
 import { dirname, relative, resolve, sep } from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { buildExpensesWeb } from './build-expenses-web.mjs';
 import { buildCrmWeb } from './build-crm-web.mjs';
 
 const projectRoot = resolve(import.meta.dirname, '..');
@@ -130,6 +131,7 @@ try {
   const sourceRoot = resolve(scratch, 'site');
   runBuilder(builder, sourceRoot);
   await buildCrmWeb(sourceRoot);
+  await buildExpensesWeb(sourceRoot);
   await copySelectedBuild(sourceRoot);
   await verifyOutput(environment);
 } finally {

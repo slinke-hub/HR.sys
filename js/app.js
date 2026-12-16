@@ -31,6 +31,7 @@ function clearSessionViewState() {
     window.resetAttendanceSession?.();
     window.resetLeaveSession?.();
     window.resetPayrollSession?.();
+    window.ExpensesV2?.reset();
     window.resetDocumentsSession?.();
     window.resetPerformanceSession?.();
     window.resetRecruitmentSession?.();
@@ -3075,6 +3076,8 @@ function canCurrentUserUseFeature(featureId) {
     return !((permission?.disabled_features || []).includes(featureId));
 }
 function hasExplicitPageGrant(viewId) {
+    if (window.ExpensesV2 && viewId === 'expenses_beta' &&
+        (Number(currentUserProfile?.emp_index) === 4 || hasExplicitPageGrant('expenses'))) return true;
     if (viewId === 'users') return canCurrentUserManageUsers();
     if (!viewId || isAdminRole(currentUserRole || currentUserProfile?.role)) return true;
     if (Array.isArray(window.appUserPermissions) && window.appUserPermissions.includes(viewId)) return true;
@@ -3154,6 +3157,11 @@ window.updateSidebarVisibility = async function () {
 
     const isAdmin = isAdminRole(normalizedRole);
     const canManageUsers = canCurrentUserManageUsers();
+    const legacyExpenses = document.querySelector('[data-view="expenses"] span');
+    if (window.ExpensesV2 && legacyExpenses) {
+        legacyExpenses.removeAttribute('data-i18n');
+        legacyExpenses.textContent = currentLang === 'ar' ? 'طلبات التعويض' : 'Expense requests';
+    }
     const canShowPage = viewId => viewId==='notifications' ? inbox.allowed() : hasExplicitPageGrant(viewId);
 
     document.querySelectorAll('.sidebar-nav > .nav-item[data-view]').forEach(item => {
@@ -6666,7 +6674,7 @@ async function renderAdminPageAccess() {
         { id: 'projects', label: localize('Projects', 'المشاريع'), icon: 'briefcase-business', group: 'business' },
         { id: 'clients', label: localize('Clients', 'العملاء'), icon: 'contact-round', group: 'business' },
         { id: 'payroll', label: localize('Payroll', 'الرواتب'), icon: 'wallet-cards', group: 'finance' },
-        { id: 'expenses', label: localize('Expenses', 'المصروفات'), icon: 'receipt', group: 'finance' },
+        { id: 'expenses', label: window.ExpensesV2 ? localize('Expense requests', 'طلبات التعويض') : localize('Expenses', 'المصروفات'), icon: 'receipt', group: 'finance' },
         { id: 'documents', label: localize('Documents', 'المستندات'), icon: 'files', group: 'records' },
         { id: 'custody_handover', label: localize('Custody & Handover', 'العهد والتسليم'), icon: 'package-check', group: 'records' },
         { id: 'archived', label: localize('Archived Records', 'السجلات المؤرشفة'), icon: 'archive', group: 'records' }
@@ -6683,7 +6691,7 @@ async function renderAdminPageAccess() {
         ['whatsapp_inbox', 'WhatsApp inbox', 'صندوق واتساب', 'message-circle', 'business'], ['hr_suite_beta', 'HR Suite', 'حزمة الموارد البشرية', 'layers-3', 'workforce'],
         ['ats_beta', 'Recruiting', 'التوظيف', 'briefcase', 'workforce'], ['lms_beta', 'Learning', 'التعلم', 'graduation-cap', 'workforce'],
         ['appraisals_beta', 'Appraisals', 'التقييمات', 'star', 'workforce'], ['surveys_beta', 'Surveys', 'الاستبيانات', 'clipboard-list', 'workforce'],
-        ['shifts_beta', 'Shifts', 'المناوبات', 'repeat-2', 'workforce'], ['expenses_beta', 'Expenses beta', 'المصروفات التجريبية', 'receipt', 'finance']
+        ['shifts_beta', 'Shifts', 'المناوبات', 'repeat-2', 'workforce'], ['expenses_beta', window.ExpensesV2 ? 'Expenses' : 'Expenses beta', window.ExpensesV2 ? 'المصروفات' : 'المصروفات التجريبية', 'receipt', 'finance']
     ];
     additionalViews.forEach(([id, english, arabic, icon, group]) => {
         if (!availableViews.some(view => view.id === id)) availableViews.push({ id, label: localize(english, arabic), icon, group });
@@ -13938,6 +13946,7 @@ window.renderView = async function (viewId, isBack = false) {
     if (viewId === 'community') viewId = 'dashboard';
     window.stopEmployeesRadar();
     if (viewId !== 'dashboard') stopDashboardNewsCarousel();
+    if (currentView === 'expenses_beta' || viewId === 'expenses_beta') window.ExpensesV2?.reset();
     if (viewId !== 'crm') window.MogamCrmDashboard?.unmount?.();
     document.body.classList.remove('crm-dashboard-active');
     if (currentView === 'employees' || viewId === 'employees') window.currentAdminUsers = [];
@@ -14098,7 +14107,7 @@ window.renderView = async function (viewId, isBack = false) {
                 break;
             case 'surveys_beta': content = window.renderSurveysBeta(); break;
             case 'shifts_beta': content = window.renderShiftsBeta(); break;
-            case 'expenses_beta': content = window.renderExpensesBeta(); break;
+            case 'expenses_beta': content = window.ExpensesV2 ? '<div id="expenseInvoices" data-no-translate></div>' : window.renderExpensesBeta(); break;
             default:
                 content = `
                     <div class="page-header">
@@ -14128,11 +14137,12 @@ window.renderView = async function (viewId, isBack = false) {
             window.closeMobileNavigation({ restoreFocus: false });
         }
         console.log("renderView: updating viewContainer.innerHTML for", viewId);
-        if (!['employees','profile','time','payroll','documents','ats_beta','notifications'].includes(viewId) && !uncachedRequestViews.has(viewId) && !performanceViews.has(viewId)) window.viewHTMLCache[viewId] = content;
+        if (!['employees','profile','time','payroll','documents','ats_beta','expenses_beta','notifications'].includes(viewId) && !uncachedRequestViews.has(viewId) && !performanceViews.has(viewId)) window.viewHTMLCache[viewId] = content;
         // Always update the view with the fresh content!
         viewContainer.innerHTML = content;
         applyFeatureAccessControls(viewContainer);
         translateArabicInterface(viewContainer);
+        if (viewId === 'expenses_beta') window.ExpensesV2?.mount(viewContainer.querySelector('#expenseInvoices'), window.supabaseClient, currentLang, currentUser.id);
         if (viewId === 'time') attendanceLog.apply('restore');
         if (viewId === 'leave') leavePlanner.draw();
         const announcement = document.getElementById('viewAnnouncement');
@@ -14163,7 +14173,7 @@ window.renderView = async function (viewId, isBack = false) {
         console.log("renderView: done updating DOM.");
     } else {
         console.log("renderView: skipped DOM update because currentView changed.");
-        if (!['employees','profile','time','payroll','documents','ats_beta','notifications'].includes(viewId) && !uncachedRequestViews.has(viewId) && !performanceViews.has(viewId)) window.viewHTMLCache[viewId] = content;
+        if (!['employees','profile','time','payroll','documents','ats_beta','expenses_beta','notifications'].includes(viewId) && !uncachedRequestViews.has(viewId) && !performanceViews.has(viewId)) window.viewHTMLCache[viewId] = content;
     }
 
     // Show Back only when the app has an in-app parent or the current URL is
