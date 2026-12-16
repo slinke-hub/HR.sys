@@ -2,14 +2,32 @@ import React from 'react';
 import {AlertTriangle, Check, Undo2, X} from 'lucide-react';
 import {awaiting,vocabulary} from './invoice-ledger.mjs';
 
-export function Overview({data,t,currency,labels}) {
-  return <div className="ex-overview">
-    {[[labels.handed,data.handed],[t('Approved expenses','المصروفات المعتمدة'),data.approved],
-      [t('Pending review','قيد المراجعة'),data.pending],
-      [t('Awaiting reimbursement','بانتظار التعويض'),data.reimbursements],
-      [labels.remaining,data.remaining]].map(([name,value],index)=>
-      <div key={name}><span>{name}</span><strong className={index===4?(value<0?'ex-red':'ex-green'):''}>{currency(value)}</strong></div>)}
-    <p>{t('Cash spent','المصروف النقدي')} {currency(data.spent)} · {t('Company card','بطاقة الشركة')} {currency(data.cards)}</p>
+export function Overview({data,t,currency,labels,sync,delta}) {
+  const {handed,spent,reserved,available,level}=data;
+  const size=Math.max(handed,spent+reserved,1);
+  const pct=n=>Math.round(n/size*1000)/10;
+  const bands=[spent,reserved,Math.max(0,available)];
+  const columns=[labels.handed,t('Cash spent','المصروف النقدي'),t('Pending cash invoices','فواتير نقدية معلقة'),t('Available now','المتاح الآن')];
+  const modes={live:t('Live','مباشر'),periodic:t('Auto-refresh','تحديث تلقائي'),offline:t('Offline · last known balance','غير متصل · آخر رصيد معروف')};
+  return <div className="ex-cash" data-level={level}>
+    <header><h2>{t('Company cash','عهدة الشركة')}</h2><span className="ex-sync" data-mode={sync}>{modes[sync]}</span></header>
+    <div className="ex-totals" aria-live="polite">
+      {[handed,spent,reserved,available].map((value,index)=>
+        <div key={columns[index]}><span>{columns[index]}</span><strong>{currency(value)}</strong></div>)}
+    </div>
+    <div aria-hidden="true" className="ex-meter">{bands.map((v,i)=><div key={i} style={{width:(v/size*100)+'%'}}>{pct(v)>=12?pct(v)+'%':''}</div>)}</div>
+    {level==='empty' && <p>{t('Add your opening cash once. Each new company cash invoice reserves its total automatically.','سجّل العهدة مرة واحدة. يُحجز إجمالي كل فاتورة نقدية تلقائيًا.')}</p>}
+    {['critical','low'].includes(level) && <div className="ex-low" role="alert"><AlertTriangle/>{available<0?t('Spending and reservations exceed the funds handed out.','المصروفات والحجوزات تتجاوز العهدة المسلّمة.'):level==='critical'?t('Critical · Less than 10% of cash available','تنبيه عاجل · المتاح أقل من ١٠٪'):t('Low balance · Less than 30% of cash available','رصيد منخفض · المتاح أقل من ٣٠٪')}</div>}
+    {delta && <div className="ex-change" role="status">
+      <span>{delta.label}</span>
+      <bdi dir="ltr">{currency(delta.before)} → {currency(available)}</bdi>
+    </div>}
+    <div className="ex-breakdown">
+      <span>{t('Approved expenses','المصروفات المعتمدة')} {currency(data.approved)}</span>
+      <span>{t('All pending','جميع المعلّقات')} {currency(data.pending)}</span>
+      <span>{t('Awaiting reimbursement','بانتظار التعويض')} {currency(data.reimbursements)}</span>
+      <span>{t('Company card','بطاقة الشركة')} {currency(data.cards)}</span>
+    </div>
   </div>;
 }
 
@@ -52,13 +70,13 @@ export function Actions({row,t,open,busy}) {
 export function Decision({type,row,t,currency,submit,busy}) {
   const words=vocabulary(t);
   const approve={
-    cash:t('Approval deducts this amount from company cash today.','سيخصم هذا المبلغ من عهدة الشركة اليوم عند الاعتماد.'),
+    cash:t('Approval moves the reserved amount to cash spent. Available cash stays the same.','سيُنقل المبلغ المحجوز إلى المصروف النقدي دون خصم إضافي من المتاح.'),
     personal:t('Approval leaves reimbursement pending. Record the payment separately after the employee receives it.','سيبقى التعويض معلقاً. سجّل الدفع بعد استلام الموظف المبلغ.'),
     card:t('This purchase will be recorded against the company card. Cash stays unchanged.','تسجل هذه العملية على بطاقة الشركة دون تغيير العهدة.')
   };
   const message={
     approve:approve[row.source],
-    reject:t('The employee will see your reason. No cash will be deducted.','سيرى الموظف سبب الرفض ولن يتم خصم المبلغ.'),
+    reject:t('The employee will see your reason. Any cash reservation will be released.','سيرى الموظف سبب الرفض وسيُحرّر أي مبلغ محجوز.'),
     reimburse:t('Confirm only after the employee has received cash. This records the payment and deducts it from the balance. It does not transfer money.','أكد بعد استلام الموظف المبلغ نقدًا. يتم تسجيل الدفع وخصم المبلغ من العهدة دون تحويل أموال.'),
     void:row.posted ? (row.kind==='funds'?
       t('This reverses the funds added and reduces the balance today.','سيتم عكس مبلغ العهدة وتخفيض الرصيد اليوم.'):

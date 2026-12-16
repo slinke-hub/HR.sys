@@ -119,13 +119,6 @@
   .ex-page .ex-form {grid-template-columns:1fr}
   .ex-page dialog {padding:16px}
 }
-.ex-page .ex-overview {flex:1 1 100%;display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:12px;font-variant-numeric:tabular-nums}
-.ex-page .ex-overview>div {display:grid;gap:6px;align-content:space-between;padding-inline-start:12px;border-inline-start:2px solid var(--border-default)}
-.ex-page .ex-overview>div:last-of-type {border-color:var(--blue)}
-.ex-page .ex-overview strong {font-size:1.16rem;overflow-wrap:anywhere}
-.ex-page .ex-overview small {font-size:.7rem}
-.ex-page .ex-overview span {font-size:.82rem}
-.ex-page .ex-overview p {grid-column:1/-1;padding-top:12px;border-top:var(--edge)}
 .ex-page .ex-state {display:flex;flex-wrap:wrap;align-items:center;gap:8px;color:var(--text-secondary);margin-block:4px}
 .ex-page .ex-state span {display:inline-flex;align-items:center;gap:6px;font-size:.79rem}
 .ex-page .ex-state [data-state] {padding:4px 10px;border-radius:12px;background:var(--bg-subtle)}
@@ -153,11 +146,42 @@
   .ex-page .ex-filters:has(button+button) {grid-template-columns:repeat(3,minmax(0,1fr)) auto auto auto}
   .ex-page .ex-filters:has(button+button) label:nth-child(3) {grid-column:4/7}
 }
-@container expenses (max-width:920px) {
-  .ex-page .ex-overview {grid-template-columns:repeat(3,minmax(0,1fr))}
-}
-@container expenses (max-width:580px) {
-  .ex-page .ex-overview {grid-template-columns:repeat(2,minmax(0,1fr))}
-  .ex-page .ex-overview>div:last-of-type {grid-column:1/-1}
-  .ex-page .ex-overview strong {font-size:1rem}
+
+
+.ex-page .ex-cash {--available:#28c79a;--reserved:#efa923;--used:#558be4;width:100%;display:grid;gap:17px;min-width:0}
+.ex-page .ex-cash[data-level=critical] {--available:#ed6161}
+.ex-page .ex-cash[data-level=low] {--available:#ff832b}
+.ex-page .ex-cash header {justify-content:space-between}
+.ex-page .ex-sync {display:inline-flex;align-items:center;gap:7px;font-size:.82rem;color:var(--text-secondary)}
+.ex-page .ex-sync:before {content:"";height:8px;width:8px;border-radius:50%;background:var(--reserved)}
+.ex-page .ex-sync[data-mode=live]:before {background:#24c899}
+.ex-page .ex-totals {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px}
+.ex-page .ex-totals>div {display:grid;gap:6px;align-content:space-between;min-width:0}
+.ex-page .ex-totals>div+div {border-inline-start:var(--edge);padding-inline-start:16px}
+.ex-page .ex-totals span,.ex-page .ex-breakdown {font-size:.85rem;color:var(--text-secondary)}
+.ex-page .ex-totals strong {font-size:clamp(1.1rem,2.5cqi,1.75rem);font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.ex-page .ex-totals small {font-size:.75rem}
+#expenseInvoices .ex-totals>div:nth-child(3) strong {color:var(--warning)}
+#expenseInvoices .ex-totals>div:last-child strong {color:var(--success)}
+#expenseInvoices [data-level=low] .ex-totals>div:last-child strong {color:var(--warning)}
+#expenseInvoices [data-level=critical] .ex-totals>div:last-child strong {color:var(--danger)}
+.ex-page .ex-meter {display:flex;overflow:hidden;border-radius:8px;background:var(--bg-subtle);height:19px}
+.ex-page .ex-meter>div {text-align:center;color:#09162a;font-size:.72rem;font-weight:700;line-height:19px;background:var(--used);overflow:hidden}
+.ex-page .ex-meter>div:nth-child(2) {background:var(--reserved)}
+.ex-page .ex-meter>div:last-child {background:var(--available)}
+.ex-page :is(.ex-low,.ex-change,.ex-breakdown) {display:flex;align-items:center;gap:8px 18px;flex-wrap:wrap}
+.ex-page :is(.ex-low,.ex-change) {padding:11px 14px;border-radius:10px;background:var(--bg-subtle);border-inline-start:3px solid var(--available)}
+.ex-page .ex-change {justify-content:space-between;overflow-wrap:anywhere}
+.ex-page .ex-change>bdi {font-weight:650}
+.ex-page .ex-breakdown {border-top:var(--edge);padding-top:14px}
+.ex-page .ex-breakdown bdi {font-weight:650}
+.ex-page .ex-breakdown small {font-size:.72rem}
+.ex-page .ex-hint {border-inline-start:3px solid var(--blue);padding:10px 12px;background:var(--bg-subtle)}
+@container expenses (max-width:720px) {
+  .ex-page .ex-totals {grid-template-columns:repeat(2,minmax(0,1fr))}
+  .ex-page .ex-totals>div:nth-child(3) {border:0;padding:0}
+  .ex-page .ex-meter {height:10px}
+  .ex-page .ex-meter>div {font-size:0}
+  .ex-page .ex-breakdown {display:grid;gap:6px}
+  .ex-page .ex-breakdown span {display:flex;justify-content:space-between}
 }
