@@ -44,12 +44,41 @@
 .ex-page :is(article,.ex-empty,.ex-balance,.ex-filters) {background:var(--bg-surface);border:var(--edge);border-radius:17px;padding:20px;box-shadow:0 3px 12px #08132806}
 .ex-page .ex-balance {background:linear-gradient(100deg,color-mix(in srgb,var(--blue) 9%,var(--bg-surface)),var(--bg-surface));gap:18px}
 .ex-page .ex-balance .ex-amounts {flex:1 1 440px}
-.ex-page .ex-filters {padding:14px;gap:10px}
-.ex-page .ex-filters label {display:flex;align-items:center;gap:7px}
-.ex-page .ex-filters select {max-width:min(100%,220px);text-overflow:ellipsis}
-.ex-page .ex-search {flex:1 1 180px;position:relative}
-.ex-page .ex-search svg {position:absolute;inset-inline-start:12px}
-.ex-page .ex-search input {width:100%;padding-inline-start:38px}
+.ex-page .ex-filters {display:grid;grid-template-columns:minmax(0,1fr);padding:14px;gap:12px}
+.ex-page .ex-filters label {display:flex;align-items:center;gap:8px;white-space:nowrap;min-width:0}
+.ex-page .ex-range,.ex-page .ex-options {display:grid;align-items:center;gap:12px;min-width:0}
+.ex-page .ex-range {grid-template-columns:minmax(0,2fr) repeat(2,minmax(205px,1fr))}
+.ex-page .ex-options {grid-template-columns:repeat(3,minmax(0,1fr)) auto}
+.ex-page .ex-options.ex-team {grid-template-columns:repeat(4,minmax(0,1fr)) auto}
+.ex-page .ex-tools {display:flex;justify-content:flex-end;gap:8px}
+.ex-page .ex-filters :is(input,select) {width:100%;max-width:100%;min-width:0;text-overflow:ellipsis}
+.ex-page .ex-range input {flex:1 1 0}
+.ex-page .ex-filters input[type=date] {direction:ltr}
+.ex-page .ex-search {position:relative}
+.ex-page .ex-search svg {position:absolute;inset-inline-start:12px;pointer-events:none}
+.ex-page .ex-search input {padding-inline-start:38px}
+.ex-page .ex-report footer {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+.ex-page .ex-report button {min-height:46px;padding:9px 8px}
+.ex-page .ex-report button:first-child {background:var(--success-soft);color:var(--success);border-color:currentColor}
+.ex-page .ex-report button:nth-child(2) {background:var(--danger-soft);color:var(--danger);border-color:currentColor}
+@container expenses (max-width:930px) {
+  .ex-page .ex-options.ex-team {grid-template-columns:repeat(2,minmax(0,1fr)) auto}
+  .ex-page .ex-team .ex-tools {grid-area:1/3/3/4;flex-direction:column-reverse}
+}
+@container expenses (max-width:735px) {
+  .ex-page .ex-range,.ex-page .ex-options,.ex-page .ex-options.ex-team {grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+  .ex-page .ex-search,.ex-page .ex-team .ex-tools {grid-column:1/-1}
+  .ex-page .ex-team .ex-tools {grid-row:auto;flex-direction:row}
+}
+@container expenses (max-width:500px) {
+  .ex-page .ex-range label:not(.ex-search) {flex-direction:column;align-items:stretch;gap:5px}
+  .ex-page .ex-range input {flex:auto;padding-inline:8px}
+  .ex-page .ex-options,.ex-page .ex-options.ex-team {grid-template-columns:minmax(0,1fr)}
+  .ex-page .ex-report footer {grid-template-columns:1fr}
+}
+@container expenses (max-width:355px) {
+  .ex-page .ex-range {grid-template-columns:minmax(0,1fr)}
+}
 .ex-page .ex-empty {text-align:center;padding:60px 16px}
 .ex-page .ex-empty svg {width:46px;height:46px;color:var(--blue);margin:0 auto 15px}
 .ex-page .ex-grid {display:grid;gap:17px;grid-template-columns:repeat(2,minmax(0,1fr))}
@@ -107,11 +136,6 @@
 @container expenses (max-width:530px) {
   .ex-page :is(article,.ex-balance,.ex-filters) {padding:13px}
   .ex-page :is(.ex-actions,.ex-filters) {gap:7px}
-  .ex-page .ex-search {flex-basis:100%}
-  .ex-page .ex-filters label:not(.ex-search) {min-width:0;flex:1 1 110px;flex-direction:column;align-items:stretch}
-  .ex-page .ex-filters input {width:100%}
-  .ex-page .ex-search {min-width:100%}
-  .ex-page .ex-filters select {flex:1 1 120px}
   .ex-page .ex-amounts {gap:5px}
   .ex-page .ex-amounts>div+div {padding-inline-start:6px}
   .ex-page .ex-amounts strong {font-size:.93rem}
@@ -135,17 +159,7 @@
 .ex-page dialog label input[name=note] {display:block;width:100%;margin-top:8px}
 .ex-page dialog label.ex-confirm {display:flex;align-items:center;gap:8px}
 .ex-page dialog label.ex-confirm input {min-width:18px}
-.ex-page .ex-filters select {flex:1 1 145px}
-@container expenses (min-width:920px) {
-  .ex-page .ex-filters {display:grid;grid-template-columns:repeat(3,minmax(0,1fr)) auto auto}
-  .ex-page .ex-filters .ex-search {grid-column:1/3}
-  .ex-page .ex-filters label:nth-child(3) {grid-column:4/6}
-  .ex-page .ex-filters label {white-space:nowrap;min-width:0}
-  .ex-page .ex-filters input {flex:1 1 0;width:0;min-width:0}
-  .ex-page .ex-filters select {max-width:none;width:100%}
-  .ex-page .ex-filters:has(button+button) {grid-template-columns:repeat(3,minmax(0,1fr)) auto auto auto}
-  .ex-page .ex-filters:has(button+button) label:nth-child(3) {grid-column:4/7}
-}
+
 
 
 .ex-page .ex-cash {--available:#28c79a;--reserved:#efa923;--used:#558be4;width:100%;display:grid;gap:17px;min-width:0}

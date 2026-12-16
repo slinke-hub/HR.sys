@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import puppeteer from 'puppeteer';
 import {createServer} from 'node:http';
-import {readFile} from 'node:fs/promises';
+import {readFile,writeFile} from 'node:fs/promises';
 import {resolve,sep} from 'node:path';
 import {parseInvoice} from '../src/invoice.mjs';
 import {ledger,report} from '../src/invoice-ledger.mjs';
@@ -197,16 +197,63 @@ try {
   await page.click('dialog .ex-blue');
   await wait('dialog form img');
   await page.keyboard.press('Escape');
-  await page.evaluate(()=>document.querySelector('.ex-actions button').click());
-  await wait('dialog form');
+  // Capture the final binary files and the isolated print frame without opening
+  // the operating system's printer chooser in a headless run.
   await page.evaluate(()=>{
-    window.XLSX.writeFile=(book,name)=>{window.exported=[name,book.SheetNames.length];};
-    document.querySelector('dialog input[name=from]').value='2026-12-04';
-    document.querySelector('dialog input[name=to]').value='2026-12-05';
+    const create=URL.createObjectURL.bind(URL);
+    const blobs=new Map();
+    URL.createObjectURL=file=>{const url=create(file);blobs.set(url,file);return url;};
+    HTMLAnchorElement.prototype.click=function(){
+      const reader=new FileReader();
+      reader.onload=()=>{window.exported={name:this.download,bytes:reader.result.split(',')[1]};};
+      reader.readAsDataURL(blobs.get(this.href));
+    };
+    const append=document.body.append.bind(document.body);
+    document.body.append=(...nodes)=>{
+      append(...nodes);
+      for(const frame of nodes) if(frame.tagName==='IFRAME'){
+        frame.contentWindow.print=()=>{
+          window.exported={printed:Array.from(frame.contentDocument.images,i=>i.naturalWidth)};
+          frame.contentWindow.dispatchEvent(new Event('afterprint'));
+        };
+      }
+    };
   });
-  await page.click('dialog [type=submit]');
-  await page.waitForFunction(()=>window.exported);
-  assert.deepEqual(await page.evaluate(()=>window.exported),['Expenses_2026-12-04_2026-12-05.xlsx',3]);
+  async function exportFile(format,from,to,suffix=''){
+    await page.evaluate(()=>{window.exported=null;document.querySelector('.ex-actions button').click();});
+    await wait('dialog .ex-report');
+    await page.evaluate((from,to)=>{
+      document.querySelector('dialog input[name=from]').value=from;
+      document.querySelector('dialog input[name=to]').value=to;
+    },from,to);
+    await page.click('dialog [value="'+format+'"]');
+    await page.waitForFunction(()=>window.exported||document.querySelector('dialog [role=alert]'),{timeout:25000});
+    const result=await page.evaluate(()=>window.exported||document.querySelector('dialog [role=alert]').textContent);
+    if(typeof result==='string') throw Error(result);
+    if(format==='print') return result.printed;
+    assert.equal(result.name,'Expenses_'+from+'_'+to+'.'+format);
+    const bytes=Buffer.from(result.bytes,'base64');
+    if(process.env.EXPENSE_QA) await writeFile(process.env.EXPENSE_QA+suffix+'.'+format,bytes);
+    return bytes;
+  }
+  const excel=await exportFile('xlsx','2026-12-04','2026-12-05');
+  const formatted=X.read(excel,{cellStyles:true});
+  assert.equal(formatted.SheetNames.length,3);
+  assert.equal(rows(formatted,0).length,4);
+  assert.equal(formatted.Sheets.Invoices.G2.v,120.01);
+  assert.equal(formatted.Sheets.Invoices.G2.t,'n');
+  assert.equal(formatted.Sheets.Invoices.A2.w,'2026-12-04');
+  const archive=X.CFB.read(excel,{type:'buffer'});
+  const xml=file=>Buffer.from(X.CFB.find(archive,'/xl/'+file).content).toString();
+  assert.match(xml('styles.xml'),/<b\/>/);
+  assert.match(xml('styles.xml'),/style="thin"/);
+  assert.equal((xml('worksheets/sheet1.xml').match(/<c r="/g)||[]).length,40);
+  assert.notEqual(formatted.Sheets.Invoices.F2.s.fgColor.rgb,formatted.Sheets.Invoices.F3.s.fgColor.rgb);
+  if(process.env.EXPENSE_QA) await exportFile('xlsx','2026-12-01','2026-12-06');
+  const pdf=await exportFile('pdf','2026-12-01','2026-12-06');
+  assert.equal(pdf.subarray(0,5).toString(),'%PDF-');
+  assert.deepEqual(await exportFile('print','2026-12-01','2026-12-06'),[2380,2380]);
+  console.log('PASS: styled Excel, PDF and print dispatch');
   await page.evaluate(()=>document.querySelectorAll('.ex-actions button')[1].click());
   await wait('dialog form');
   await page.type('[name=item]','Manual');
@@ -252,6 +299,39 @@ try {
   await wait('.ex-private');
   if(process.env.EXPENSE_QA) await page.screenshot({path:process.env.EXPENSE_QA+'-ar.png'});
   assert.ok(await page.evaluate(()=>!document.querySelector('.ex-balance,article [aria-label="حذف"],article [aria-label="تعديل الفاتورة"]') && document.querySelector('.ex-page').scrollWidth<=document.querySelector('.ex-page').clientWidth+1));
+  const employeeBook=X.read(await exportFile('xlsx','2026-12-01','2026-12-06','-ar'));
+  assert.equal(employeeBook.SheetNames.length,1);
+  assert.equal(rows(employeeBook,0)[0].length,8);
+  const arabic=await exportFile('pdf','2026-12-01','2026-12-06','-ar');
+  assert.ok(arabic.length>10000);
+  for(const manager of [false,true]){
+    for(const lang of ['ar','en']){
+      await page.evaluate((m,l)=>{document.documentElement.dir=l==='ar'?'rtl':'ltr';demo(m,l);},manager,lang);
+      await wait('.ex-options');
+      for(const width of [320,390,540,736,800,980,1100,1440]){
+        await page.setViewport({width,height:900});
+        for(const active of [false,true]){
+          if(active) await page.type('.ex-search input','a');
+          const metrics=await page.evaluate(()=>{
+            const filters=document.querySelector('.ex-filters');
+            const dates=[...filters.querySelectorAll('[type=date]')].map(el=>el.getBoundingClientRect().width);
+            return {dates,overflow:filters.scrollWidth-filters.clientWidth};
+          });
+          assert.ok(metrics.overflow<=1 && Math.min(...metrics.dates)>=142,JSON.stringify({manager,lang,width,active,metrics}));
+          if(active) await page.click('.ex-tools button:first-child');
+        }
+      }
+      if(!manager && lang==='en' && process.env.EXPENSE_QA) await page.screenshot({path:process.env.EXPENSE_QA+'-employee.png'});
+    }
+  }
+  await page.evaluate(()=>{
+    const sample=records[1];
+    for(let i=0;i<48;i++) records.push({...sample,id:'mock'+i,item:'أوراق طباعة ملونة · Paper and packaging supplies '+i});
+    demo(true,'ar');
+  });
+  await wait('.ex-cash');
+  const longPdf=await exportFile('pdf','2026-12-01','2026-12-06','-multi');
+  assert.ok((longPdf.toString('latin1').match(/\/Type \/Page\b/g)||[]).length>3);
   assert.deepEqual(errors,[]);
   console.log('PASS: invoice parsing, Excel, reservations, change events, reconnect, draft retention, real OCR, dialogs and Arabic mobile');
 } finally {
