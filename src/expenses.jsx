@@ -1,12 +1,14 @@
 import React, {useEffect, useRef, useState} from 'react';
 import {createRoot} from 'react-dom/client';
-import {CalendarDays, Coffee, Eye, FileSpreadsheet, Grid2X2, History, List, LockKeyhole,
+import {CalendarDays, Coffee, Eye, FileSpreadsheet, FileText, Printer, Grid2X2, History, List, LockKeyhole,
   Palette, PartyPopper, Pencil, Plus, ReceiptText, RefreshCw, ScanLine, Search, Trash2, X} from 'lucide-react';
 import {watchExpenses} from './expense-sync.mjs';
 import {preparePhoto,scanPhoto} from './invoice-scan.mjs';
 import {departments, today} from './invoice.mjs';
 import {Overview,State,Actions,Decision,Timeline} from './expense-review.jsx';
 import {ledger, report, employee, between, vocabulary, states, sources, awaiting} from './invoice-ledger.mjs';
+import {resetPrint} from './expense-pages.mjs';
+import {deliverReport} from './expense-reports.mjs';
 import './expenses.css';
 
 const sar = new Intl.NumberFormat('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
@@ -42,7 +44,7 @@ function Expenses({client,lang,actor}) {
   const labels = {
     date:t('Date','التاريخ'),item:t('Item','الصنف'),dept:t('Department','القسم'),
     expense:t('Expense','المصروف'),handed:t('Handed amount','المبلغ المسلّم'),remaining:t('Remaining','المتبقي'),
-    export:t('Export Excel','تصدير إكسل'),scan:t('Scan invoice','مسح فاتورة'),manual:t('Enter manually','إدخال يدوي'),
+    export:t('Reports','التقارير'),scan:t('Scan invoice','مسح فاتورة'),manual:t('Enter manually','إدخال يدوي'),
     edit:t('Edit invoice','تعديل الفاتورة'),remove:t('Delete','حذف'),view:t('View invoice','عرض الفاتورة'),
     funds:t('Add funds','تسجيل مبلغ مسلّم'),history:t('Funds history','سجل المبالغ المسلّمة'),from:t('From','من'),to:t('To','إلى'),
     retry:t('Try again','إعادة المحاولة'),all:t('All departments','جميع الأقسام'),currency:t('SAR','ر.س')
@@ -146,6 +148,7 @@ function Expenses({client,lang,actor}) {
   async function submit(event) {
     event.preventDefault();
     if (busy) return;
+    const format=event.nativeEvent.submitter?.value || 'xlsx';
     const values=Object.fromEntries(new FormData(event.currentTarget));
     const {type,row,src} = modal;
     setBusy(true);fail('');
@@ -155,8 +158,8 @@ function Expenses({client,lang,actor}) {
         const fresh=await load();
         if (!fresh) return;
         const book=report(window.XLSX,fresh,values.from,values.to,t);
-        if(!book) return fail(t('No invoices in this date range.','لا توجد فواتير في هذه الفترة.'));
-        window.XLSX.writeFile(book,'Expenses_'+values.from+'_'+values.to+'.xlsx');
+        if(!book) return fail(t('No records in this date range.','لا توجد سجلات في هذه الفترة.'));
+        await deliverReport({X:window.XLSX,book,format,from:values.from,to:values.to,t,ar,active:()=>active.current});
         close();
         return;
       }
@@ -170,7 +173,8 @@ function Expenses({client,lang,actor}) {
       say(type==='remove'?t('Entry deleted.','تم حذف السجل.'):t('Saved.','تم الحفظ.'));
       await load();
     } catch(err) {
-      if (err?.code==='23505') fail(t('This receipt or submission is already recorded. Refresh and check existing invoices.','سُجل هذا الإيصال أو الطلب من قبل. حدّث الصفحة وتحقق من الفواتير.'));
+      if(type==='export') fail(t('Could not prepare the report. Try again or choose a shorter period.','تعذر إعداد التقرير. حاول مجددًا أو اختر فترة أقصر.'));
+      else if (err?.code==='23505') fail(t('This receipt or submission is already recorded. Refresh and check existing invoices.','سُجل هذا الإيصال أو الطلب من قبل. حدّث الصفحة وتحقق من الفواتير.'));
       else if (err?.code==='23514') fail(t('Check the date and required fields, then try again.','تحقق من التاريخ والحقول المطلوبة ثم أعد المحاولة.'));
       else if (err?.code==='42501') {close();setData(null);fail(retry);}
       else if (err?.code==='P0002') {close();await load();fail(t('This entry changed. Review the latest version.','تغيّر هذا السجل. راجع النسخة الحالية.'));}
@@ -222,9 +226,12 @@ function Expenses({client,lang,actor}) {
       <button onClick={()=>open('funds')}><Plus/>{labels.funds}</button></div>
     </section>}
     <div className="ex-filters">
+      <div className="ex-range">
       <label className="ex-search"><Search/><input type="search" placeholder={t('Search invoices','بحث في الفواتير')} aria-label={t('Search invoices','بحث في الفواتير')} {...field('search')}/></label>
       <label>{labels.from}<input type="date" {...field('from')}/></label>
       <label>{labels.to}<input type="date" {...field('to')}/></label>
+      </div>
+      <div className={manager?'ex-options ex-team':'ex-options'}>
       <select aria-label={labels.dept} {...field('dept')}><option value="">{labels.all}</option>{options}</select>
       <select aria-label={words.status} {...field('status')}><option value="">{t('All statuses','جميع الحالات')}</option>
         {[...states,'awaiting'].map(s=><option key={s} value={s}>{words[s]}</option>)}</select>
@@ -232,8 +239,10 @@ function Expenses({client,lang,actor}) {
         {sources.map(s=><option key={s} value={s}>{words[s]}</option>)}</select>
       {manager && <select aria-label={t('Employee','الموظف')} {...field('person')}><option value="">{t('All employees','جميع الموظفين')}</option>
         {[...people].map(([id,name])=><option key={id} value={id}>{name}</option>)}</select>}
+      <div className="ex-tools">
       {Object.values(filters).some(Boolean) && <button onClick={()=>filter(empty)}>{t('Clear','مسح')}</button>}
       <button aria-label={t('Refresh','تحديث')} disabled={busy} onClick={async()=>{setBusy(true);fail('');say('');await load();setBusy(false);}}><RefreshCw/></button>
+      </div></div>
     </div>
     {rangeError && <p role="alert">{invalid}</p>}
     {!modal && error && <p role="alert">{error}</p>}
@@ -290,12 +299,18 @@ function Expenses({client,lang,actor}) {
         <p>{t('This removes the pending invoice and releases any cash reservation.','سيتم حذف الفاتورة المعلقة وتحرير أي مبلغ محجوز.')}</p>
         <footer><button type="button" disabled={busy} onClick={close}>{t('Cancel','إلغاء')}</button>{submitButton(labels.remove)}</footer>
       </form>}
-      {type==='export' && <form onSubmit={submit}>
+      {type==='export' && <form className="ex-report" onSubmit={submit}>
         <p>{manager?t('Invoices and cash movements use the dates below. Cash now shows the current balance across all dates.','الفواتير وحركات العهدة حسب الفترة. تعرض العهدة الآن الرصيد الحالي لكل التواريخ.'):t('Your invoices across all departments.','فواتيرك من جميع الأقسام.')}</p>
         <div className="ex-form">
           <label>{labels.from}<input type="date" name="from" required defaultValue={filters.from||data.rows[0]?.day||today()}/></label>
           <label>{labels.to}<input type="date" name="to" required defaultValue={filters.to||today()}/></label>
-        </div><footer>{submitButton(labels.export)}</footer>
+        </div>
+        <footer>
+          <button type="submit" value="xlsx" disabled={busy}><FileSpreadsheet/>{t('Excel','إكسل')}</button>
+          <button type="submit" value="pdf" disabled={busy}><FileText/>{t('Download PDF','تنزيل PDF')}</button>
+          <button type="submit" value="print" disabled={busy}><Printer/>{t('Print','طباعة')}</button>
+        </footer>
+        {busy && <p role="status">{t('Preparing report…','جارٍ إعداد التقرير…')}</p>}
       </form>}
       {['invoice','edit','funds'].includes(type) && <form onSubmit={submit}>
         {src && <><img src={src} alt={labels.view}/>
@@ -320,6 +335,7 @@ function Expenses({client,lang,actor}) {
 
 let root;
 export function reset() {
+  resetPrint();
   root?.unmount();
   root=null;
 }
