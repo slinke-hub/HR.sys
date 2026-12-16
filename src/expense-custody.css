@@ -24,6 +24,12 @@
 .ex-page .ec-line>p {flex-basis:100%}
 .ex-page .ec-form label:not(.ex-confirm) {display:grid;gap:7px}
 .ex-page .ec-form p {margin:0}
+.ex-page .ec-issuers {display:flex;flex-wrap:wrap;align-items:center;gap:6px 16px}
+.ex-page .ec-issuers bdi {font-weight:600}
+.ex-page .ec-issuers p {flex-basis:100%}
+@container expenses (min-width:761px){
+ .ex-page .ec-personal {grid-template-columns:repeat(3,minmax(0,1fr))}
+}
 @container expenses (max-width:760px){
  .ex-page .ec-stats {grid-template-columns:repeat(2,minmax(0,1fr))}
  .ex-page .ec-stats>div:last-child {grid-column:1/-1}

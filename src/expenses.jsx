@@ -68,11 +68,11 @@ function Expenses({client,lang,actor}) {
   const load = async (background=false)=>{
     const request=++seq.current;
     try {
-      const next=ledger(await rpc('overview'));
+      const next=ledger(await rpc('overview'),actor);
       if (!active.current) return null;
       if (request!==seq.current) return background?null:next;
       const prior=last.current;
-      if(prior?.manager && !next.manager) close();
+      if(prior?.manager && !next.manager) {close();filter(empty);setDelta(null);resetPrint();}
       if(next.manager && prior?.manager && prior.available!==next.available) {
         const known=new Set(prior.rows.map(r=>r.id));
         const adds=next.rows.filter(r=>r.source==='cash'&&r.status==='pending'&&!known.has(r.id));
@@ -239,7 +239,7 @@ function Expenses({client,lang,actor}) {
   const removeButton = r=><button title={labels.remove} aria-label={labels.remove} className="ex-red" onClick={()=>open('remove',r)}><Trash2/></button>;
   return <section className="ex-page" dir={ar?'rtl':'ltr'}>
     <header>
-      <div><h1>{t('Expenses','المصروفات')}</h1><p>{manager?t('Company invoices and running balance','فواتير الشركة والرصيد الجاري'):t('Scan, review and manage your invoices','امسح فواتيرك وراجعها وأدرها')}</p></div>
+      <div><h1>{t('Expenses','المصروفات')}</h1><p>{custody?.role==='custodian'?t('My cash and invoices','عهدتي وفواتيري'):manager?t('Company invoices and running balance','فواتير الشركة والرصيد الجاري'):t('Scan, review and manage your invoices','امسح فواتيرك وراجعها وأدرها')}</p></div>
       <div className="ex-actions">
         <button onClick={()=>open('export')}><FileSpreadsheet className="ex-green"/>{labels.export}</button>
         <button onClick={()=>open('invoice')}><Plus/>{labels.manual}</button>
@@ -275,7 +275,7 @@ function Expenses({client,lang,actor}) {
     {rangeError && <p role="alert">{invalid}</p>}
     {!modal && error && <p role="alert">{error}</p>}
     <header><div><h2>{t('Invoices','الفواتير')} <small>{filtered.length}</small></h2>
-    {custody?<p>{t('Cash invoices show current personal balances. Earlier records retain their company figures.','تعرض فواتير العهدة الأرصدة الفردية الحالية وتحتفظ السجلات السابقة بأرقام الشركة.')}</p>:manager && <p>{t('The top card includes cash reservations. Invoice cards show posted balances only.','تتضمن البطاقة العلوية الحجوزات النقدية. تعرض بطاقات الفواتير الرصيد المقيّد فقط.')}</p>}</div>
+    {custody && manager?<p>{t('Cash invoices show current personal balances. Earlier records retain their company figures.','تعرض فواتير العهدة الأرصدة الفردية الحالية وتحتفظ السجلات السابقة بأرقام الشركة.')}</p>:manager && <p>{t('The top card includes cash reservations. Invoice cards show posted balances only.','تتضمن البطاقة العلوية الحجوزات النقدية. تعرض بطاقات الفواتير الرصيد المقيّد فقط.')}</p>}</div>
     <div className="ex-actions"><span role="status">{notice}</span>
     <button aria-pressed={!list} aria-label={t('Cards','بطاقات')} onClick={()=>setList(false)}><Grid2X2/></button>
     <button aria-pressed={list} aria-label={t('List','قائمة')} onClick={()=>setList(true)}><List/></button></div></header>

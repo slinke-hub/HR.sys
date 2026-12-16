@@ -62,12 +62,26 @@ begin
  begin perform public.expense_transition(peer,'accept',jsonb_build_object('id',h));raise exception 'other recipient';exception when no_data_found then null;end;
  perform set_config('request.jwt.claim.sub',worker::text,true);
  perform public.expense_transition(worker,'accept',jsonb_build_object('id',h));
- inv:=public.expense_transition(worker,'invoice',bill);
+ inv:=public.expense_transition(worker,'invoice',bill||jsonb_build_object('mime','image/png','image','iVBORw0KGgoAAAAN'));
+ if public.expense_image(worker,inv) is null then raise exception 'own image';end if;
  rec:=bill||jsonb_build_object('id',inv,'revision',1);
  if (public.expense_overview(worker)#>>'{custody,wallets,0,available}')::numeric<>100 then raise exception 'reservation'; end if;
  begin perform public.expense_transition(worker,'edit',rec||'{"amount":501}');raise exception 'overdraw edit' using errcode='23514';
  exception when sqlstate 'P0001' then if sqlerrm<>'INSUFFICIENT_CASH' then raise;end if;end;
  perform public.expense_transition(worker,'edit',rec||'{"amount":250}');
+ perform set_config('request.jwt.claim.sub',lead_id::text,true);
+ view_data:=public.expense_overview(lead_id);
+ if view_data->>'manager' is distinct from 'false' or view_data->>'entries'<>'[]'
+   or view_data#>>'{custody,role}' is distinct from 'custodian'
+   or jsonb_array_length(view_data#>'{custody,wallets}')<>1
+   or view_data#>>'{custody,wallets,0,holder}' is distinct from lead_id::text
+   or view_data#>>'{custody,closed}' is not null or view_data#>>'{custody,blocked}' is not null
+   or exists(select from jsonb_array_elements(view_data#>'{custody,counts}') c where c->>'holder' is distinct from lead_id::text)
+   or not exists(select from jsonb_array_elements(view_data#>'{custody,records}') hnd
+     where hnd->>'status'='accepted' and hnd->>'fromName'='Synthetic admin')
+   or public.expense_image(lead_id,inv) is not null then raise exception 'custodian privacy';end if;
+ begin perform public.expense_transition(lead_id,'approve',rec||'{"revision":2}');raise exception 'custodian review';exception when no_data_found then null;end;
+ begin perform public.expense_transition(lead_id,'remove',rec||'{"revision":2}');raise exception 'custodian remove';exception when no_data_found then null;end;
  perform set_config('request.jwt.claim.sub',reviewer::text,true);
  perform public.expense_transition(reviewer,'approve',rec||'{"revision":2}');
  perform set_config('request.jwt.claim.sub',worker::text,true);
@@ -82,6 +96,7 @@ begin
  perform set_config('request.jwt.claim.sub',lead_id::text,true);
  perform public.expense_transition(lead_id,'accept',jsonb_build_object('id',h));
  inv:=public.expense_transition(lead_id,'invoice',bill||jsonb_build_object('key',gen_random_uuid()));
+ if public.expense_overview(lead_id)#>>'{entries,0,id}' is distinct from inv::text then raise exception 'own invoice';end if;
  begin perform public.expense_transition(lead_id,'approve',jsonb_build_object('id',inv,'revision',1));raise exception 'self approval' using errcode='23514';
  exception when sqlstate 'P0001' then if sqlerrm<>'SECOND_REVIEWER' then raise;end if;end;
  perform public.expense_transition(lead_id,'remove',jsonb_build_object('id',inv,'revision',1));
@@ -89,6 +104,9 @@ end $exercise$;
 reset role;
 do $verify$
 begin
+ update expense_private.members set full_access=false where duty='custodian';
+ if not exists(select from expense_private.participants where account=current_setting('fixture.lead')::uuid and duty='custodian' and not full_access)
+   then raise exception 'personal duty'; end if;
  if (select available from expense_private.cash_totals())<>1200 or
     (select available from expense_private.wallets where holder is null)<>100 or
     (select available from expense_private.wallets where holder=current_setting('fixture.lead')::uuid)<>1100 or
