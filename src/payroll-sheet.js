@@ -1,4 +1,4 @@
-// Web payroll template. The worksheet name binds the 15 visible columns to a month.
+// Web payroll template and monthly import validation.
 window.PayrollSheet = (() => {
     const columns = [
         ['employee_code','Employee Number','رقم الموظف'],
@@ -30,8 +30,8 @@ window.PayrollSheet = (() => {
     const order = (a,b) => String(a.employee_code).localeCompare(String(b.employee_code),'en',{numeric:true});
     const text = (en,ar) => currentLang==='ar'?ar:en;
     const instructions = () => text(
-        'Keep the month tab, employee numbers and names unchanged. Enter paid days and monthly basic salary. Blank adjustments count as zero. Set Previous Loan only for the first month. Actual Salary, Remaining Loan and Net Salary calculate automatically.',
-        'لا تغيّر اسم ورقة الشهر أو أرقام الموظفين وأسماءهم. أدخل عدد الأيام والراتب الأساسي الشهري. تُحتسب التعديلات الفارغة بصفر. أدخل السلف السابقة للشهر الأول فقط. يُحسب الراتب الفعلي والمتبقي من السلفة وصافي الراتب تلقائياً.');
+        'Keep employee numbers and names unchanged. Confirm the pay month if the tab was renamed. Enter paid days and monthly basic salary. Blank adjustments count as zero. Set Previous Loan only for the first month. Actual Salary, Remaining Loan and Net Salary calculate automatically.',
+        'لا تغيّر أرقام الموظفين وأسماءهم. أكّد شهر الرواتب إذا تغيّر اسم الورقة. أدخل عدد الأيام والراتب الأساسي الشهري. تُحتسب التعديلات الفارغة بصفر. أدخل السلف السابقة للشهر الأول فقط. يُحسب الراتب الفعلي والمتبقي من السلفة وصافي الراتب تلقائياً.');
     // One cent-based calculation for direct entry and spreadsheet review.
     function calculate(emp,values,month,labels,fail) {
         const amount=j=>{
@@ -94,16 +94,40 @@ window.PayrollSheet = (() => {
         });
         XLSX.utils.sheet_add_aoa(sheet,[totals],{origin:'A'+(last+1)});
     }
-    // Accept a monthly template or an undated table after explicit month confirmation.
+    // Only our exact template title can skip confirmation. A different explicit
+    // year and month must never be imported into the selected period.
+    function worksheetToConfirm(tab,month) {
+        if(tab===title(month))return null;
+        const name=tab.replace(/\p{Cf}/gu,'').replace(/\s+/g,' ').trim();
+        // Excel adds a copy number such as “(2)” after a duplicated tab.
+        const tokens=name.toLowerCase().replace(/[٠-٩]/g,d=>String(d.charCodeAt(0)-1632))
+            .replace(/[۰-۹]/g,d=>String(d.charCodeAt(0)-1776)).replace(/[\u064B-\u065F]/g,'')
+            .replace(/\s*\(\d{1,3}\)$/,'').replace(/(^|\D)((?:19|20)\d{2})(0[1-9]|1[0-2])(?!\d)/g,'$1$2-$3')
+            .match(/\p{L}+|\d+/gu)||[];
+        const months=['january','february','march','april','may','june','july','august','september','october','november','december'];
+        const arabic=['يناير','فبراير','مارس','أبريل','مايو','يونيو','يوليو','أغسطس','سبتمبر','أكتوبر','نوفمبر','ديسمبر'];
+        for(const [i,year] of tokens.entries()) {
+            if(!/^\d{4}$/.test(year))continue;
+            for(const token of [tokens[i-1],tokens[i+1]]) {
+                if(!token)continue;
+                const number=/^\d{1,2}$/.test(token)?Number(token):1+months.findIndex((m,j)=>
+                    m===token||m.slice(0,3)===token||(m==='september'&&token==='sept')||arabic[j].replace('أ','ا')===token.replace('أ','ا'));
+                if(!number||number>12)continue;
+                const period=year+'-'+String(number).padStart(2,'0');
+                if(period!==month)throw new RangeError(text(
+                    `This worksheet is for ${period}. Select ${period} in Payroll or upload the file for ${month}.`,
+                    `هذه الورقة لشهر ${period}. اختر ${period} في الرواتب أو ارفع ملف شهر ${month}.`));
+            }
+        }
+        return name||text('Untitled','بدون عنوان');
+    }
     // Calculated cells are discarded. Workbook formulas are never evaluated or saved.
     function parse(buffer,inputs,month) {
         const book=XLSX.read(buffer,{type:'array',cellFormula:true,cellDates:true,sheetStubs:true});
         const tab=book.SheetNames[0];
         const sheet=book.Sheets[tab];
         if(book.SheetNames.length!==1 || !sheet?.['!ref']) throw Error();
-        const undated=tab!==title(month);
-        if(undated&&!/^(Sheet\s*1|Payroll|ورقة\s*[1١]|الرواتب|مسير الرواتب)$/i.test(tab.trim()))
-            throw new RangeError(text('Check the worksheet name. Expected ','تحقق من اسم الورقة. الاسم المطلوب ')+title(month));
+        const confirmTab=worksheetToConfirm(tab,month);
         const range=XLSX.utils.decode_range(sheet['!ref']);
         if(range.s.r || range.s.c || range.e.r>1001 || range.e.c!==14 || !range.e.r) throw Error();
         const footer=hasTotals(sheet,range.e.r+1);
@@ -137,7 +161,7 @@ window.PayrollSheet = (() => {
             parsed.push(calculate(emp,values,month,labels,fail));
         });
         if(!parsed.length) throw Error();
-        return {rows:parsed,undated};
+        return {rows:parsed,confirmTab};
     }
     function workbook(rows,month,ar,template) {
         const data=[headings(ar)];

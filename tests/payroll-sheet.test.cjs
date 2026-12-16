@@ -98,6 +98,31 @@ const {loadShell,root}=require('./web-shell-fixture.cjs');
                     sheet[addr]=save;
                 }
                 try{parse(updated,'2001-01');}catch{denied.push('period');}
+                // A non-standard tab must be confirmed even when there is no existing draft.
+                const renamed=tab=>{
+                    const copy=XLSX.utils.book_new();
+                    XLSX.utils.book_append_sheet(copy,sheet,tab);
+                    return XLSX.write(copy,{type:'array',bookType:'xlsx'});
+                };
+                for(const tab of ['Sheet1','Sheet2','December 2026','Dec-2026','رواتب ديسمبر ٢٠٢٦','رواتب ١٢-٢٠٢٦','2026_12','Payroll 2026-12 (2)','Dec 2026 (2)','رواتب ديسمبر ٢٠٢٦ (٢)','Payroll 202612']) {
+                    const imported=PayrollSheet.parse(renamed(tab),people,'2026-12');
+                    if(imported.confirmTab!==tab||imported.rows.length!==2||imported.rows[0].net_pay!==2000)
+                        throw Error('Unexpected renamed import '+tab);
+                }
+                for(const tab of ['Payroll 2026-11','Nov 2026','رواتب نوفمبر ٢٠٢٦','١١-٢٠٢٦','۲۰۲۶_۱۱','Payroll 202611','Nov 2026 (2)']){
+                    let message='';
+                    try{PayrollSheet.parse(renamed(tab),people,'2026-12');}catch(e){message=e.message;}
+                    if(!message.includes('2026-11')||!message.includes('2026-12'))throw Error('Wrong month not explained '+tab);
+                }
+                const custom=ar?'مسير موظفي الشركة':'Staff salaries';
+                const confirmBefore=window.confirm;
+                let question='';
+                try {
+                    window.confirm=message=>{question=message;return false;};
+                    await payroll.upload({files:[new File([renamed(custom)],'Salaries.xlsx')]});
+                    if(!question.includes(custom)||!question.includes(month)||document.querySelector('#peFields')||slips.length)
+                        throw Error('Unconfirmed renamed worksheet changed payroll');
+                } finally {window.confirm=confirmBefore;}
                 const formulas=[sheet.E2.f,sheet.I2.f,sheet.M2.f];
                 change('E2',1);change('I2',21);change('M2',99);
                 const file=new File([pack()],'Payroll.xlsx');
@@ -120,7 +145,7 @@ const {loadShell,root}=require('./web-shell-fixture.cjs');
                     if(ar){cells[0][6]='السلف الجديدة';cells[0][9]='المكافآت';cells[0][14]='ملاحظات';}
                     cells[1][5]=null;
                     const partial=XLSX.utils.aoa_to_sheet(cells.slice(0,2));
-                    XLSX.utils.book_append_sheet(subset,partial,'Sheet1');
+                    XLSX.utils.book_append_sheet(subset,partial,custom);
                     const send=()=>payroll.upload({files:[new File([XLSX.write(subset,{type:'array',bookType:'xlsx'})],'Partial.xlsx')]});
                     window.confirm=()=>{confirms++;return false;};
                     await send();
@@ -197,6 +222,6 @@ const {loadShell,root}=require('./web-shell-fixture.cjs');
             await page.evaluate(()=>{clearSessionViewState();});
         }
         assert.deepEqual(errors,[]);
-        console.log('PASS bilingual web payroll, live totals, earlier reports, styled workbook roundtrip, formulas, validation, release, payslip and mobile layouts');
+        console.log('PASS bilingual web payroll, renamed worksheet confirmation and period checks, live totals, earlier reports, styled workbook roundtrip, formulas, validation, release, payslip and mobile layouts');
     } finally {await browser.close();}
 })().catch(e=>{console.error(e);process.exitCode=1;});
