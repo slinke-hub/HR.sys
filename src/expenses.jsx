@@ -3,12 +3,13 @@ import {createRoot} from 'react-dom/client';
 import {CalendarDays, Coffee, Eye, FileSpreadsheet, Grid2X2, History, List, LockKeyhole,
   Palette, PartyPopper, Pencil, Plus, ReceiptText, RefreshCw, ScanLine, Search, Trash2, X} from 'lucide-react';
 import {departments, parseInvoice, today} from './invoice.mjs';
-import {ledger, report, employee, between} from './invoice-ledger.mjs';
+import {Overview,State,Actions,Decision,Timeline} from './expense-review.jsx';
+import {ledger, report, employee, between, vocabulary, states, sources, awaiting} from './invoice-ledger.mjs';
 import './expenses.css';
 
 const sar = new Intl.NumberFormat('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
 const money = n => sar.format(n/100);
-const empty = {search:'',from:'',to:'',dept:'',person:''};
+const empty = {search:'',from:'',to:'',dept:'',person:'',status:'',source:''};
 const types = ['image/png','image/jpeg','image/webp'];
 const read = file => new Promise((resolve,reject)=>{
   const reader = new FileReader();
@@ -38,6 +39,7 @@ function Expenses({client,lang,actor}) {
   const [error,fail] = useState(''), [busy,setBusy] = useState(false), [notice,say] = useState('');
   const file = useRef(null), active = useRef(false), token = useRef(0);
   const manager = data?.manager;
+  const words=vocabulary(t);
   const formatDay = value=>new Date(value+'T12:00:00Z').toLocaleDateString(ar?'ar-SA-u-ca-gregory':'en-GB',{day:'2-digit',month:'short',year:'numeric',timeZone:'UTC'});
   const labels = {
     date:t('Date','التاريخ'),item:t('Item','الصنف'),dept:t('Department','القسم'),
@@ -52,7 +54,7 @@ function Expenses({client,lang,actor}) {
   const invalid = t('Choose an end date on or after the start date.','اختر تاريخ نهاية لا يسبق تاريخ البداية.');
   const retry = t('Could not complete this action. Refresh and check your access.','تعذر إكمال الإجراء. حدّث الصفحة وتحقق من صلاحياتك.');
   const close = ()=>{ token.current++; show(null);fail(''); };
-  const open = (type,row={},rest={})=>{ close();say('');show({type,row,...rest}); };
+  const open = (type,row={},rest={})=>{ close();say('');show({type,row,key:crypto.randomUUID(),...rest}); };
   const rpc = async (name,args={})=>{
     const {data:result,error:err} = await client.rpc('expense_'+name,{actor,...args});
     if (err || !active.current) throw err || Error();
@@ -60,7 +62,7 @@ function Expenses({client,lang,actor}) {
   };
   const load = async ()=>{
     try {
-      const next = ledger(await rpc('ledger'));
+      const next = ledger(await rpc('overview'));
       setData(next);
       return next;
     } catch(err) {
@@ -136,19 +138,22 @@ function Expenses({client,lang,actor}) {
       }
       if (values.item!==undefined && !values.item.trim()) return fail(t('Enter an item.','أدخل الصنف.'));
       const payload={...values};
+      if (type==='invoice' || type==='funds') payload.key=modal.key;
       if (row.id) Object.assign(payload,{id:row.id,revision:row.revision});
       if (type==='invoice' && src) Object.assign(payload,{mime:row.mime,image:src.split(',')[1]});
-      await rpc('write',{operation:type,payload});
+      await rpc('transition',{operation:type,payload});
       close();filter(empty);
       say(type==='remove'?t('Entry deleted.','تم حذف السجل.'):t('Saved.','تم الحفظ.'));
       await load();
     } catch(err) {
-      if (err?.code==='42501') {close();setData(null);fail(retry);}
+      if (err?.code==='23505') fail(t('This receipt or submission is already recorded. Refresh and check existing invoices.','سُجل هذا الإيصال أو الطلب من قبل. حدّث الصفحة وتحقق من الفواتير.'));
+      else if (err?.code==='23514') fail(t('Check the date and required fields, then try again.','تحقق من التاريخ والحقول المطلوبة ثم أعد المحاولة.'));
+      else if (err?.code==='42501') {close();setData(null);fail(retry);}
       else if (err?.code==='P0002') {close();await load();fail(t('This entry changed. Review the latest version.','تغيّر هذا السجل. راجع النسخة الحالية.'));}
       else fail(retry);
     } finally {setBusy(false);}
   }
-  const title = {invoice:t('New invoice','فاتورة جديدة'),edit:labels.edit,export:labels.export,
+  const title = {...words,void:t('Void entry','إلغاء القيد'),invoice:t('New invoice','فاتورة جديدة'),edit:labels.edit,export:labels.export,
     remove:t('Delete this entry?','حذف هذا السجل؟'),history:labels.history,view:labels.view,funds:labels.funds,
     unclear:t('Invoice needs manual entry','تحتاج الفاتورة إلى إدخال يدوي'),
     scan:t('Reading invoice…','جارٍ قراءة الفاتورة…'),invalid:t('Choose another image','اختر صورة أخرى')};
@@ -166,6 +171,8 @@ function Expenses({client,lang,actor}) {
   const people = new Map(invoices.map(r=>[r.owner,employee(r)]));
   const rangeError = filters.from && filters.to && filters.from>filters.to;
   const filtered = invoices.filter(r=>between(r,filters.from,filters.to) && (!filters.dept||r.department===filters.dept)
+    && (!filters.status || (filters.status==='awaiting'?awaiting(r):r.status===filters.status))
+    && (!filters.source || r.source===filters.source)
     && (!filters.person||r.owner===filters.person)
     && (r.item+' '+employee(r)).toLowerCase().includes(filters.search.trim().toLowerCase()));
   const field = key=>({value:filters[key],onChange:e=>filter({...filters,[key]:e.target.value})});
@@ -185,7 +192,7 @@ function Expenses({client,lang,actor}) {
       </div>
     </header>
     {manager && <section className="ex-balance">
-      {amounts({...data,amount:data.spent})}
+      <Overview {...{data,t,currency,labels}}/>
       <div className="ex-actions"><button onClick={()=>open('history')}><History/>{labels.history}</button>
       <button onClick={()=>open('funds')}><Plus/>{labels.funds}</button></div>
     </section>}
@@ -194,6 +201,10 @@ function Expenses({client,lang,actor}) {
       <label>{labels.from}<input type="date" {...field('from')}/></label>
       <label>{labels.to}<input type="date" {...field('to')}/></label>
       <select aria-label={labels.dept} {...field('dept')}><option value="">{labels.all}</option>{options}</select>
+      <select aria-label={words.status} {...field('status')}><option value="">{t('All statuses','جميع الحالات')}</option>
+        {[...states,'awaiting'].map(s=><option key={s} value={s}>{words[s]}</option>)}</select>
+      <select aria-label={words.source} {...field('source')}><option value="">{t('All sources','مصادر الدفع')}</option>
+        {sources.map(s=><option key={s} value={s}>{words[s]}</option>)}</select>
       {manager && <select aria-label={t('Employee','الموظف')} {...field('person')}><option value="">{t('All employees','جميع الموظفين')}</option>
         {[...people].map(([id,name])=><option key={id} value={id}>{name}</option>)}</select>}
       {Object.values(filters).some(Boolean) && <button onClick={()=>filter(empty)}>{t('Clear','مسح')}</button>}
@@ -202,7 +213,7 @@ function Expenses({client,lang,actor}) {
     {rangeError && <p role="alert">{invalid}</p>}
     {!modal && error && <p role="alert">{error}</p>}
     <header><div><h2>{t('Invoices','الفواتير')} <small>{filtered.length}</small></h2>
-    {manager && <p>{t('Each card shows the company balance after that invoice. Filters leave balances unchanged.','تعرض كل بطاقة رصيد الشركة بعد الفاتورة دون تأثير الفلاتر.')}</p>}</div>
+    {manager && <p>{t('Cash balances follow posting dates. Unposted invoices show the balance on the invoice date.','الأرصدة حسب تاريخ القيد، وللفواتير غير المقيّدة حسب تاريخ الفاتورة.')}</p>}</div>
     <div className="ex-actions"><span role="status">{notice}</span>
     <button aria-pressed={!list} aria-label={t('Cards','بطاقات')} onClick={()=>setList(false)}><Grid2X2/></button>
     <button aria-pressed={list} aria-label={t('List','قائمة')} onClick={()=>setList(true)}><List/></button></div></header>
@@ -215,13 +226,14 @@ function Expenses({client,lang,actor}) {
           <header><span className={'ex-icon ex-i'+index}><Icon/></span>
             <div><span>{labels.item}</span><h3>{r.item}</h3>{manager && <p>{employee(r)}</p>}</div>
           </header>
+          <State row={r} t={t}/>
           <div className="ex-meta">
             <div><span>{labels.date}</span><b><CalendarDays/>{formatDay(r.day)}</b></div>
-            <label>{labels.dept}<select value={r.department} onChange={e=>open('edit',{...r,department:e.target.value})}>{options}</select></label>
+            <label>{labels.dept}{r.status==='pending'?<select value={r.department} onChange={e=>open('edit',{...r,department:e.target.value})}>{options}</select>:<b>{deptName(r.department)}</b>}</label>
           </div>
           {amounts(r)}
-          <footer><button className="ex-link" onClick={()=>view(r)}><Eye/>{labels.view}</button>
-            <button title={labels.edit} aria-label={labels.edit} onClick={()=>open('edit',r)}><Pencil/></button>{removeButton(r)}
+          <footer><button className="ex-link" onClick={()=>view(r)}><Eye/>{manager && (r.status==='pending'||awaiting(r))?t('Review invoice','مراجعة الفاتورة'):labels.view}</button>
+            {r.status==='pending' && <><button title={labels.edit} aria-label={labels.edit} onClick={()=>open('edit',r)}><Pencil/></button>{removeButton(r)}</>}
           </footer>
         </article>;
       })}
@@ -235,36 +247,44 @@ function Expenses({client,lang,actor}) {
       </>}
       {type==='history' && manager && <>
         {!funds.length && <p>{t('No funds recorded.','لم تُسجل مبالغ بعد.')}</p>}
-        {funds.map(r=><footer key={r.id}><div>{formatDay(r.day)} · {r.item}</div><strong>{currency(r.amount)}</strong>{removeButton(r)}</footer>)}
+        {funds.map(r=><footer key={r.id}><div>{formatDay(r.day)} · {r.item}</div><strong>{currency(r.amount)}</strong>{r.status==='void'?<span>{words.void} · {r.history?.at(-1)?.note}</span>:<button onClick={()=>open('void',r)}>{title.void}</button>}</footer>)}
       </>}
       {type==='view' && <>
         <h3>{row.item}</h3><p>{formatDay(row.day)} · {deptName(row.department)} · {employee(row)}</p>
+        <State {...{row,t}}/>
         {amounts(row)}
+        {row.posted && <p>{t('Cash posting','تاريخ القيد النقدي')} · {formatDay(row.posted)}{row.reversed?' · '+words.void+' '+formatDay(row.reversed):''}</p>}
         {row.mime ? src?<img src={src} alt={labels.view}/>:<progress/>:<p>{t('Manual entry without an image','إدخال يدوي بدون صورة')}</p>}
+        <Timeline {...{row,t,ar,currency}}/>
+        {manager && <Actions {...{row,t,open}} busy={busy||Boolean(row.mime&&!src)}/>}
       </>}
+      {['approve','reject','reimburse','void'].includes(type) && <Decision {...{row,type,t,currency,busy,submit}}/>}
       {type==='remove' && <form onSubmit={submit}>
         <p>{row.item} · {formatDay(row.day)} · {currency(row.amount)}</p>
-        <p>{t('This removes the entry from reports and recalculates the balance.','سيتم حذف السجل من التقارير وإعادة حساب الرصيد.')}</p>
+        <p>{t('This removes the pending invoice. No cash has been deducted.','سيتم حذف الفاتورة المعلقة دون تغيير الرصيد.')}</p>
         <footer><button type="button" disabled={busy} onClick={close}>{t('Cancel','إلغاء')}</button>{submitButton(labels.remove)}</footer>
       </form>}
       {type==='export' && <form onSubmit={submit}>
-        <p>{manager?t('All employees and departments, including the company balance.','جميع الموظفين والأقسام مع رصيد الشركة.'):t('Your invoices across all departments.','فواتيرك من جميع الأقسام.')}</p>
+        <p>{manager?t('All employees and departments. Invoices use invoice dates and the cash sheet uses posting dates.','جميع الموظفين والأقسام. الفواتير حسب تاريخ الفاتورة والعهدة حسب تاريخ القيد.'):t('Your invoices across all departments.','فواتيرك من جميع الأقسام.')}</p>
         <div className="ex-form">
-          <label>{labels.from}<input type="date" name="from" required defaultValue={filters.from||invoices.at(-1)?.day||today()}/></label>
-          <label>{labels.to}<input type="date" name="to" required defaultValue={filters.to||invoices[0]?.day||today()}/></label>
+          <label>{labels.from}<input type="date" name="from" required defaultValue={filters.from||data.rows[0]?.day||today()}/></label>
+          <label>{labels.to}<input type="date" name="to" required defaultValue={filters.to||today()}/></label>
         </div><footer>{submitButton(labels.export)}</footer>
       </form>}
       {['invoice','edit','funds'].includes(type) && <form onSubmit={submit}>
         {src && <><img src={src} alt={labels.view}/><p>{t('Review the scanned fields. Use the final total including VAT and discounts.','راجع الحقول واستخدم الإجمالي النهائي بعد الخصم وشامل الضريبة.')}</p></>}
         {isFunds && <p>{t('This adds to the shared balance. Funds count before invoices on the same date.','يضاف المبلغ إلى رصيد الشركة قبل فواتير اليوم نفسه.')}</p>}
         <div className="ex-form">
-          <label>{labels.date}<input required type="date" min="2000-01-01" max="2099-12-31" name="day" defaultValue={row.day||(src?'':today())}/></label>
+          <label>{labels.date}<input required type="date" min="2000-01-01" max={today()} name="day" defaultValue={row.day||(src?'':today())}/></label>
           <label>{isFunds?t('Reference','المرجع'):labels.item}<input required maxLength={160} name="item" defaultValue={row.item}/></label>
           {!isFunds && <label>{labels.dept}<select name="department" required defaultValue={row.department||''}><option value="">{t('Choose…','اختر…')}</option>{options}</select></label>}
+          {!isFunds && <label>{words.source}<select name="source" required defaultValue={row.source||''}>
+            <option value="">{t('Choose…','اختر…')}</option>{sources.map(s=><option key={s} value={s}>{words[s]}</option>)}</select></label>}
           <label>{isFunds?labels.handed:labels.expense} ({labels.currency})<input required type="number" inputMode="decimal" min="0.01" step="0.01" max="99999999.99" name="amount" defaultValue={row.id?row.amount/100:row.amount}/></label>
         </div>
         {!isFunds && !src && <p>{t('Expense is the final invoice total, including VAT and discounts.','المصروف هو إجمالي الفاتورة النهائي بعد الخصم وشامل الضريبة.')}</p>}
-        <footer>{submitButton(t('Save','حفظ'))}</footer>
+        {!isFunds && <p>{t('Select Personal funds if you paid out of pocket and need reimbursement.','اختر مال شخصي إذا دفعت من حسابك وتحتاج إلى تعويض.')}</p>}
+        <footer>{submitButton(type==='invoice'?t('Submit for review','إرسال للمراجعة'):t('Save','حفظ'))}</footer>
       </form>}
     </Dialog>}
   </section>;

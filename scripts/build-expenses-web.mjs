@@ -17,6 +17,7 @@ export async function buildExpensesWeb(root) {
   }
   const rev = hash.digest('hex').slice(0,12);
   const html = (await readFile(path('index.html'),'utf8'))
+    .replace(/<a [^>]*data-view="expenses"[^>]*>.*?<\/a>/g, '')
     .replace(/(<a [^>]*id="navExpensesBeta".*?<\/span>)<small.*?<\/small>/, '$1')
     .replace('</head>', '<link rel="stylesheet" href="css/expenses.css?v='+rev+'">\n</head>')
     .replace(/<script defer src="js\/app\.js\?/, '<script defer src="js/expenses.js?v='+rev+'"></script>\n    $&');

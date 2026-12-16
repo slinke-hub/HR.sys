@@ -92,7 +92,10 @@
 .ex-page .ex-form {display:grid;grid-template-columns:1fr 1fr;gap:15px;margin-bottom:16px}
 @container expenses (min-width:1050px) {
   .ex-page .ex-list article {display:grid;grid-template-columns:1.1fr 1.35fr 1.75fr auto;align-items:center;gap:14px;padding:15px}
-  .ex-page .ex-list .ex-amounts {border:none}
+  .ex-page .ex-list .ex-amounts {border:none;grid-area:1/3/3/4}
+  .ex-page .ex-list .ex-meta {grid-area:1/2/3/3}
+  .ex-page .ex-list .ex-state {grid-area:2/1/3/2}
+  .ex-page .ex-list footer {grid-area:1/4/3/5}
   .ex-page .ex-list footer {max-width:126px;gap:0;justify-content:center}
 }
 @container expenses (max-width:865px) {
@@ -115,4 +118,46 @@
   .ex-page :is(button,.ex-amounts span) {font-size:.77rem}
   .ex-page .ex-form {grid-template-columns:1fr}
   .ex-page dialog {padding:16px}
+}
+.ex-page .ex-overview {flex:1 1 100%;display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:12px;font-variant-numeric:tabular-nums}
+.ex-page .ex-overview>div {display:grid;gap:6px;align-content:space-between;padding-inline-start:12px;border-inline-start:2px solid var(--border-default)}
+.ex-page .ex-overview>div:last-of-type {border-color:var(--blue)}
+.ex-page .ex-overview strong {font-size:1.16rem;overflow-wrap:anywhere}
+.ex-page .ex-overview small {font-size:.7rem}
+.ex-page .ex-overview span {font-size:.82rem}
+.ex-page .ex-overview p {grid-column:1/-1;padding-top:12px;border-top:var(--edge)}
+.ex-page .ex-state {display:flex;flex-wrap:wrap;align-items:center;gap:8px;color:var(--text-secondary);margin-block:4px}
+.ex-page .ex-state span {display:inline-flex;align-items:center;gap:6px;font-size:.79rem}
+.ex-page .ex-state [data-state] {padding:4px 10px;border-radius:12px;background:var(--bg-subtle)}
+.ex-page .ex-state [data-state]::before {content:"";width:7px;height:7px;border-radius:50%;background:var(--text-muted)}
+.ex-page .ex-state [data-state=pending]::before {background:#e8a124}
+.ex-page .ex-state [data-state=approved]::before {background:#20bc8c}
+.ex-page .ex-state [data-state=reimbursed]::before {background:#4294f7}
+.ex-page .ex-state [data-state=rejected]::before {background:#e46673}
+.ex-page .ex-timeline {margin-block:18px;overflow-wrap:anywhere}
+.ex-page .ex-timeline summary {cursor:pointer;font-weight:600}
+.ex-page .ex-timeline>div {padding:10px 12px;border-inline-start:2px solid var(--border-default);margin-top:10px}
+.ex-page .ex-timeline p {margin:5px 0}
+.ex-page .ex-timeline small {display:block;color:var(--text-secondary)}
+.ex-page dialog label input[name=note] {display:block;width:100%;margin-top:8px}
+.ex-page dialog label.ex-confirm {display:flex;align-items:center;gap:8px}
+.ex-page dialog label.ex-confirm input {min-width:18px}
+.ex-page .ex-filters select {flex:1 1 145px}
+@container expenses (min-width:920px) {
+  .ex-page .ex-filters {display:grid;grid-template-columns:repeat(3,minmax(0,1fr)) auto auto}
+  .ex-page .ex-filters .ex-search {grid-column:1/3}
+  .ex-page .ex-filters label:nth-child(3) {grid-column:4/6}
+  .ex-page .ex-filters label {white-space:nowrap;min-width:0}
+  .ex-page .ex-filters input {flex:1 1 0;width:0;min-width:0}
+  .ex-page .ex-filters select {max-width:none;width:100%}
+  .ex-page .ex-filters:has(button+button) {grid-template-columns:repeat(3,minmax(0,1fr)) auto auto auto}
+  .ex-page .ex-filters:has(button+button) label:nth-child(3) {grid-column:4/7}
+}
+@container expenses (max-width:920px) {
+  .ex-page .ex-overview {grid-template-columns:repeat(3,minmax(0,1fr))}
+}
+@container expenses (max-width:580px) {
+  .ex-page .ex-overview {grid-template-columns:repeat(2,minmax(0,1fr))}
+  .ex-page .ex-overview>div:last-of-type {grid-column:1/-1}
+  .ex-page .ex-overview strong {font-size:1rem}
 }
