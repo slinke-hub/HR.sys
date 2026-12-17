@@ -416,7 +416,7 @@ const {loadShell,root}=require('./web-shell-fixture.cjs');
             if(process.env.PAYROLL_SCREENSHOTS) await (await page.$('#payrollWorkspace')).screenshot({path:path.join(process.env.PAYROLL_SCREENSHOTS,ar?'pay-ar.png':'pay-en.png')});
             await page.evaluate(()=>{document.querySelector('#prApprove').click();return payroll.release();});
             assert.equal(await page.evaluate(()=>slips.length),2);
-            assert.equal(await page.$('.pe-delete-row'),null);
+            assert.equal(await page.$('.pe-delete-row, .pr-remove, .pe-delete-selected'),null);
             await page.evaluate(async()=>{slips[0].payroll_note='<img src=x>'; await payroll.refresh();});
             assert.equal(await page.$eval('.pr-sheet [data-total=actual_salary]',n=>n.innerText),'6,500.01');
             await page.type('#prFind','901');

@@ -42,11 +42,13 @@ window.PayrollEditor = (() => {
     }
     const items=state=>state.rows.filter(r=>r.touched||r.fields.selected).map(r=>({...r.fields}))
         .concat(state.removed.map(omission));
-    function removeRow(state,row) {
-        const rows=state.rows.filter(r=>r!==row);
+    function removeRows(state,targets) {
+        const employees=targets.map(row=>row.emp);
+        const ids=new Set(employees.map(emp=>emp.employee_id));
+        const rows=state.rows.filter(r=>!ids.has(r.emp.employee_id));
         // Reuse the saved snapshot, never persist unrelated unsaved edits as part of deletion.
-        const savedItems=state.savedItems.filter(item=>item.employee_id!==row.emp.employee_id).concat(omission(row.emp));
-        return {...state,rows,removed:state.removed.concat(row.emp),savedItems,dirty:rows.some(r=>r.pending)};
+        const savedItems=state.savedItems.filter(item=>!ids.has(item.employee_id)).concat(employees.map(omission));
+        return {...state,rows,removed:state.removed.concat(employees),savedItems,dirty:rows.some(r=>r.pending)};
     }
     function restoreRows(state,include) {
         const restored=create(state.removed.filter(include),{items:[]},state.month).rows;
@@ -139,6 +141,7 @@ window.PayrollEditor = (() => {
             <div class="pe-controls">
               <input id="peSearch" type="search" autocomplete="off" value="${safe(state.query)}" aria-label="${t('Search employees','بحث عن موظف')}" placeholder="${t('Name or employee number','الاسم أو الرقم الوظيفي')}">
               <label class="pe-check"><input type="checkbox" id="peAll">${t('Select visible','تحديد الظاهر')}</label>
+              <button type="button" id="peDeleteSelected" class="pr-btn pe-delete-selected" disabled></button>
               ${state.removed.length?`<div class="pe-restore">
                 <select id="peRemoved" aria-label="${t('Deleted rows','الصفوف المحذوفة')}">
                     <option value="">${t('Deleted rows','الصفوف المحذوفة')} (${state.removed.length})</option>
@@ -170,12 +173,18 @@ window.PayrollEditor = (() => {
             find('peStatus').textContent=state.dirty?t('Unsaved changes','تغييرات غير محفوظة'):state.savedItems.length?
                 t('Private draft saved','المسودة الخاصة محفوظة'):t('Private draft · Only you can see it','مسودة خاصة · لا يراها غيرك');
         };
+        const visibleSelection=()=>state.rows.filter((row,i)=>!nodes[i].hidden&&row.fields.selected);
+        find('peDeleteSelected').onclick=()=>actions.deleteRows(visibleSelection());
         function totals() {
             const chosen=selected(state);
             const visible=nodes.filter(n=>!n.hidden);
             const shown=visible.map(n=>state.rows[n.dataset.index]);
             const count=shown.filter(row=>row.fields.selected).length;
             find('peSums').innerHTML=actions.totalRow(shown.map(row=>row.result));
+            const bulk=find('peDeleteSelected');
+            bulk.disabled=!count;
+            bulk.textContent=state.query.trim()?t(`Delete selected visible rows (${count})`,`حذف الصفوف الظاهرة المحددة (${count})`):
+                t(`Delete selected (${count})`,`حذف المحدد (${count})`);
             find('peAll').disabled=!visible.length;
             find('peAll').checked=count>0&&count===visible.length;
             find('peAll').indeterminate=count>0&&count<visible.length;
@@ -218,7 +227,7 @@ window.PayrollEditor = (() => {
         }
         const bodyEl=find('peFields');
         nodes.forEach((node,i)=>{
-            node.querySelector('.pe-delete-row').onclick=()=>actions.deleteRow(state.rows[i]);
+            node.querySelector('.pe-delete-row').onclick=()=>actions.deleteRows([state.rows[i]]);
             node.querySelector('input').onchange=e=>include(i,e.target.checked);
             refreshRow(i);
         });
@@ -276,5 +285,5 @@ window.PayrollEditor = (() => {
         filter();
         return {message,updateStatus};
     }
-    return {create,removeRow,restoreRows,importReview,withPeople,merge,mount,items,selected};
+    return {create,removeRows,restoreRows,importReview,withPeople,merge,mount,items,selected};
 })();
