@@ -237,6 +237,55 @@ const {loadShell,root}=require('./web-shell-fixture.cjs');
                     ['J27',moneyCell(0.555,'0.00%')],['J27',{...moneyCell(1.234),f:'1+0.234'}],
                     ['J27',{t:'s',v:'12.345',z:'0.00'}]
                 ])expectedError(bonusBook(0,{[address]:cell}),people,address);
+                // Resolve multiple day counts together, then independently review money.
+                const reviewBook=bonusBook(0,{'!ref':'A1:O30',C27:undefined,J27:moneyCell(123.4567890123),
+                    A30:{t:'s',v:'MQ-902'},B30:{t:'s',v:'Demo Two'},C30:{t:'s',v:'تجريبي'},D30:moneyCell(600)});
+                const corrected=(days)=>PayrollSheet.parse(reviewBook,people,month,new Map([['C27',0],['C30',days]]));
+                const zero=corrected('٣١');
+                if(zero.rows[0].days!==0||zero.rows[1].days!==31||zero.rows[1].actual_salary!==620)
+                    throw Error('Invalid Days boundary or calculation');
+                for(const invalid of ['','  ','32','-1','15.555','1,000','abc']) {
+                    let blocked=false;
+                    try{corrected(invalid);}catch(e){blocked=e.invalidDays?.[0]?.address==='C30';}
+                    if(!blocked)throw Error('Missing validation of corrected day count');
+                }
+                const formulaDays=bonusBook(0,{C27:{t:'n',v:30,f:'15+15'}});
+                let formulaBlocked=false;
+                try{PayrollSheet.parse(formulaDays,people,month,new Map([['C27',30]]));}
+                catch(e){formulaBlocked=!e.invalidDays&&e.message.includes('C27');}
+                if(!formulaBlocked||PayrollSheet.parse(precise,people,month,new Map([['C27',0]])).rows[0].days!==30)
+                    throw Error('Days corrections must not override formulas or valid days');
+                for(const choice of ['cancel','cancelMoney','accept']) {
+                    const pending=payroll.upload({files:[new File([reviewBook],'Days.xlsx')]});
+                    await waitUntil(()=>document.querySelector('#peDays[open]'));
+                    const dialog=document.querySelector('#peDays');
+                    const [a,b]=dialog.querySelectorAll('input');
+                    const type=(input,value)=>{input.value=value;input.dispatchEvent(new Event('input'));};
+                    if(!['C27','C30','MQ-902',ar?'موظف آخر':'Demo Two'].every(x=>dialog.textContent.includes(x))||
+                        a.value||b.value||a.validity.valid||b.validity.valid)throw Error('Missing or prefilled Days prompt');
+                    type(a,ar?'١٥٫٥':'15.5');
+                    type(b,'31.01');
+                    dialog.querySelector('[value=accept]').click();
+                    if(!dialog.open||b.validity.valid)throw Error('Accepted invalid paid days');
+                    if(choice==='cancel')dialog.querySelector('[value=cancel]').click();
+                    else {
+                        type(b,'٣٠');
+                        dialog.querySelector('[value=accept]').click();
+                        await waitUntil(()=>document.querySelector('#peRounding[open]'));
+                        document.querySelector('#peRounding [value='+(choice==='accept'?'accept':'cancel')+']').click();
+                    }
+                    await pending;
+                    const rows=document.querySelectorAll('#peFields tr');
+                    if(creations||slips.length||document.querySelector('#peDays')||(choice!=='accept'&&rows.length))
+                        throw Error('Unexpected Days review side effects');
+                    if(choice==='accept'){
+                        if(rows[0]?.querySelector('[data-result=net_pay]')?.innerText!=='1,673.46'||
+                            rows[1]?.querySelector('[data-key=days]')?.value!=='30')throw Error('Days review totals');
+                        window.confirm=()=>true;
+                        try{document.querySelector('#peExit').click();await waitUntil(()=>document.querySelector('#prFeedback'));}
+                        finally{window.confirm=confirmBefore;}
+                    }
+                }
                 const sendPrecise=()=>payroll.upload({files:[new File([precise],'Rounding.xlsx')]});
                 for(const choice of ['cancel','accept']) {
                     const pending=sendPrecise();

@@ -46,6 +46,13 @@ window.PayrollSheet = (() => {
         return number;
     }
 
+    function normalizeDays(value) {
+        const days=excelAmount(value);
+        if(!['string','number'].includes(typeof days)||!/^\d{1,9}(\.\d{1,2})?$/.test(String(days))||Number(days)>31)
+            return null;
+        return Number(days);
+    }
+
     // One cent-based calculation for direct entry and spreadsheet review.
     function calculate(emp,values,month,labels,fail,rowNumber) {
         const amount=j=>{
@@ -214,7 +221,7 @@ window.PayrollSheet = (() => {
         return Number(shown);
     }
     // Calculated cells are discarded. Workbook formulas are never evaluated or saved.
-    function parse(buffer,inputs,month) {
+    function parse(buffer,inputs,month,corrections) {
         const book=XLSX.read(buffer,{type:'array',cellFormula:true,cellDates:true,cellNF:true,sheetStubs:true});
         const tab=book.SheetNames[0];
         const sheet=book.Sheets[tab];
@@ -240,12 +247,18 @@ window.PayrollSheet = (() => {
         if(labels.some((label,i)=>![label,...aliases[i]||[]].some(title=>clean(title)===clean(header[i])))) throw Error();
         const added=[],inferred=[];
         const matchEmployee=employeeMatcher(inputs,month,added,inferred);
-        const parsed=[],rounding=[];
+        const parsed=[],rounding=[],invalidDays=[];
         rows.forEach((values,i)=>{
             if(values.every((v,j)=>[4,8,12].includes(j)||v==null||v==='')) return;
             const fail=msg=>{throw new RangeError(text('Row ','الصف ')+(i+2)+' · '+msg);};
-            for(const j of [2,3,5,6,7,9,10,11])values[j]=excelAmount(values[j]);
             const emp=matchEmployee(values,i+2,fail);
+            const dayCell='C'+(i+2);
+            values[2]=normalizeDays(values[2])??normalizeDays(corrections?.get(dayCell));
+            if(values[2]===null) {
+                invalidDays.push({address:dayCell,code:emp.employee_code,name:display(emp,'employee_name',currentLang==='ar')});
+                return;
+            }
+            for(const j of [3,5,6,7,9,10,11])values[j]=excelAmount(values[j]);
             if(emp.previous_loan!=null && (values[5]==null || values[5]==='')) values[5]=emp.previous_loan;
             for(const j of [3,5,6,7,9,10,11]) {
                 if(j===5 && emp.previous_loan!=null)continue;
@@ -254,6 +267,13 @@ window.PayrollSheet = (() => {
             }
             parsed.push(calculate(emp,values,month,labels,fail,i+2));
         });
+        if(invalidDays.length) {
+            const error=new RangeError(invalidDays[0].address+' · '+text(
+                'Enter paid days from 0 to 31 with up to two decimal places.',
+                'أدخل عدد الأيام المدفوعة من ٠ إلى ٣١ بمنزلتين عشريتين على الأكثر.'));
+            error.invalidDays=invalidDays;
+            throw error;
+        }
         if(!parsed.length) throw Error();
         return {rows:parsed,confirmTab,added,inferred,rounding};
     }
@@ -377,5 +397,5 @@ window.PayrollSheet = (() => {
         document.body.append(link);
         try {link.click();} finally {link.remove();setTimeout(()=>URL.revokeObjectURL(link.href),60000);}
     }
-    return {columns,methods,direct,headings,display,order,parse,instructions,workbook,download};
+    return {columns,methods,direct,headings,display,order,parse,normalizeDays,instructions,workbook,download};
 })();

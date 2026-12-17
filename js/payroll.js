@@ -67,6 +67,7 @@ const payroll = (() => {
     function reset() {
         session = null;
         $('pePeople')?.close();
+        $('peDays')?.close();
         $('peRounding')?.close();
         $('payrollSlip')?.remove();
         $('payrollWorkspace')?.remove();
@@ -436,6 +437,39 @@ const payroll = (() => {
         document.querySelectorAll('.pr-tabs button').forEach(b=>b.disabled=busy || !!s.draft || !!s.editor);
         $('prBody').inert = busy;
     }
+    async function correctDays(s,items) {
+        const dialog=document.createElement('dialog');
+        dialog.id='peDays';
+        dialog.setAttribute('aria-labelledby','peDaysTitle');
+        dialog.setAttribute('aria-describedby','peDaysHint');
+        const rule=L('Enter 0 to 31 days with up to two decimal places.',
+            'أدخل عدد الأيام من ٠ إلى ٣١ بمنزلتين عشريتين على الأكثر.');
+        dialog.innerHTML=`<form method="dialog" autocomplete="off">
+            <h3 id="peDaysTitle">${L('Enter paid days','أدخل عدد الأيام المدفوعة')}</h3>
+            <p id="peDaysHint">${L('These cells are missing a valid day count.','عدد الأيام غير صالح أو مفقود في هذه الخلايا.')}
+                ${rule} ${L('Your Excel file will stay unchanged.','لن يتغيّر ملف إكسل.')}</p>
+            <div class="pe-days-list">${items.map(({address,code,name})=>`<label>
+                <strong><bdi>${safe(address)}</bdi></strong> <bdi>${safe(code)}</bdi> <bdi>${safe(name)}</bdi>
+                <input required type="text" inputmode="decimal" dir="ltr">
+            </label>`).join('')}</div>
+            <div class="pr-tools">
+                <button class="pr-btn pr-primary" value="accept">${L('Apply days and continue','تطبيق الأيام والمتابعة')}</button>
+                <button class="pr-btn" value="cancel" formnovalidate>${L('Cancel','إلغاء')}</button>
+            </div>
+        </form>`;
+        const inputs=[...dialog.querySelectorAll('input')];
+        for(const input of inputs) {
+            input.oninput=()=>input.setCustomValidity(sheet.normalizeDays(input.value)===null?rule:'');
+        }
+        $('payrollWorkspace').append(dialog);
+        try {
+            const closed=new Promise(resolve=>dialog.onclose=resolve);
+            dialog.showModal();
+            await closed;
+            if(!valid(s,true)||dialog.returnValue!=='accept')return null;
+            return new Map(items.map(({address},i)=>[address,inputs[i].value]));
+        } finally {dialog.remove();}
+    }
     async function confirmRounding(s,changes) {
         const dialog=document.createElement('dialog');
         dialog.id='peRounding';
@@ -486,7 +520,16 @@ const payroll = (() => {
             if(!/\.xlsx$/i.test(file.name)||file.size>2*1024*1024)throw Error();
             const bytes=await file.arrayBuffer();
             if(!valid(s,true))return;
-            const imported=sheet.parse(bytes,editor.roster,s.month);
+            let imported;
+            try {
+                imported=sheet.parse(bytes,editor.roster,s.month);
+            } catch(error) {
+                if(!(error instanceof RangeError)||!error.invalidDays?.length)throw error;
+                const corrections=await correctDays(s,error.invalidDays);
+                if(!corrections||!valid(s,true))return;
+                // Replay all checks on the same file before any registration or draft change.
+                imported=sheet.parse(bytes,editor.roster,s.month,corrections);
+            }
             if(imported.rounding.length && !(await confirmRounding(s,imported.rounding)))return;
             if(!window.PayrollEditor.approveImport(editor,imported))return;
             const added=imported.added.length?await registerPeople(s,imported.added):[];
