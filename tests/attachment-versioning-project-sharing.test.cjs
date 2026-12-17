@@ -19,7 +19,12 @@ assert.match(migration, /CREATE FUNCTION public\.list_project_shared_attachments
 assert.match(migration, /attachment\.is_archived = FALSE/);
 assert.match(migration, /attachment\.visible_to_project_assignee = TRUE/);
 assert.match(migration, /auth\.uid\(\) = ANY\(COALESCE\(project\.assigned_people/);
-assert.doesNotMatch(db.match(/async replaceDealPresentationAttachments[\s\S]*?async logDealActivity/)?.[0] || '', /storage\.from\('crm-deal-files'\)\.remove\(previousPaths\)/);
+const replacement = db.match(/async replaceDealPresentationAttachments\([\s\S]*?^    \},/m)?.[0];
+assert.ok(replacement, 'Missing deal attachment replacement handler');
+assert.match(replacement, /visible_to_project_assignee:\s*entry\.visibleToProjectAssignee === true/);
+assert.match(replacement, /rpc\('register_crm_deal_attachment_secure',[\s\S]*?p_visible_to_project_assignee:\s*row\.visible_to_project_assignee/);
+assert.match(replacement, /rpc\('archive_crm_deal_attachments'/);
+assert.doesNotMatch(replacement, /storage\.from\('crm-deal-files'\)\.remove\(previousPaths\)/);
 
 assert.match(db, /async fetchProjectSharedAttachments\(projectId\)/);
 assert.match(db, /rpc\('list_project_shared_attachments'/);
@@ -38,7 +43,17 @@ assert.match(app, /data-deal-attachment-project-visible/);
 assert.match(app, /data-equipment-project-visible/);
 assert.match(app, /db\.archiveDealAttachments\(dealId, \['PHOTO'\], newEquipmentAttachmentIds\)/);
 assert.match(html, /id="presentationQuoteProjectVisible"/);
-assert.match(html, /id="presentationIdentityProjectVisible"/);
+assert.doesNotMatch(html, /id="presentationIdentityProjectVisible"/);
+assert.match(html, /id="presentationProposalDescriptions"/);
+
+// Each optional proposal has its own opt-in, independent of the quotation.
+const proposalRow = app.match(/window\.addProposalImageRow = function[\s\S]*?^};/m)?.[0];
+const submit = app.match(/window\.handleCrmPresentationRequestSubmit = async function[\s\S]*?^};/m)?.[0];
+assert.ok(proposalRow && submit, 'Missing proposal row or submission handler');
+assert.match(proposalRow, /<input\b(?=[^>]*type="checkbox")(?=[^>]*data-proposal-project-visible\b)(?![^>]*\bchecked\b)[^>]*>/);
+assert.match(submit, /visibleToProjectAssignee:\s*row\.querySelector\('\[data-proposal-project-visible\]'\)\?\.checked === true/);
+assert.match(submit, /visibleToProjectAssignee:\s*document\.getElementById\('presentationQuoteProjectVisible'\)\?\.checked === true/);
+assert.match(submit, /proposalEntries\.map\(entry => \(\{ \.\.\.entry, category: 'PROPOSAL' \}\)\)/);
 assert.match(html, /id="editTaskFilesProjectVisible"/);
 assert.match(css, /\.project-attachment-grid/);
 assert.match(css, /\.attachment-sharing-toggle/);
