@@ -185,12 +185,15 @@ const payroll = (() => {
         return `<tr class="pr-sum${partial?' pr-partial':''}"><th scope="row">${label}</th>
             <td>${count}</td>${amounts}<td colspan="2" aria-hidden="true"></td></tr>`;
     }
-    function salaryGrid(rows,indices) {
+    function salaryGrid(rows,indices,review) {
         const titles=sheet.headings(currentLang==='ar');
         const headers=titles.map(label=>`<th scope="col">${label}</th>`).join('');
         const cells=[...rows].sort(sheet.order).map(r=>`<tr>${sheet.columns.map(([key],i)=>{
             const value=fieldValue(r,key);
-            const content=i===1?button('open('+indices.get(r)+')',value):value;
+            let content=i===1?button('open('+indices.get(r)+')',value):value;
+            if(review&&i===1)content+=`<button type="button" class="pe-delete-row"
+                aria-label="${L('Delete row','حذف الصف')} ${safe(r.employee_code)}"
+                onclick="payroll.deleteRow(${indices.get(r)})">${L('Delete row','حذف الصف')}</button>`;
             const tone=i===13?r.payment_method:key;
             return `<td data-field="${safe(tone)}" data-label="${titles[i]}"><bdi>${content}</bdi></td>`;
         }).join('')}</tr>`).join('');
@@ -210,7 +213,7 @@ const payroll = (() => {
         const headers = [s.manager?nameLabel():periodLabel(),grossLabel(),fields.deductions,fields.net_pay,L('Details','التفاصيل')];
         const warning = rows.some(mismatch) ? note(L('Some breakdowns are incomplete or do not balance. Check marked slips.','بعض القسائم غير مكتملة أو غير متوازنة. راجع القسائم المحددة.'),true) : '';
         return `${s.manager?`<div class="pr-totals">${values.map(([k,v])=>`<div>${k}<b dir="ltr">${v}</b></div>`).join('')}</div>`:''}
-            ${warning}${grid.length?salaryGrid(grid,indices):''}${compact.length?table(headers,compact.map(r=>[
+            ${warning}${grid.length?salaryGrid(grid,indices,s.draft&&s.editor):''}${compact.length?table(headers,compact.map(r=>[
                 `<strong>${s.manager?safe(r.employee_name):displayMonth(r.month_year)}</strong>${mismatch(r)?` <small>${L('Check','مراجعة')}</small>`:''}`,
                 fmt(gross(r)),fmt(cents(withheld(r))==null?null:withheld(r)),
                 `<strong>${fmt(cents(r.net_pay)==null?null:r.net_pay)}</strong>`,
@@ -371,6 +374,59 @@ const payroll = (() => {
             return valid(s,true)&&dialog.returnValue==='accept';
         } finally {dialog.remove();}
     }
+    function deleteRow(index) {
+        const s=session;
+        if(!valid(s,true)||s.busy||!s.editor||!s.draft?.[index])return;
+        const id=s.draft[index].employee_id;
+        return removeDraftRow(s,s.editor,s.editor.rows.find(row=>row.emp.employee_id===id));
+    }
+    async function removeDraftRow(s,editor,row) {
+        if(!valid(s,true)||s.busy||s.editor!==editor||!editor.rows.includes(row))return;
+        const {emp}=row;
+        const label=emp.employee_code+' · '+sheet.display(emp,'employee_name',currentLang==='ar');
+        const query=$('prFind')?.value||'';
+        lock(s,true);
+        try {
+            if(!await confirmDecision(s,{
+                title:L(`Delete draft row for ${s.month}?`,`حذف صف المسودة لشهر ${s.month}؟`),
+                details:[label,L('This removes the row and its amounts from your monthly draft immediately. The employee record and released payslips will stay unchanged.',
+                    'سيتم حذف الصف ومبالغه من مسودتك الشهرية فوراً. لن تتغيّر بيانات الموظف أو قسائم الرواتب الصادرة.'),
+                    L('Adding the employee back starts with the default values.','عند إعادة إدراج الموظف ستظهر القيم الأولية فقط.')],
+                accept:L('Delete row','حذف الصف'),danger:true
+            }))return;
+            const next=window.PayrollEditor.removeRow(editor,row);
+            const saved=await db.payrollDraft(s.month,'save',editor.revision,next.savedItems);
+            if(!valid(s,true))return;
+            if(!saved?.revision)throw Error();
+            next.revision=saved.revision;
+            s.editor=next;
+            const message=L('Row deleted from your draft.','تم حذف الصف من مسودتك.');
+            if(s.draft)s.draft=s.draft.filter(r=>r.employee_id!==emp.employee_id);
+            if(s.draft?.length) {
+                // Rebuild the full-batch confirmation unchecked, including when search is active.
+                $('prBody').innerHTML=register(s);
+                $('prFind').value=query;
+                if(query)$('prResults').innerHTML=results(s,filtered(s));
+                $('prFeedback').innerHTML=note(message);
+            } else {
+                showEditor(s).message(message);
+            }
+        } catch(e) {
+            if(!valid(s,true))return;
+            const msg=e.message==='DRAFT_CHANGED'?
+                L('The draft changed. Reopen this month before deleting a row.','تغيّرت المسودة. أعد فتح الشهر قبل حذف الصف.'):
+                L('Deletion could not be confirmed. Reopen the draft to check this row.','تعذّر تأكيد الحذف. أعد فتح المسودة للتحقق من الصف.');
+            if(s.draft) {
+                $('prApprove').checked=false;
+                $('prRelease').disabled=true;
+                $('prFeedback').innerHTML=note(msg,true);
+            } else {
+                $('peNotice').className='pr-note pr-error';
+                $('peNotice').textContent=msg;
+                $('peNotice').hidden=false;
+            }
+        } finally {if(valid(s,true))lock(s,false);}
+    }
     function showEditor(s) {
         const editor=s.editor;
         s.draft=null;
@@ -408,15 +464,24 @@ const payroll = (() => {
                 lock(s,false);
                 refresh();
             },
+            deleteRow:row=>removeDraftRow(s,editor,row),
+            restore:emp=>{
+                if(!valid(s,true)||s.busy||s.editor!==editor||!editor.removed.includes(emp))return;
+                s.editor=window.PayrollEditor.restoreRows(editor,p=>p===emp);
+                showEditor(s).message(L('Starting values restored. Save the draft to keep this row.',
+                    'تمت إعادة القيم الأولية. احفظ المسودة للاحتفاظ بهذا الصف.'));
+                const index=s.editor.rows.findIndex(row=>row.emp===emp);
+                $('peFields').rows[index].querySelector('[data-key=days]').focus();
+            },
             deleteDraft:async()=>{
-                if(!valid(s,true)||s.busy||s.editor!==editor||!editor.revision||!editor.savedCount)return;
+                if(!valid(s,true)||s.busy||s.editor!==editor||!editor.revision||!editor.savedItems.length)return;
                 lock(s,true);
                 try {
                     if(!await confirmDecision(s,{
                         title:L(`Delete your draft for ${s.month}?`,`حذف مسودتك لشهر ${s.month}؟`),
                         details:[
-                            L(`This permanently removes all ${editor.savedCount} saved rows, including hidden and unchecked rows.`,
-                                `سيتم حذف جميع الصفوف المحفوظة (${editor.savedCount}) نهائياً، بما فيها الصفوف المخفية وغير المحددة.`),
+                            L(`This clears all saved draft entries (${editor.savedItems.length}), including hidden and unchecked rows, and resets deleted rows.`,
+                                `سيتم مسح جميع مدخلات المسودة المحفوظة (${editor.savedItems.length}) بما فيها الصفوف المخفية وغير المحددة وإعادة الصفوف المحذوفة إلى قيمها الأولية.`),
                             editor.dirty&&L('You will also lose unsaved edits.','ستفقد أيضاً التغييرات غير المحفوظة.'),
                             L('Released payslips and payroll names will stay unchanged.','لن تتغيّر قسائم الرواتب الصادرة أو الأسماء المسجّلة.')
                         ],
@@ -449,7 +514,8 @@ const payroll = (() => {
                     if(!valid(s,true))return;
                     if(!saved?.revision)throw Error();
                     editor.revision=saved.revision;
-                    editor.savedCount=items.length;
+                    editor.savedItems=items;
+                    for(const row of editor.rows)row.pending=false;
                     editor.dirty=false;
                     ui.updateStatus();
                     if(review) {
@@ -845,7 +911,7 @@ const payroll = (() => {
         await refresh();
     }
     return {
-        render,reset,month,tab:refresh,refresh,open,report,editPayroll,release,cancel,entry,save,overtime,estimate,
+        render,reset,month,tab:refresh,refresh,open,report,editPayroll,deleteRow,release,cancel,entry,save,overtime,estimate,
         close:()=>$('payrollSlip')?.close(),
         print:()=>{ if (valid(session) && !session.draft && $('payrollSlip')?.open) window.print(); },
         filter:()=>{ if (valid(session)) $('prResults').innerHTML = results(session,filtered(session)); },

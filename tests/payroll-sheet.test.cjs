@@ -48,6 +48,10 @@ const {loadShell,root}=require('./web-shell-fixture.cjs');
                 const book=XLSX.read(bytes,{type:'array',cellStyles:true}),sheet=book.Sheets[book.SheetNames[0]];
                 const parse=(bytes,m=month)=>PayrollSheet.parse(bytes,people,m).rows;
                 const fresh=parse(bytes);
+                const excluded=PayrollEditor.create(people,{items:[{employee_id:'first',selected:false}]},month);
+                const returning=PayrollSheet.parse(bytes,people,month);
+                if(!PayrollEditor.importReview(excluded,returning)||PayrollEditor.merge(excluded,returning,[]).removed.length)
+                    throw Error('Confirm before restoring deleted payroll rows from Excel');
                 // Reproduce J27 with pasted amounts, including Arabic headings in the English UI.
                 const bonusBook=(value,overrides={})=>{
                     const cells=[PayrollSheet.headings(true),...Array.from({length:25},()=>[]),
@@ -412,6 +416,7 @@ const {loadShell,root}=require('./web-shell-fixture.cjs');
             if(process.env.PAYROLL_SCREENSHOTS) await (await page.$('#payrollWorkspace')).screenshot({path:path.join(process.env.PAYROLL_SCREENSHOTS,ar?'pay-ar.png':'pay-en.png')});
             await page.evaluate(()=>{document.querySelector('#prApprove').click();return payroll.release();});
             assert.equal(await page.evaluate(()=>slips.length),2);
+            assert.equal(await page.$('.pe-delete-row'),null);
             await page.evaluate(async()=>{slips[0].payroll_note='<img src=x>'; await payroll.refresh();});
             assert.equal(await page.$eval('.pr-sheet [data-total=actual_salary]',n=>n.innerText),'6,500.01');
             await page.type('#prFind','901');
