@@ -5416,23 +5416,29 @@ const db = {
     async fetchPayrollSettings() {
         if (!supabaseClient) return null;
         try {
-            const { data, error } = await supabaseClient.from('payroll_settings').select('*').single();
-            if (error && error.code !== 'PGRST116') throw error;
-            return data || null;
-        } catch (error) {
-            console.error("fetchPayrollSettings Error:", error);
+            // A new installation may have no settings. Request an array so an empty read is valid.
+            const { data, error } = await supabaseClient.from('payroll_settings')
+                .select('is_overtime_enabled').eq('id',1);
+            if (error || !Array.isArray(data) || data.length>1) return null;
+            if (!data.length) return {is_overtime_enabled:null, missing:true};
+            const value=data[0]?.is_overtime_enabled;
+            return value===null || typeof value==='boolean' ? {is_overtime_enabled:value} : null;
+        } catch {
             return null;
         }
     },
-    async updatePayrollSettings(settings) {
-        if (!supabaseClient) return { success: false };
+    async updatePayrollSettings(settings, missing=false) {
+        const value=settings?.is_overtime_enabled;
+        if (!supabaseClient || typeof value!=='boolean') return {success:false};
         try {
-            const { error } = await supabaseClient.from('payroll_settings').upsert([{ id: 1, ...settings }]);
-            if (error) throw error;
-            return { success: true };
-        } catch (error) {
-            console.error("updatePayrollSettings Error:", error);
-            return { success: false, error };
+            const table=supabaseClient.from('payroll_settings');
+            // Never overwrite a concurrent first save or a row hidden by read permissions.
+            const write=missing ? table.insert({id:1,is_overtime_enabled:value})
+                : table.update({is_overtime_enabled:value}).eq('id',1);
+            const { data, error }=await write.select('is_overtime_enabled');
+            return {success:!error && data?.length===1 && data[0].is_overtime_enabled===value};
+        } catch {
+            return {success:false};
         }
     },
     async fetchCommissionTiers() {

@@ -710,6 +710,18 @@ const payroll = (() => {
             }
             case 'settings': {
                 const settings = await db.fetchPayrollSettings();
+                if (settings?.is_overtime_enabled===null) {
+                    s.missingSettings=settings.missing===true;
+                    return panel(`<h3>${L('Overtime pay','أجر العمل الإضافي')}</h3>`+
+                        note(L('Not configured. Choose whether to allow overtime pay on new payslips.',
+                            'لم يتم الإعداد بعد. اختر ما إذا كنت تريد السماح بأجر العمل الإضافي في القسائم الجديدة.'))+
+                        `<div class="pr-tools"><label>${L('Overtime pay','أجر العمل الإضافي')}
+                            <select id="prOvertimeChoice">
+                                <option value="">${L('Choose an option','اختر من القائمة')}</option>
+                                <option value="yes">${L('Allow','السماح')}</option>
+                                <option value="no">${L('Do not allow','عدم السماح')}</option>
+                            </select></label>${button('overtime()',L('Save setting','حفظ الإعداد'),true)}</div>`);
+                }
                 if (typeof settings?.is_overtime_enabled!=='boolean') throw new Error();
                 return panel(`<label><input type="checkbox" onchange="payroll.overtime(this)" ${settings.is_overtime_enabled?'checked':''}>
                     ${L('Allow overtime pay on new payslips','السماح بأجر العمل الإضافي في القسائم الجديدة')}</label>`+
@@ -768,14 +780,23 @@ const payroll = (() => {
     async function overtime(input) {
         const s = session;
         if (!valid(s,true) || s.tab!=='settings' || s.busy) return;
-        lock(s,true);
-        const result = await db.updatePayrollSettings({is_overtime_enabled:input.checked}).catch(()=>null);
-        if (!valid(s,true)) return;
-        if (!result?.success) {
-            input.checked = !input.checked;
-            showToast(L('Settings could not be saved','تعذر حفظ الإعدادات'),'error');
+        const choice=$('prOvertimeChoice');
+        if (choice && !['yes','no'].includes(choice.value)) {
+            choice.focus();
+            return showToast(L('Choose an option before saving','اختر من القائمة قبل الحفظ'),'warning');
         }
+        if (!choice && !input) return;
+        const enabled=choice ? choice.value==='yes' : input.checked;
+        lock(s,true);
+        const result=await db.updatePayrollSettings({is_overtime_enabled:enabled},!!choice && s.missingSettings).catch(()=>null);
+        if (!valid(s,true)) return;
         lock(s,false);
+        if (!result?.success) {
+            if (!choice) input.checked=!enabled;
+            return showToast(L('Settings could not be saved. Reopen Settings and try again.',
+                'تعذر حفظ الإعدادات. أعد فتح الإعدادات وحاول مجدداً.'),'error');
+        }
+        if (choice) await refresh();
     }
     async function entry() {
         const s = session;
