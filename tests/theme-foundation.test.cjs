@@ -166,7 +166,8 @@ assert.match(components, /\.project-portfolio-card::before[^\n]*background:var\(
 assert.doesNotMatch(components, /\.project-portfolio-card::before[^\n]*#[0-9a-fA-F]*8b5cf6/i, 'Project card decoration must not retain the legacy purple');
 assert.match(components, /\.project-team-stack span[^\n]*background:var\(--action-primary-bg\)/, 'Project team initials must use the shared brand action family');
 assert.match(app, /class="btn btn-primary" onclick="openProjectModal\(\)"/, 'New Project must use primary-action hierarchy');
-assert.match(app, /class="btn btn-secondary" onclick="renderView\('project-command-center'\)"/, 'Command Center must remain secondary');
+assert.doesNotMatch(app, /onclick="renderView\('project-command-center'\)"/, 'Projects must not require a second page');
+assert.match(app, /class="project-workspace-tabs"/, 'Command Center sections share navigation');
 assert.match(app, /aria-label="\$\{escapeHTML\(projectText\('edit'\)\)\}"/, 'Project edit icon must expose a localized accessible name');
 assert.match(html, /closeProjectEditor\('projectModal'\)[^>]*aria-label="Close" title="Close"/, 'Project modal close control must have an accessible label and tooltip');
 assert.doesNotMatch(html, /header-search-trigger[^>]*aria-label="Search" title="Search"/, 'The removed header search button must not return to the top bar');

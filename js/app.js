@@ -40,6 +40,9 @@ function clearSessionViewState() {
     window.hrAssistant?.reset();
     window.inbox?.reset();
     window.projectCache = {};
+    window.projectCommandCenterCache = {};
+    window.projectWorkspaceTab = null;
+    window.projectPortfolioFilters = null;
     window.assignedProjectTodoContext = null;
     window.projectManagerProfiles = [];
     window.preAuthorizedProjectDetail = null;
@@ -3170,7 +3173,10 @@ window.updateSidebarVisibility = async function () {
     const templatesNav = document.getElementById('navTemplates');
     const approvalsNav = document.getElementById('navApprovals');
     const payrollNav = document.getElementById('navPayroll');
-    const projectsNav = document.querySelectorAll('.nav-item[data-view="projects"]');
+    const projectsNav = document.querySelectorAll('.nav-item[data-view="projects"], .nav-item[data-view="project-command-center"]');
+    // Keep the two grants independent, including for command-only accounts.
+    const projectRoute = !hasExplicitPageGrant('projects') && canAccessProjectOperations() ? 'project-command-center' : 'projects';
+    projectsNav.forEach(item => { item.dataset.view = projectRoute; });
     const crmNav = document.querySelector('.nav-item[data-view="crm"]');
     const clientsNav = document.querySelector('.nav-item[data-view="clients"]');
     const leaveCalculatorNav = document.getElementById('navLeaveCalculator');
@@ -14009,6 +14015,11 @@ window.renderView = async function (viewId, isBack = false) {
         currentView = 'dashboard';
     }
     if (renderSessionEpoch !== viewSessionEpoch) return;
+    if (viewId === 'project-command-center' && canAccessProjectOperations() && hasExplicitPageGrant('projects')) {
+        // Old links open the overview in the same workspace as the portfolio.
+        viewId = currentView = 'projects';
+        window.projectWorkspaceTab = 'overview';
+    }
     window.hrAssistant?.sync();
     window.inbox?.sync();
     // Give every in-app page a real browser history entry. Android's system
@@ -14042,7 +14053,7 @@ window.renderView = async function (viewId, isBack = false) {
 
     // Keep the last task workspace available for an instant return. Its data is
     // refreshed below while the cached workspace remains visible.
-    if (viewId === 'dashboard' || viewId === 'users' || viewId === 'admin' || viewId === 'employees' || viewId === 'profile' || viewId === 'time' || viewId === 'notifications') {
+    if (viewId === 'dashboard' || viewId === 'users' || viewId === 'admin' || viewId === 'employees' || viewId === 'profile' || viewId === 'time' || viewId === 'notifications' || viewId === 'projects' || viewId === 'project-command-center') {
         delete window.viewHTMLCache[viewId];
     }
 
@@ -14155,7 +14166,7 @@ window.renderView = async function (viewId, isBack = false) {
             window.closeMobileNavigation({ restoreFocus: false });
         }
         console.log("renderView: updating viewContainer.innerHTML for", viewId);
-        if (!['employees','profile','time','payroll','documents','ats_beta','expenses_beta','notifications'].includes(viewId) && !uncachedRequestViews.has(viewId) && !performanceViews.has(viewId)) window.viewHTMLCache[viewId] = content;
+        if (!['employees','profile','time','payroll','documents','ats_beta','expenses_beta','notifications','projects','project-command-center'].includes(viewId) && !uncachedRequestViews.has(viewId) && !performanceViews.has(viewId)) window.viewHTMLCache[viewId] = content;
         // Always update the view with the fresh content!
         viewContainer.innerHTML = content;
         applyFeatureAccessControls(viewContainer);
@@ -14181,6 +14192,17 @@ window.renderView = async function (viewId, isBack = false) {
         else stopDashboardKpiRealtime();
         if (viewId === 'crm') startCrmAnalyticsRealtime();
         else stopCrmAnalyticsRealtime();
+        if (viewId === 'projects' && document.getElementById('projectPortfolioGrid')) {
+            if (isBack && window.projectPortfolioFilters) {
+                const { search, status, health, owner } = window.projectPortfolioFilters;
+                document.getElementById('projectSearchFilter').value = search;
+                document.getElementById('projectStatusFilter').value = status;
+                document.getElementById('projectHealthFilter').value = health;
+                const ownerField = document.getElementById('projectOwnerFilter');
+                ownerField.value = Array.from(ownerField.options).some(option => option.value === owner) ? owner : 'ALL';
+            }
+            window.applyProjectPortfolioFilters();
+        }
         if (viewId === 'projects') startProjectPortfolioRealtime();
         else stopProjectPortfolioRealtime();
         if (viewId === 'projects') {
@@ -14191,7 +14213,7 @@ window.renderView = async function (viewId, isBack = false) {
         console.log("renderView: done updating DOM.");
     } else {
         console.log("renderView: skipped DOM update because currentView changed.");
-        if (!['employees','profile','time','payroll','documents','ats_beta','expenses_beta','notifications'].includes(viewId) && !uncachedRequestViews.has(viewId) && !performanceViews.has(viewId)) window.viewHTMLCache[viewId] = content;
+        if (!['employees','profile','time','payroll','documents','ats_beta','expenses_beta','notifications','projects','project-command-center'].includes(viewId) && !uncachedRequestViews.has(viewId) && !performanceViews.has(viewId)) window.viewHTMLCache[viewId] = content;
     }
 
     // Show Back only when the app has an in-app parent or the current URL is
@@ -19483,7 +19505,7 @@ async function initApp() {
             'dashboard', 'time', 'leave', 'requests', 'archived',
             'payroll', 'expenses', 'analytics', 'admin', 'users', 'employees',
             'archived_contracts', 'messages', 'notifications', 'performance',
-            'documents', 'profile', 'projects', 'approvals', 'tasks',
+            'documents', 'profile', 'projects', 'project-command-center', 'approvals', 'tasks',
             'departments', 'translations', 'clients', 'crm', 'schedule', 'integrations', 'custody_handover', 'hr_suite_beta', 'ats_beta', 'lms_beta', 'appraisals_beta', 'surveys_beta', 'shifts_beta', 'expenses_beta'
         ]);
         const urlParams = new URLSearchParams(window.location.search);
@@ -20445,7 +20467,9 @@ function projectText(key) {
         assignedTodoPage: ['Assigned project To-Do', 'مهمة مشروع مسندة'], assignedTodoPrivacy: ['Only your assigned project To-Do items are shown. Project details are restricted to managers and executives.', 'تظهر فقط مهام المشروع المسندة إليك. تفاصيل المشروع متاحة للمديرين والإدارة التنفيذية فقط.'], todoUnavailable: ['This project To-Do is no longer available or is not assigned to you.', 'مهمة المشروع هذه لم تعد متاحة أو غير مسندة إليك.'],
         low: ['Low', 'منخفضة'], medium: ['Medium', 'متوسطة'], high: ['High', 'عالية'], critical: ['Critical', 'حرجة'],
         completionNotReady: ['This project is not ready to complete:', 'هذا المشروع غير جاهز للإكمال:'], noTasksReason: ['projects must have at least one Task before completion', 'يجب أن يحتوي المشروع على مهمة واحدة على الأقل قبل إكماله'], incompleteTasks: ['incomplete tasks', 'مهام غير مكتملة'], blockedTasksReason: ['blocked tasks', 'مهام متعثرة'], waitingTasksReason: ['waiting tasks', 'مهام قيد الانتظار'], dependencyTasksReason: ['tasks blocked by dependencies', 'مهام معطلة بسبب التبعيات'], healthUnavailable: ['Health unavailable', 'حالة الصحة غير متاحة'], progressUnavailable: ['Progress unavailable', 'التقدم غير متاح'], healthReasonsUnavailable: ['Health reasons unavailable', 'أسباب الحالة غير متاحة'],
-        commandCenter: ['Project Command Center', 'مركز قيادة المشاريع'], commandCenterSubtitle: ['See what needs attention, what is coming next, and who owns the next action.', 'اعرف ما يحتاج إلى اهتمام وما هو قادم ومن المسؤول عن الإجراء التالي.'], attentionNeeded: ['Attention needed', 'يحتاج إلى اهتمام'], upcomingEvents: ['Upcoming events', 'الفعاليات القادمة'], allOnTrack: ['All other projects', 'بقية المشاريع على المسار'], noAttention: ['No projects need attention right now.', 'لا توجد مشاريع تحتاج إلى اهتمام حالياً.'], noUpcoming: ['No upcoming events in this window.', 'لا توجد فعاليات قادمة خلال هذه الفترة.'], viewCommandCenter: ['Command center', 'مركز القيادة'], openProject: ['Open project', 'فتح المشروع'], eventToday: ['Event today', 'الفعالية اليوم'], eventTomorrow: ['Event tomorrow', 'الفعالية غداً'], eventInDays: ['Event in {days} days', 'الفعالية خلال {days} أيام'], pastEvent: ['Event date passed', 'تاريخ الفعالية مضى'], noEvent: ['No event date', 'لا يوجد تاريخ فعالية'], tasksLabel: ['Tasks', 'المهام'], completedTasks: ['Completed', 'مكتملة'], actionableTasks: ['Actionable', 'قابلة للتنفيذ'], dueTodayTasks: ['Due today', 'مستحقة اليوم'], openTodos: ['Open To-Dos', 'مهام المشروع المفتوحة'], blockedTasks: ['Blocked', 'محظورة'], waitingTasks: ['Waiting', 'قيد الانتظار'], dependencyRisk: ['Dependency risk', 'خطر تبعية'], overdueTasks: ['Overdue', 'متأخرة'], overdueTodos: ['Overdue To-Dos', 'مهام مشروع متأخرة'], responsible: ['Responsible', 'المسؤول'], operationalSummary: ['Operational summary', 'الملخص التشغيلي'], commandCenterUnavailable: ['The Project Command Center is available to managers and administrators.', 'مركز قيادة المشاريع متاح للمديرين والمسؤولين فقط.'], projectDetailUnavailable: ['The latest Project details could not be loaded.', 'تعذر تحميل أحدث تفاصيل المشروع.']
+        overview: ['Overview', 'نظرة عامة'], mine: ['My projects', 'مشاريعي'], calendar: ['Calendar', 'التقويم'],
+        nextMonth: ['Upcoming events · Next 30 days', 'الفعاليات القادمة خلال ٣٠ يومًا'],
+        commandCenter: ['Projects Command Center', 'مركز قيادة المشاريع'], commandCenterSubtitle: ['See what needs attention, what is coming next, and who owns the next action.', 'اعرف ما يحتاج إلى اهتمام وما هو قادم ومن المسؤول عن الإجراء التالي.'], attentionNeeded: ['Attention needed', 'يحتاج إلى اهتمام'], upcomingEvents: ['Upcoming events', 'الفعاليات القادمة'], allOnTrack: ['On track', 'على المسار الصحيح'], noAttention: ['No projects need attention right now.', 'لا توجد مشاريع تحتاج إلى اهتمام حالياً.'], noUpcoming: ['No upcoming events in this window.', 'لا توجد فعاليات قادمة خلال هذه الفترة.'], openProject: ['Open project', 'فتح المشروع'], eventToday: ['Event today', 'الفعالية اليوم'], eventTomorrow: ['Event tomorrow', 'الفعالية غداً'], eventInDays: ['Event in {days} days', 'الفعالية خلال {days} أيام'], pastEvent: ['Event date passed', 'تاريخ الفعالية مضى'], noEvent: ['No event date', 'لا يوجد تاريخ فعالية'], tasksLabel: ['Tasks', 'المهام'], completedTasks: ['Completed', 'مكتملة'], actionableTasks: ['Actionable', 'قابلة للتنفيذ'], dueTodayTasks: ['Due today', 'مستحقة اليوم'], openTodos: ['Open To-Dos', 'مهام المشروع المفتوحة'], blockedTasks: ['Blocked', 'محظورة'], waitingTasks: ['Waiting', 'قيد الانتظار'], dependencyRisk: ['Dependency risk', 'خطر تبعية'], overdueTasks: ['Overdue', 'متأخرة'], overdueTodos: ['Overdue To-Dos', 'مهام مشروع متأخرة'], responsible: ['Responsible', 'المسؤول'], operationalSummary: ['Operational summary', 'الملخص التشغيلي'], commandCenterUnavailable: ['The Project Command Center is available to managers and administrators.', 'مركز قيادة المشاريع متاح للمديرين والمسؤولين فقط.'], projectDetailUnavailable: ['The latest Project details could not be loaded.', 'تعذر تحميل أحدث تفاصيل المشروع.']
     };
     const fallbackCopy = {
         progressUnavailable: ['Progress unavailable', 'التقدم غير متاح'],
@@ -20577,30 +20601,84 @@ function renderProjectCommandCard(item) {
     </article>`;
 }
 
+function canAccessProjectOperations() {
+    return !!currentUser && hasExplicitPageGrant('project-command-center') && canViewFullProjectCommandCenter();
+}
+
+function projectWorkspaceDenied() {
+    return `<section class="project-command-center-page"><div class="card project-command-denied"><i data-lucide="shield-alert"></i><p>${projectText('commandCenterUnavailable')}</p></div></section>`;
+}
+
 async function renderProjectCommandCenter() {
-    if (!currentUser || !canViewFullProjectCommandCenter()) return `<section class="project-command-center-page"><div class="card project-command-denied"><i data-lucide="shield-alert"></i><p>${projectText('commandCenterUnavailable')}</p></div></section>`;
-    const [allResult, attentionResult, upcomingResult] = await Promise.all([
+    if (!currentUser || !canViewFullProjectCommandCenter()) return projectWorkspaceDenied();
+    if (!hasExplicitPageGrant('project-command-center')) return projectWorkspaceDenied();
+    if (hasExplicitPageGrant('projects')) return renderProjects();
+    window.projectCache = {};
+    return renderProjectWorkspace();
+}
+
+async function loadProjectOperations() {
+    if (!canAccessProjectOperations()) return null;
+    const results = await Promise.allSettled([
         db.fetchProjectCommandCenter({ limit: 100 }),
         db.fetchProjectAttentionNeeded(100),
         db.fetchProjectUpcomingEvents(30, 100)
     ]);
-    const all = allResult.success ? allResult.data : [];
-    const attention = attentionResult.success ? attentionResult.data : [];
-    const upcoming = upcomingResult.success ? upcomingResult.data : [];
-    if (!allResult.success) console.warn('Project Command Center aggregate unavailable.', allResult.error);
-    if (!attentionResult.success) console.warn('Project attention list unavailable.', attentionResult.error);
-    if (!upcomingResult.success) console.warn('Project upcoming events unavailable.', upcomingResult.error);
-    const cacheItems = [...all, ...attention, ...upcoming];
-    window.projectCommandCenterCache = Object.fromEntries(cacheItems.map(item => [item.project_id, item]));
-    const attentionIds = new Set(attention.map(item => item.project_id));
-    const onTrack = all.filter(item => !attentionIds.has(item.project_id));
-    const renderSection = (title, icon, items, empty) => `<section class="project-command-section"><div class="project-command-section-heading"><h2><i data-lucide="${icon}"></i>${title}</h2><span>${items.length}</span></div>${items.length ? `<div class="project-command-grid">${items.map(renderProjectCommandCard).join('')}</div>` : `<div class="project-command-empty"><i data-lucide="inbox"></i><p>${empty}</p></div>`}</section>`;
-    return `<section class="project-command-center-page"><header class="project-command-center-header"><div><span class="project-page-eyebrow"><i data-lucide="layout-dashboard"></i>${projectText('commandCenter')}</span><h1>${projectText('commandCenter')}</h1><p>${projectText('commandCenterSubtitle')}</p></div><button type="button" class="btn btn-secondary" onclick="renderView('projects')"><i data-lucide="folder-kanban"></i>${projectText('portfolio')}</button></header>${renderSection(projectText('attentionNeeded'), 'triangle-alert', attention, projectText('noAttention'))}${renderSection(projectText('upcomingEvents'), 'calendar-clock', upcoming, projectText('noUpcoming'))}${renderSection(projectText('allOnTrack'), 'circle-check', onTrack, projectText('noProjects'))}</section>`;
+    // Distinguish an unavailable feed from a successful empty response.
+    const [overview, attention, calendar] = results.map(result =>
+        result.value?.success && Array.isArray(result.value.data) ? result.value.data : null);
+    calendar?.sort((a, b) => String(a.event_date).localeCompare(String(b.event_date)));
+    return { overview, attention, calendar };
 }
+
+function renderProjectWorkspacePanel(tab, items, label, icon, empty, active) {
+    const cards = items?.length
+        ? `<div class="project-command-grid">${items.map(renderProjectCommandCard).join('')}</div>`
+        : `<div class="project-command-empty"><i data-lucide="inbox"></i><p>${projectText(items ? empty : 'operationalSummaryUnavailable')}</p></div>`;
+    return `<section data-project-panel="${tab}" class="project-command-section" ${active === tab ? '' : 'hidden'}>
+        <div class="project-command-section-heading"><h2><i data-lucide="${icon}"></i>${projectText(label)}</h2>${items ? `<span>${items.length}</span>` : ''}</div>${cards}</section>`;
+}
+
+async function renderProjectWorkspace(portfolio = null) {
+    const epoch = viewSessionEpoch;
+    const operations = await loadProjectOperations();
+    if (epoch !== viewSessionEpoch) return '';
+    if ((operations && !canAccessProjectOperations()) || (portfolio && !hasExplicitPageGrant('projects')) || (!portfolio && !operations)) {
+        return projectWorkspaceDenied();
+    }
+    const items = operations ? [operations.calendar, operations.attention, operations.overview].flat().filter(Boolean) : [];
+    window.projectCommandCenterCache = Object.fromEntries(items.map(item => [item.project_id, item]));
+    const tabs = [];
+    if (operations) tabs.push(['overview', 'overview', 'layout-dashboard']);
+    if (portfolio) tabs.push(['all', 'allProjects', 'folders'], ['mine', 'mine', 'user-round']);
+    if (operations) tabs.push(['attention', 'attentionNeeded', 'triangle-alert'], ['calendar', 'calendar', 'calendar-days']);
+    const active = tabs.some(([key]) => key === window.projectWorkspaceTab) ? window.projectWorkspaceTab : tabs[0][0];
+    const buttons = tabs.map(([key, label, icon]) => `<button type="button" data-project-tab="${key}" aria-pressed="${active === key}" onclick="selectProjectTab('${key}')"><i data-lucide="${icon}"></i>${projectText(label)}</button>`).join('');
+    return `<section class="project-manager-page project-command-center-page project-workspace">
+        <header class="project-manager-header"><div><h1>${projectText('commandCenter')}</h1><p>${projectText(operations ? 'commandCenterSubtitle' : 'subtitle')}</p></div>
+            ${portfolio?.canCreateProject ? `<button class="btn btn-primary" onclick="openProjectModal()"><i data-lucide="plus"></i>${t('ui_new_project_btn') || 'New Project'}</button>` : ''}</header>
+        ${portfolio?.metrics || ''}
+        <nav class="project-workspace-tabs" aria-label="${projectText('commandCenter')}">${buttons}</nav>
+        ${portfolio ? `<section data-project-panel="portfolio" ${['all', 'mine'].includes(active) ? '' : 'hidden'}>${portfolio.list}</section>` : ''}
+        ${operations ? renderProjectWorkspacePanel('overview', operations.overview, 'overview', 'layout-dashboard', 'noProjects', active)
+            + renderProjectWorkspacePanel('attention', operations.attention, 'attentionNeeded', 'triangle-alert', 'noAttention', active)
+            + renderProjectWorkspacePanel('calendar', operations.calendar, 'nextMonth', 'calendar-clock', 'noUpcoming', active) : ''}
+    </section>`;
+}
+
+window.selectProjectTab = function (tab) {
+    const buttons = Array.from(document.querySelectorAll('[data-project-tab]'));
+    if (!buttons.some(button => button.dataset.projectTab === tab)) return;
+    window.projectWorkspaceTab = tab;
+    buttons.forEach(button => button.setAttribute('aria-pressed', String(button.dataset.projectTab === tab)));
+    const panel = ['all', 'mine'].includes(tab) ? 'portfolio' : tab;
+    document.querySelectorAll('[data-project-panel]').forEach(section => { section.hidden = section.dataset.projectPanel !== panel; });
+    if (panel === 'portfolio') window.applyProjectPortfolioFilters();
+};
 
 window.openProjectCommandProject = async function (id) {
     const item = window.projectCommandCenterCache?.[id];
-    if (item) window.projectCache = { ...(window.projectCache || {}), [id]: { id, project_name: item.project_name, project_type: item.project_type, project_status: item.project_status, lifecycle_status: item.lifecycle_status, health_status: item.health, reason_codes: item.reason_codes, priority: item.priority, event_date: item.event_date, start_date: item.start_date, end_date: item.end_date, client_name: item.client_name, project_manager_id: item.responsible_employee?.id || null, assigned_people: item.responsible_employee?.id ? [item.responsible_employee.id] : [], progress_percent: item.progress_percent } };
+    if (item && !window.projectCache?.[id]) window.projectCache = { ...(window.projectCache || {}), [id]: { id, project_name: item.project_name, project_type: item.project_type, project_status: item.project_status, lifecycle_status: item.lifecycle_status, health_status: item.health, reason_codes: item.reason_codes, priority: item.priority, event_date: item.event_date, start_date: item.start_date, end_date: item.end_date, client_name: item.client_name, project_manager_id: item.responsible_employee?.id || null, assigned_people: item.responsible_employee?.id ? [item.responsible_employee.id] : [], progress_percent: item.progress_percent } };
     await window.openProjectDetail(id);
 };
 
@@ -20728,10 +20806,13 @@ function renderProjectCard(project, canDeleteProject = false) {
 
 async function renderProjects() {
     if (!currentUser) return `<div class="page-header"><h1 class="page-title">${t('ui_projects')}</h1></div><div class="card">Please login to view projects.</div>`;
+    if (!hasExplicitPageGrant('projects')) return projectWorkspaceDenied();
+    const epoch = viewSessionEpoch;
     const directParams = new URLSearchParams(window.location.search);
     const directProjectId = directParams.get('project');
     const directTodoId = directParams.get('todo');
     const [projects, profiles, departments, canViewFinancials] = await Promise.all([db.fetchProjects(), db.fetchAccessibleProjectProfiles(), db.fetchDepartments(), ensureBusinessFinancialAccess()]);
+    if (epoch !== viewSessionEpoch || !hasExplicitPageGrant('projects')) return '';
     window.projectCache = Object.fromEntries((projects || []).map(project => [project.id, project]));
     window.projectManagerProfiles = profiles || [];
     window.projectPortfolioDepartments = departments || [];
@@ -20750,25 +20831,24 @@ async function renderProjects() {
     }
     const canCreateProject = canViewFullProjectCommandCenter();
     const canDeleteProject = await canCurrentUserUseCRM();
+    if (epoch !== viewSessionEpoch || !hasExplicitPageGrant('projects')) return '';
     const total = projects.length;
     const active = projects.filter(project => normalizeProjectStatus(project) === 'ACTIVE').length;
     const atRisk = projects.filter(project => ['AT_RISK', 'OFF_TRACK'].includes(effectiveProjectHealth(project))).length;
     const completed = projects.filter(project => normalizeProjectStatus(project) === 'COMPLETED').length;
     const portfolioBudget = projects.reduce((sum, project) => sum + Number(project.budget_amount || project.project_amount || 0), 0);
     const ownerOptions = (profiles || []).map(profile => `<option value="${profile.id}">${escapeHTML(window.formatEmployeeName(profile) || profile.id)}</option>`).join('');
-    const cards = projects.length ? projects.map(p => renderProjectCard(p, canDeleteProject)).join('') : `<div class="project-empty-state"><i data-lucide="folder-kanban"></i><p>${projectText('noProjects')}</p></div>`;
-    return `<section class="project-manager-page">
-        <header class="project-manager-header"><div><span class="project-page-eyebrow"><i data-lucide="briefcase-business"></i>${projectText('portfolio')}</span><h1>${t('ui_projects')}</h1><p>${projectText('subtitle')}</p></div><div class="project-manager-header-actions">${canCreateProject ? `<button class="btn btn-primary" onclick="openProjectModal()"><i data-lucide="plus"></i>${t('ui_new_project_btn') || 'New Project'}</button>` : ''}${canViewFullProjectCommandCenter() ? `<button class="btn btn-secondary" onclick="renderView('project-command-center')"><i data-lucide="layout-dashboard"></i>${projectText('viewCommandCenter')}</button>` : ''}</div></header>
-        <div class="project-kpi-grid">
+    const cards = projects.map(p => renderProjectCard(p, canDeleteProject)).join('');
+    const metrics = `<div class="project-kpi-grid">
             <button onclick="setProjectPortfolioStatus('ALL')"><i data-lucide="folders"></i><span>${projectText('allProjects')}</span><strong>${total}</strong></button>
             <button onclick="setProjectPortfolioStatus('ACTIVE')"><i data-lucide="activity"></i><span>${projectText('active')}</span><strong>${active}</strong></button>
             <button onclick="setProjectPortfolioHealth('AT_RISK')"><i data-lucide="triangle-alert"></i><span>${projectText('atRisk')}</span><strong>${atRisk}</strong></button>
             <button onclick="setProjectPortfolioStatus('COMPLETED')"><i data-lucide="circle-check-big"></i><span>${projectText('completed')}</span><strong>${completed}</strong></button>
             ${canViewFinancials ? `<div><i data-lucide="wallet-cards"></i><span>${projectText('budget')}</span><strong>${projectMoney(portfolioBudget)}</strong></div>` : ''}
-        </div>
-        <div class="project-filter-bar"><label><i data-lucide="search"></i><input id="projectSearchFilter" type="search" placeholder="${projectText('search')}" oninput="applyProjectPortfolioFilters()"></label><select id="projectStatusFilter" onchange="applyProjectPortfolioFilters()"><option value="ALL">${projectText('allStatus')}</option>${PROJECT_STATUS_KEYS.map(value => `<option value="${value}">${projectStatusLabel(value)}</option>`).join('')}</select><select id="projectHealthFilter" onchange="applyProjectPortfolioFilters()"><option value="ALL">${projectText('allHealth')}</option>${PROJECT_HEALTH_KEYS.map(value => `<option value="${value}">${projectHealthLabel(value)}</option>`).join('')}</select><select id="projectOwnerFilter" onchange="applyProjectPortfolioFilters()"><option value="ALL">${projectText('allOwners')}</option>${ownerOptions}</select></div>
-        <div class="project-portfolio-grid" id="projectPortfolioGrid">${cards}</div><div id="projectFilterEmpty" class="project-empty-state" hidden><i data-lucide="search-x"></i><p>${projectText('noProjects')}</p></div>
-    </section>`;
+        </div>`;
+    const list = `<div class="project-filter-bar"><label><i data-lucide="search"></i><input id="projectSearchFilter" aria-label="${projectText('search')}" type="search" placeholder="${projectText('search')}" oninput="applyProjectPortfolioFilters()"></label><select id="projectStatusFilter" aria-label="${projectText('allStatus')}" onchange="applyProjectPortfolioFilters()"><option value="ALL">${projectText('allStatus')}</option>${PROJECT_STATUS_KEYS.map(value => `<option value="${value}">${projectStatusLabel(value)}</option>`).join('')}</select><select id="projectHealthFilter" aria-label="${projectText('allHealth')}" onchange="applyProjectPortfolioFilters()"><option value="ALL">${projectText('allHealth')}</option>${PROJECT_HEALTH_KEYS.map(value => `<option value="${value}">${projectHealthLabel(value)}</option>`).join('')}</select><select id="projectOwnerFilter" aria-label="${projectText('owner')}" onchange="applyProjectPortfolioFilters()"><option value="ALL">${projectText('allOwners')}</option>${ownerOptions}</select></div>
+        <div class="project-portfolio-grid" id="projectPortfolioGrid">${cards}</div><div id="projectFilterEmpty" class="project-empty-state" hidden><i data-lucide="search-x"></i><p>${projectText('noProjects')}</p></div>`;
+    return renderProjectWorkspace({ canCreateProject, metrics, list });
 }
 
 window.applyProjectPortfolioFilters = function () {
@@ -20776,20 +20856,29 @@ window.applyProjectPortfolioFilters = function () {
     const status = document.getElementById('projectStatusFilter')?.value || 'ALL';
     const health = document.getElementById('projectHealthFilter')?.value || 'ALL';
     const owner = document.getElementById('projectOwnerFilter')?.value || 'ALL';
-    window.projectPortfolioFilters = { search, status, health, owner };
+    window.projectPortfolioFilters = { search: document.getElementById('projectSearchFilter')?.value || '', status, health, owner };
     let visible = 0;
     document.querySelectorAll('.project-portfolio-card').forEach(card => {
         const project = window.projectCache[card.dataset.projectId];
         const haystack = [project?.project_name, project?.description, project?.client_name, ...(project?.project_tags || [])].join(' ').toLowerCase();
-        const show = (!search || haystack.includes(search)) && (status === 'ALL' || card.dataset.status === status) && (health === 'ALL' || (health === 'AT_RISK' ? ['AT_RISK', 'OFF_TRACK'].includes(card.dataset.health) : card.dataset.health === health)) && (owner === 'ALL' || card.dataset.owner === owner);
+        const mine = project?.assigned_people?.includes(currentUser.id) || project?.project_manager_id === currentUser.id || project?.created_by === currentUser.id;
+        const show = (window.projectWorkspaceTab !== 'mine' || mine) && (!search || haystack.includes(search)) && (status === 'ALL' || card.dataset.status === status) && (health === 'ALL' || (health === 'AT_RISK' ? ['AT_RISK', 'OFF_TRACK'].includes(card.dataset.health) : card.dataset.health === health)) && (owner === 'ALL' || card.dataset.owner === owner);
         card.hidden = !show;
         if (show) visible += 1;
     });
     const empty = document.getElementById('projectFilterEmpty');
     if (empty) empty.hidden = visible > 0;
 };
-window.setProjectPortfolioStatus = value => { const field = document.getElementById('projectStatusFilter'); if (field) field.value = value; window.applyProjectPortfolioFilters(); };
-window.setProjectPortfolioHealth = value => { const field = document.getElementById('projectHealthFilter'); if (field) field.value = value; window.applyProjectPortfolioFilters(); };
+function showProjectMetric(status, health) {
+    if (!document.getElementById('projectPortfolioGrid')) return;
+    document.getElementById('projectSearchFilter').value = '';
+    document.getElementById('projectOwnerFilter').value = 'ALL';
+    document.getElementById('projectStatusFilter').value = status;
+    document.getElementById('projectHealthFilter').value = health;
+    window.selectProjectTab('all');
+}
+window.setProjectPortfolioStatus = value => showProjectMetric(value, 'ALL');
+window.setProjectPortfolioHealth = value => showProjectMetric('ALL', value);
 window.closeProjectEditor = id => document.getElementById(id)?.classList.remove('active');
 
 async function populateProjectPeople(prefix, project = null) {
