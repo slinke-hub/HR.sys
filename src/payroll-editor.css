@@ -1,10 +1,10 @@
 
 /* Editable monthly payroll. Keep scrolling inside the sheet, including on phones. */
 .pe-identity {display:block;color:var(--brand-primary);font-size:.76rem;margin-top:.2rem}
-:is(#pePeople,#peRounding,#peDays,#peDecision) {width:min(29rem,92vw);max-height:85dvh;padding:1.35rem;border:1px solid var(--border-default);border-radius:1rem;color:var(--text-primary);background:var(--bg-surface);overflow:auto}
-:is(#pePeople,#peRounding,#peDays,#peDecision)::backdrop {background:rgb(6 15 35 / .62)}
-:is(#pePeople,#peRounding,#peDays,#peDecision) h3 {margin:0;font-size:1.12rem}
-:is(#pePeople,#peRounding,#peDays,#peDecision) p {line-height:1.5;color:var(--text-secondary);font-size:.92rem}
+:is(#pePeople,#peRounding,#peDays,#peDecision,#peWorksheet) {width:min(29rem,92vw);max-height:85dvh;padding:1.35rem;border:1px solid var(--border-default);border-radius:1rem;color:var(--text-primary);background:var(--bg-surface);overflow:auto}
+:is(#pePeople,#peRounding,#peDays,#peDecision,#peWorksheet)::backdrop {background:rgb(6 15 35 / .62)}
+:is(#pePeople,#peRounding,#peDays,#peDecision,#peWorksheet) h3 {margin:0;font-size:1.12rem}
+:is(#pePeople,#peRounding,#peDays,#peDecision,#peWorksheet) p {line-height:1.5;color:var(--text-secondary);font-size:.92rem}
 :is(#pePeople,#peDays) input {display:block;margin-top:.35rem;width:100%;padding:.65rem;border:1px solid var(--border-default);border-radius:.6rem;background:var(--bg-subtle);color:inherit}
 #pePeople ol {max-height:32dvh;overflow:auto;overflow-wrap:anywhere;padding-inline-start:1.8rem;background:var(--bg-subtle);border-radius:.55rem}
 #pePeople li {padding:.4rem}
@@ -59,7 +59,9 @@
  .pe-panel .pr-tools {width:100%}
  .pe-sheet {font-size:.84rem}
 }
-#peDays {margin:auto}
+#peDays,#peWorksheet {margin:auto}
+#peWorksheet label {display:grid;gap:.4rem;margin-block:1rem}
+#peWorksheet select {width:100%;min-width:0;box-sizing:border-box}
 #peDecision {margin:auto;width:min(33rem,92vw);box-sizing:border-box;box-shadow:0 1rem 3rem rgb(6 15 35 / .24)}
 #peDecisionDetails {margin-block:1rem;padding:.85rem 1rem;border-radius:.7rem;background:var(--bg-subtle);overflow-wrap:anywhere}
 #peDecisionDetails p {margin:0;color:var(--text-primary)}

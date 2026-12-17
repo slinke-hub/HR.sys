@@ -182,6 +182,63 @@ const {loadShell,root}=require('./web-shell-fixture.cjs');
                     await decide('accept',[month]);
                     await waitUntil(()=>document.querySelector('#prFeedback'));
                 };
+                // Only the selected visible worksheet may supply payroll data.
+                const multi=(extra={})=>{
+                    const wb=XLSX.utils.book_new();
+                    XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet([['Older format']]),'Archive');
+                    XLSX.utils.book_append_sheet(wb,sheet,'Hidden');
+                    XLSX.utils.book_set_sheet_visibility(wb,1,1);
+                    const selected=XLSX.utils.aoa_to_sheet([PayrollSheet.headings(ar),
+                        ['MQ-901','Demo One','?',3000,null,1565],['MQ-999'],
+                        ['MQ-902','Demo Two',30,7000.01],[label]]);
+                    for(const col of 'DEFGHIJKLM')selected[col+'5']={t:'n',v:0,f:'SUM('+col+'2:'+col+'4)'};
+                    Object.assign(selected,{'!ref':'A1:P1003'},extra);
+                    XLSX.utils.book_append_sheet(wb,selected,'Team <img>');
+                    return XLSX.write(wb,{type:'array',bookType:'xlsx'});
+                };
+                const combined=multi(),fixDays=new Map([['C2',15]]);
+                const selectedTab=PayrollSheet.parse(combined,people,month,fixDays,2);
+                if(selectedTab.rows.length!==2||selectedTab.rows[0].actual_salary!==1500||
+                   selectedTab.placeholders.join()!=='A3 · MQ-999'||selectedTab.added.length)
+                    throw Error('Selected worksheet totals or empty ID');
+                for(const [input,index] of [[combined,undefined],[combined,1],[combined,0],
+                    [multi({P3:{t:'n',v:1}}),2],[multi({D5:{t:'n',v:1,f:'SUM(D2:D3)'}}),2],
+                    [multi({J3:{t:'n',v:1}}),2],[multi({B5:{t:'s',v:'Employee'}}),2]]){
+                    let blocked=false;
+                    try{PayrollSheet.parse(input,people,month,fixDays,index);}catch{blocked=true;}
+                    if(!blocked)throw Error('Unsafe worksheet or invalid totals accepted');
+                }
+                for(const tab of ['November','نوفمبر']) {
+                    let blocked=false;
+                    try{PayrollSheet.parse(renamed(tab),people,'2026-12');}catch(e){blocked=e.message.includes('2026-12');}
+                    if(!blocked)throw Error('Different month name accepted');
+                }
+                for(const choice of ['cancel','accept']){
+                    const pending=payroll.upload({files:[new File([combined],'Multi.xlsx')]});
+                    await waitUntil(()=>document.querySelector('#peWorksheet[open]'));
+                    const picker=document.querySelector('#peWorksheet'),select=picker.querySelector('select');
+                    if(picker.querySelector('img')||select.options.length!==3||select.value||
+                       !picker.querySelector('[value=accept]').disabled)throw Error('Unsafe worksheet picker');
+                    if(choice==='accept'){
+                        select.value='2';
+                        select.dispatchEvent(new Event('change'));
+                    }
+                    picker.querySelector('[value='+choice+']').click();
+                    if(choice==='accept'){
+                        await waitUntil(()=>document.querySelector('#peDays[open]'));
+                        const days=document.querySelector('#peDays input');
+                        days.value='15';days.dispatchEvent(new Event('input'));
+                        document.querySelector('#peDays [value=accept]').click();
+                        await decide('accept',['Team <img>','A3','MQ-999']);
+                    }
+                    await pending;
+                    if(choice==='accept'){
+                        if(document.querySelectorAll('#peFields tr').length!==2||
+                           document.querySelector('[data-key=days]').value!=='15')throw Error('Wrong tab after correcting days');
+                        await exitEditor();
+                    }
+                    if(document.querySelector('#peFields')||slips.length)throw Error('Unexpected import side effects');
+                }
                 const labelTest=custom+' <img>';
                 const cancelled=payroll.upload({files:[new File([renamed(labelTest)],'Salaries.xlsx')]});
                 await decide('cancel',[labelTest,month]);

@@ -68,6 +68,7 @@ const payroll = (() => {
         session = null;
         $('pePeople')?.close();
         $('peDecision')?.close();
+        $('peWorksheet')?.close();
         $('peDays')?.close();
         $('peRounding')?.close();
         $('payrollSlip')?.remove();
@@ -669,6 +670,34 @@ const payroll = (() => {
             return valid(s,true)&&dialog.returnValue==='accept';
         } finally {dialog.remove();}
     }
+    async function selectWorksheet(s,tabs) {
+        if(tabs.length===1)return tabs[0].index;
+        const dialog=document.createElement('dialog');
+        dialog.id='peWorksheet';
+        dialog.setAttribute('aria-labelledby','peWorksheetTitle');
+        dialog.innerHTML=`<form method="dialog">
+            <h3 id="peWorksheetTitle">${L('Choose payroll worksheet','اختر ورقة الرواتب')} · <bdi>${s.month}</bdi></h3>
+            <p>${L('Only the selected worksheet will be imported.','سيتم استيراد الورقة المحددة فقط.')}</p>
+            <label>${L('Worksheet','ورقة العمل')}
+                <select required><option value="">${L('Select a worksheet','اختر ورقة العمل')}</option></select>
+            </label>
+            <div class="pr-tools">
+                <button type="submit" class="pr-btn" value="cancel" formnovalidate>${L('Cancel','إلغاء')}</button>
+                <button type="submit" class="pr-btn pr-primary" value="accept" disabled>${L('Continue','متابعة')}</button>
+            </div>
+        </form>`;
+        const select=dialog.querySelector('select');
+        for(const tab of tabs)select.add(new Option(tab.name,String(tab.index)));
+        select.onchange=()=>{dialog.querySelector('[value=accept]').disabled=select.value==='';};
+        $('payrollWorkspace').append(dialog);
+        try {
+            const closed=new Promise(resolve=>dialog.onclose=resolve);
+            dialog.showModal();
+            select.focus();
+            await closed;
+            return valid(s,true)&&dialog.returnValue==='accept'&&select.value!==''?Number(select.value):null;
+        } finally {dialog.remove();}
+    }
     async function importExcel(s,file) {
         const feedback=(msg,error=false)=>{
             if(s.editor) {
@@ -688,18 +717,21 @@ const payroll = (() => {
                 editor=window.PayrollEditor.create(roster,saved,s.month);
             }
             reading=true;
-            if(!/\.xlsx$/i.test(file.name)||file.size>2*1024*1024)throw Error();
+            if(!/\.xlsx$/i.test(file.name)||file.size>2*1024*1024)
+                throw new RangeError(L('Choose an .xlsx file up to 2 MB.','اختر ملف ‎.xlsx بحجم لا يتجاوز ٢ م ب.'));
             const bytes=await file.arrayBuffer();
             if(!valid(s,true))return;
+            const index=await selectWorksheet(s,sheet.worksheets(bytes));
+            if(index===null||!valid(s,true))return;
             let imported;
             try {
-                imported=sheet.parse(bytes,editor.roster,s.month);
+                imported=sheet.parse(bytes,editor.roster,s.month,undefined,index);
             } catch(error) {
                 if(!(error instanceof RangeError)||!error.invalidDays?.length)throw error;
                 const corrections=await correctDays(s,error.invalidDays);
                 if(!corrections||!valid(s,true))return;
                 // Replay all checks on the same file before any registration or draft change.
-                imported=sheet.parse(bytes,editor.roster,s.month,corrections);
+                imported=sheet.parse(bytes,editor.roster,s.month,corrections,index);
             }
             if(imported.rounding.length && !(await confirmRounding(s,imported.rounding)))return;
             const review=window.PayrollEditor.importReview(editor,imported);
@@ -714,8 +746,8 @@ const payroll = (() => {
         } catch(error) {
             if(!valid(s,true))return;
             feedback(!reading?L('Unable to load your private draft.','تعذّر تحميل مسودتك الخاصة.'):
-                error instanceof RangeError?error.message:L('Use a single .xlsx worksheet with the 15 payroll columns (2 MB maximum).',
-                'استخدم ورقة واحدة بصيغة ‎.xlsx وبأعمدة الرواتب الخمسة عشر (٢ م ب كحد أقصى).'),true);
+                error instanceof RangeError?error.message:L('Could not import this worksheet. Check the file and the 15 payroll columns, then try again.',
+                'تعذّر استيراد ورقة العمل. تحقق من الملف وأعمدة الرواتب الخمسة عشر ثم حاول مجدداً.'),true);
         } finally {if(valid(s,true))lock(s,false);}
     }
     async function prepare(file) {
