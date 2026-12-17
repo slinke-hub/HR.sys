@@ -32,12 +32,33 @@ window.PayrollSheet = (() => {
     const instructions = () => text(
         'Leave the number blank for a new payroll-only name. Confirm the pay month if the tab was renamed. Enter paid days and monthly basic salary. Blank adjustments count as zero. Set Previous Loan only for the first month. Actual Salary, Remaining Loan and Net Salary calculate automatically.',
         'اترك الرقم فارغاً لإضافة اسم للرواتب فقط. أكّد شهر الرواتب إذا تغيّر اسم الورقة. أدخل عدد الأيام والراتب الأساسي الشهري. تُحتسب التعديلات الفارغة بصفر. أدخل السلف السابقة للشهر الأول فقط. يُحسب الراتب الفعلي والمتبقي من السلفة وصافي الراتب تلقائياً.');
+    const latinDigits=value=>value.replace(/[٠-٩]/g,d=>String(d.charCodeAt(0)-1632))
+        .replace(/[۰-۹]/g,d=>String(d.charCodeAt(0)-1776));
+
+    // Excel returns pasted amounts as text. Validate grouping before removing
+    // separators so a malformed amount cannot silently change someone's pay.
+    function excelAmount(value) {
+        if(typeof value!=='string')return value;
+        const number=latinDigits(value.replace(/[\u061C\u200E\u200F]/g,'').trim())
+            .replace(/[\u00A0\u202F\u2009]/g,' ').replace(/٫/g,'.');
+        if(/^[1-9]\d{0,2}([,،٬ ])\d{3}(?:\1\d{3})?(?:\.\d{1,2})?$/.test(number))
+            return number.replace(/[,،٬ ]/g,'');
+        return number;
+    }
+
     // One cent-based calculation for direct entry and spreadsheet review.
-    function calculate(emp,values,month,labels,fail) {
+    function calculate(emp,values,month,labels,fail,rowNumber) {
         const amount=j=>{
             const v=values[j];
             if(j>3 && (v==null || v==='')) return 0;
-            if(!['string','number'].includes(typeof v) || !/^\d{1,9}(\.\d{1,2})?$/.test(String(v))) fail(labels[j]);
+            if(!['string','number'].includes(typeof v) || !/^\d{1,9}(\.\d{1,2})?$/.test(String(v))) {
+                if(!rowNumber)fail(labels[j]);
+                const field=columns[j][currentLang==='ar'?2:1];
+                const name=field===labels[j]?field:field+' ('+labels[j]+')';
+                fail(XLSX.utils.encode_col(j)+rowNumber+' · '+name+' · '+text(
+                    'Enter a non-negative number with up to 9 digits and 2 decimal places, such as 1234.50.',
+                    'أدخل رقمًا غير سالب بحد أقصى ٩ أرقام ومنزلتين عشريتين، مثل ١٢٣٤٫٥٠.'));
+            }
             return Math.round(Number(v)*100);
         };
         const days=amount(2),base=amount(3),prev=amount(5),loan=amount(6),repay=amount(7);
@@ -124,8 +145,7 @@ window.PayrollSheet = (() => {
     // An omitted identifier can only be inferred from one unambiguous roster match.
     const identityText=value=>String(value??'').normalize('NFC').replace(/\p{Cf}/gu,'').trim().replace(/\s+/g,' ');
     function employeeNumber(value) {
-        const code=identityText(value).toUpperCase().replace(/[٠-٩]/g,d=>String(d.charCodeAt(0)-1632))
-            .replace(/[۰-۹]/g,d=>String(d.charCodeAt(0)-1776));
+        const code=latinDigits(identityText(value).toUpperCase());
         const mq=/^(?:MQ ?[\p{Pd}−]? ?)?(\d+)$/u.exec(code);
         return mq?'MQ-'+mq[1].replace(/^0+/,'').padStart(2,'0'):code;
     }
@@ -210,9 +230,10 @@ window.PayrollSheet = (() => {
         rows.forEach((values,i)=>{
             if(values.every((v,j)=>[4,8,12].includes(j)||v==null||v==='')) return;
             const fail=msg=>{throw new RangeError(text('Row ','الصف ')+(i+2)+' · '+msg);};
+            for(const j of [2,3,5,6,7,9,10,11])values[j]=excelAmount(values[j]);
             const emp=matchEmployee(values,i+2,fail);
             if(emp.previous_loan!=null && (values[5]==null || values[5]==='')) values[5]=emp.previous_loan;
-            parsed.push(calculate(emp,values,month,labels,fail));
+            parsed.push(calculate(emp,values,month,labels,fail,i+2));
         });
         if(!parsed.length) throw Error();
         return {rows:parsed,confirmTab,added,inferred};

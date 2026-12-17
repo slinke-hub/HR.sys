@@ -48,6 +48,25 @@ const {loadShell,root}=require('./web-shell-fixture.cjs');
                 const book=XLSX.read(bytes,{type:'array',cellStyles:true}),sheet=book.Sheets[book.SheetNames[0]];
                 const parse=(bytes,m=month)=>PayrollSheet.parse(bytes,people,m).rows;
                 const fresh=parse(bytes);
+                // Reproduce J27 with pasted amounts, including Arabic headings in the English UI.
+                const bonusBook=value=>{
+                    const cells=[PayrollSheet.headings(true),...Array.from({length:25},()=>[]),
+                        ['MQ-901','Demo One','٣٠','3,000.00',null,'  ','','',null,value,'','',null,'-','']];
+                    const wb=XLSX.utils.book_new(),ws=XLSX.utils.aoa_to_sheet(cells);
+                    XLSX.utils.book_append_sheet(wb,ws,'Payroll '+month);
+                    return XLSX.write(wb,{type:'array',bookType:'xlsx'});
+                };
+                for(const input of [1234.5,' 1,234.50 ','1 234.50','1\u202F234.50','١٬٢٣٤٫٥٠','۱۲۳۴٫۵۰','\u200f١،٢٣٤٫٥٠']) {
+                    const [row]=parse(bonusBook(input));
+                    if(row.bonus!==1234.5||row.net_pay!==4234.5||row.previous_loan!==1565)
+                        throw Error('Incorrect localized amount or loan carryover at J27');
+                }
+                for(const bad of ['12,34.50','12,50','1 2','1,234 567','-100','1.234','1234567890','SAR','1e3']) {
+                    let message='';
+                    try{parse(bonusBook(bad));}catch(e){message=e.message;}
+                    if(!message.includes('J27')||!message.includes(PayrollSheet.headings(ar)[9])||
+                       !message.includes(ar?'١٢٣٤٫٥٠':'1234.50'))throw Error('Missing J27 correction');
+                }
                 const change=(key,value)=>sheet[key]={t:typeof value==='string'?'s':'n',v:value};
                 change('G2',500);change('H2',700);change('J2',200);change('K2',100);change('L2',400);
                 change('N2',ar?'كاش':'Cash');change('O2',ar?'مكافأة أداء':'Performance bonus');change('C3',15);change('L3',3500.01);
@@ -240,6 +259,7 @@ const {loadShell,root}=require('./web-shell-fixture.cjs');
                 }
                 const formulas=[sheet.E2.f,sheet.I2.f,sheet.M2.f];
                 change('E2',1);change('I2',21);change('M2',99);
+                change('J2','٢٠٠٫٠٠');
                 const file=new File([pack()],'Payroll.xlsx');
                 await payroll.upload({files:[file]});
                 const grid=document.querySelector('#peFields');
