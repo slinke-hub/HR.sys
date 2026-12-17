@@ -1,10 +1,10 @@
 
 /* Editable monthly payroll. Keep scrolling inside the sheet, including on phones. */
 .pe-identity {display:block;color:var(--brand-primary);font-size:.76rem;margin-top:.2rem}
-#pePeople {width:min(29rem,92vw);max-height:85dvh;padding:1.35rem;border:1px solid var(--border-default);border-radius:1rem;color:var(--text-primary);background:var(--bg-surface);overflow:auto}
-#pePeople::backdrop {background:rgb(6 15 35 / .62)}
-#pePeople h3 {margin:0;font-size:1.12rem}
-#pePeople p {line-height:1.5;color:var(--text-secondary);font-size:.92rem}
+:is(#pePeople,#peRounding) {width:min(29rem,92vw);max-height:85dvh;padding:1.35rem;border:1px solid var(--border-default);border-radius:1rem;color:var(--text-primary);background:var(--bg-surface);overflow:auto}
+:is(#pePeople,#peRounding)::backdrop {background:rgb(6 15 35 / .62)}
+:is(#pePeople,#peRounding) h3 {margin:0;font-size:1.12rem}
+:is(#pePeople,#peRounding) p {line-height:1.5;color:var(--text-secondary);font-size:.92rem}
 #pePeople input {display:block;margin-top:.35rem;width:100%;padding:.65rem;border:1px solid var(--border-default);border-radius:.6rem;background:var(--bg-subtle);color:inherit}
 #pePeople ol {max-height:32dvh;overflow:auto;overflow-wrap:anywhere;padding-inline-start:1.8rem;background:var(--bg-subtle);border-radius:.55rem}
 #pePeople li {padding:.4rem}
@@ -59,3 +59,11 @@
  .pe-panel .pr-tools {width:100%}
  .pe-sheet {font-size:.84rem}
 }
+#peRounding {width:min(38rem,94vw);margin:auto}
+.pe-round-list {max-height:42dvh;overflow:auto;margin:1rem 0;border:1px solid var(--border-default);border-radius:.65rem}
+.pe-round-list table {width:100%;border-collapse:collapse;font-size:.9rem;font-variant-numeric:tabular-nums}
+.pe-round-list :is(th,td) {text-align:start;padding:.65rem;overflow-wrap:anywhere}
+.pe-round-list thead th {position:sticky;top:0;background:var(--bg-subtle)}
+.pe-round-list td {text-align:end}
+.pe-round-list td:last-child {font-weight:700}
+.pe-round-list tbody tr+tr {border-top:1px solid var(--border-default)}
