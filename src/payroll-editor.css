@@ -64,7 +64,17 @@
 #peDecisionDetails {margin-block:1rem;padding:.85rem 1rem;border-radius:.7rem;background:var(--bg-subtle);overflow-wrap:anywhere}
 #peDecisionDetails p {margin:0;color:var(--text-primary)}
 #peDecisionDetails p+p {margin-top:.65rem}
-#peDelete {color:var(--danger)}
+#peDelete,.pr-btn.pe-delete-selected {color:var(--danger)}
+#payrollWorkspace .pe-delete-selected:not(:disabled):hover {background:var(--danger-soft);border-color:var(--danger)}
+.pr-removals {display:flex;align-items:center;flex-wrap:wrap;gap:.75rem;margin-block:.8rem}
+.pr-removals small {color:var(--text-secondary)}
+.pr-pick {justify-content:center;cursor:pointer}
+#payrollWorkspace :is(.pr-remove,#prRemoveAll,.pe-delete-selected) {scroll-margin-block:6rem}
+#payrollWorkspace .pr-remove {flex:none;accent-color:var(--danger)}
+.pr-sheet tr:has(.pr-remove:checked)>td:first-child {background:var(--danger-soft)}
+.pe-delete-list {margin:1rem 0;padding:0;max-height:31dvh;overflow:auto;list-style:none;border:1px solid var(--border-default);border-radius:.65rem}
+.pe-delete-list li {padding:.55rem .8rem;overflow-wrap:anywhere}
+.pe-delete-list li+li {border-top:1px solid var(--border-default)}
 #payrollWorkspace .pe-delete-row {display:block;cursor:pointer;color:var(--danger);background:transparent;border:0;border-radius:.4rem;font:inherit;font-weight:600;font-size:.8rem;padding:.25rem .4rem;min-height:2rem;margin-top:.15rem}
 #payrollWorkspace .pe-delete-row:hover {background:var(--danger-soft)}
 .pe-restore {display:flex;flex-wrap:wrap;align-items:center;gap:.5rem;min-width:0}

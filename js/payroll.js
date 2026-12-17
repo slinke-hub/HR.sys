@@ -191,13 +191,23 @@ const payroll = (() => {
         const cells=[...rows].sort(sheet.order).map(r=>`<tr>${sheet.columns.map(([key],i)=>{
             const value=fieldValue(r,key);
             let content=i===1?button('open('+indices.get(r)+')',value):value;
+            if(review&&i===0)content=`<label class="pe-check pr-pick"><input type="checkbox" class="pr-remove"
+                aria-label="${L('Select for deletion','تحديد للحذف')} ${safe(r.employee_code)}"
+                value="${indices.get(r)}" onchange="payroll.reviewSelection()">${value}</label>`;
             if(review&&i===1)content+=`<button type="button" class="pe-delete-row"
                 aria-label="${L('Delete row','حذف الصف')} ${safe(r.employee_code)}"
                 onclick="payroll.deleteRow(${indices.get(r)})">${L('Delete row','حذف الصف')}</button>`;
             const tone=i===13?r.payment_method:key;
             return `<td data-field="${safe(tone)}" data-label="${titles[i]}"><bdi>${content}</bdi></td>`;
         }).join('')}</tr>`).join('');
-        return `<div class="pr-grid-wrap" tabindex="0" role="region" aria-label="${L('Monthly payroll','مسير الرواتب الشهري')}">
+        const controls=review?`<div class="pr-removals">
+            <label class="pe-check"><input type="checkbox" id="prRemoveAll" onchange="payroll.reviewSelection(this.checked)">
+                ${L('Select visible for deletion','تحديد الصفوف الظاهرة للحذف')}</label>
+            <button type="button" class="pr-btn pe-delete-selected" id="prDeleteSelected" disabled onclick="payroll.deleteSelected()">
+                ${L('Delete selected','حذف المحدد')} (<span id="prRemoveCount">0</span>)</button>
+            <small>${L('Changing the search clears this selection.','تغيير البحث يلغي هذا التحديد.')}</small>
+        </div>`:'';
+        return `${controls}<div class="pr-grid-wrap" tabindex="0" role="region" aria-label="${L('Monthly payroll','مسير الرواتب الشهري')}">
             <table class="pr-sheet"><thead><tr>${headers}</tr></thead><tbody>${cells}</tbody><tfoot>${totalRow(rows)}</tfoot></table></div>`;
     }
     function results(s,rows) {
@@ -353,13 +363,14 @@ const payroll = (() => {
                   'تعذر تأكيد الأسماء الجديدة. راجع سجل الرواتب قبل المحاولة مجدداً.'));
         }
     }
-    async function confirmDecision(s,{title,details,accept,danger=false}) {
+    async function confirmDecision(s,{title,details,accept,danger=false,employees=[]}) {
         const dialog=document.createElement('dialog');
         dialog.id='peDecision';
         dialog.setAttribute('aria-labelledby','peDecisionTitle');
         dialog.setAttribute('aria-describedby','peDecisionDetails');
         dialog.innerHTML=`<form method="dialog">
             <h3 id="peDecisionTitle">${safe(title)}</h3>
+            ${employees.length?`<ul class="pe-delete-list" tabindex="0">${employees.map(name=>`<li><bdi>${safe(name)}</bdi></li>`).join('')}</ul>`:''}
             <div id="peDecisionDetails">${details.filter(Boolean).map(line=>`<p>${safe(line)}</p>`).join('')}</div>
             <div class="pr-tools">
                 <button class="pr-btn" value="cancel" autofocus>${L('Cancel','إلغاء')}</button>
@@ -374,34 +385,65 @@ const payroll = (() => {
             return valid(s,true)&&dialog.returnValue==='accept';
         } finally {dialog.remove();}
     }
-    function deleteRow(index) {
+    function reviewSelection(all) {
         const s=session;
-        if(!valid(s,true)||s.busy||!s.editor||!s.draft?.[index])return;
-        const id=s.draft[index].employee_id;
-        return removeDraftRow(s,s.editor,s.editor.rows.find(row=>row.emp.employee_id===id));
+        if(!valid(s,true)||s.busy||!s.editor||!s.draft)return;
+        const boxes=[...$('prResults').querySelectorAll('.pr-remove')];
+        if(typeof all==='boolean')for(const box of boxes)box.checked=all;
+        const count=boxes.filter(box=>box.checked).length;
+        if(boxes.length) {
+            $('prRemoveAll').checked=count===boxes.length;
+            $('prRemoveAll').indeterminate=count>0&&count<boxes.length;
+            $('prRemoveCount').textContent=count;
+            $('prDeleteSelected').disabled=!count;
+        }
+        // Never release a batch while rows are marked for removal.
+        $('prApprove').disabled=!!count;
+        if(count) {
+            $('prApprove').checked=false;
+            $('prRelease').disabled=true;
+        }
     }
-    async function removeDraftRow(s,editor,row) {
-        if(!valid(s,true)||s.busy||s.editor!==editor||!editor.rows.includes(row))return;
-        const {emp}=row;
-        const label=emp.employee_code+' · '+sheet.display(emp,'employee_name',currentLang==='ar');
+    function deleteSelected() {
+        return deleteReviewRows([...document.querySelectorAll('#prResults .pr-remove:checked')].map(box=>Number(box.value)));
+    }
+    function deleteReviewRows(indices) {
+        const s=session;
+        if(!valid(s,true)||s.busy||!s.editor||!s.draft||!indices.length)return;
+        const visible=new Set(filtered(s));
+        const byId=new Map(s.editor.rows.map(row=>[row.emp.employee_id,row]));
+        if(indices.some(i=>!visible.has(s.draft[i])))return;
+        return removeDraftRows(s,s.editor,indices.map(i=>byId.get(s.draft[i].employee_id)));
+    }
+    async function removeDraftRows(s,editor,targets) {
+        if(!valid(s,true)||s.busy||s.editor!==editor||!targets.length)return;
+        const eligible=new Set(editor.rows);
+        if(targets.some(row=>!eligible.has(row)))return;
+        const ids=new Set(targets.map(row=>row.emp.employee_id));
+        const count=targets.length;
+        if(ids.size!==count)return;
+        const employees=targets.map(({emp})=>emp.employee_code+' · '+sheet.display(emp,'employee_name',currentLang==='ar'));
         const query=$('prFind')?.value||'';
         lock(s,true);
         try {
             if(!await confirmDecision(s,{
-                title:L(`Delete draft row for ${s.month}?`,`حذف صف المسودة لشهر ${s.month}؟`),
-                details:[label,L('This removes the row and its amounts from your monthly draft immediately. The employee record and released payslips will stay unchanged.',
-                    'سيتم حذف الصف ومبالغه من مسودتك الشهرية فوراً. لن تتغيّر بيانات الموظف أو قسائم الرواتب الصادرة.'),
-                    L('Adding the employee back starts with the default values.','عند إعادة إدراج الموظف ستظهر القيم الأولية فقط.')],
-                accept:L('Delete row','حذف الصف'),danger:true
+                title:count===1?L(`Delete draft row for ${s.month}?`,`حذف صف المسودة لشهر ${s.month}؟`):
+                    L(`Delete ${count} draft rows for ${s.month}?`,`حذف الصفوف المحددة (${count}) من مسودة شهر ${s.month}؟`),
+                employees,
+                details:[L('This immediately deletes the listed rows and their unsaved edits from your private draft. Employee records and released payslips stay unchanged.',
+                    'سيتم حذف مبالغ الصفوف المحددة وتعديلاتها غير المحفوظة فوراً من مسودتك الخاصة. لن تتغيّر بيانات الموظفين أو قسائم الرواتب الصادرة.'),
+                    L('Adding employees back restores only the default values.','عند إعادة إدراج الموظفين ستظهر القيم الأولية فقط.')],
+                accept:count===1?L('Delete row','حذف الصف'):L(`Delete selected (${count})`,`حذف المحدد (${count})`),danger:true
             }))return;
-            const next=window.PayrollEditor.removeRow(editor,row);
+            const next=window.PayrollEditor.removeRows(editor,targets);
             const saved=await db.payrollDraft(s.month,'save',editor.revision,next.savedItems);
             if(!valid(s,true))return;
             if(!saved?.revision)throw Error();
             next.revision=saved.revision;
             s.editor=next;
-            const message=L('Row deleted from your draft.','تم حذف الصف من مسودتك.');
-            if(s.draft)s.draft=s.draft.filter(r=>r.employee_id!==emp.employee_id);
+            const message=count===1?L('Row deleted from your draft.','تم حذف الصف من مسودتك.'):
+                L(`Deleted ${count} rows from your draft.`,`تم حذف الصفوف المحددة (${count}) من مسودتك.`);
+            if(s.draft)s.draft=s.draft.filter(r=>!ids.has(r.employee_id));
             if(s.draft?.length) {
                 // Rebuild the full-batch confirmation unchecked, including when search is active.
                 $('prBody').innerHTML=register(s);
@@ -414,8 +456,8 @@ const payroll = (() => {
         } catch(e) {
             if(!valid(s,true))return;
             const msg=e.message==='DRAFT_CHANGED'?
-                L('The draft changed. Reopen this month before deleting a row.','تغيّرت المسودة. أعد فتح الشهر قبل حذف الصف.'):
-                L('Deletion could not be confirmed. Reopen the draft to check this row.','تعذّر تأكيد الحذف. أعد فتح المسودة للتحقق من الصف.');
+                L('The draft changed. Reopen this month before deleting rows.','تغيّرت المسودة. أعد فتح الشهر قبل حذف الصفوف.'):
+                L('Deletion could not be confirmed. Reopen the draft to check the selected rows.','تعذّر تأكيد الحذف. أعد فتح المسودة للتحقق من الصفوف المحددة.');
             if(s.draft) {
                 $('prApprove').checked=false;
                 $('prRelease').disabled=true;
@@ -464,7 +506,7 @@ const payroll = (() => {
                 lock(s,false);
                 refresh();
             },
-            deleteRow:row=>removeDraftRow(s,editor,row),
+            deleteRows:rows=>removeDraftRows(s,editor,rows),
             restore:emp=>{
                 if(!valid(s,true)||s.busy||s.editor!==editor||!editor.removed.includes(emp))return;
                 s.editor=window.PayrollEditor.restoreRows(editor,p=>p===emp);
@@ -728,7 +770,7 @@ const payroll = (() => {
     }
     async function release() {
         const s = session;
-        if (!valid(s,true) || s.busy || !s.draft || !$('prApprove')?.checked) return;
+        if (!valid(s,true) || s.busy || !s.draft || $('prApprove')?.disabled || !$('prApprove')?.checked) return;
         lock(s,true);
         let confirmed = false;
         try {
@@ -911,10 +953,14 @@ const payroll = (() => {
         await refresh();
     }
     return {
-        render,reset,month,tab:refresh,refresh,open,report,editPayroll,deleteRow,release,cancel,entry,save,overtime,estimate,
+        render,reset,month,tab:refresh,refresh,open,report,editPayroll,deleteRow:i=>deleteReviewRows([i]),deleteSelected,reviewSelection,release,cancel,entry,save,overtime,estimate,
         close:()=>$('payrollSlip')?.close(),
         print:()=>{ if (valid(session) && !session.draft && $('payrollSlip')?.open) window.print(); },
-        filter:()=>{ if (valid(session)) $('prResults').innerHTML = results(session,filtered(session)); },
+        filter:()=>{
+            if(!valid(session)||session.busy)return;
+            $('prResults').innerHTML=results(session,filtered(session));
+            if(session.draft&&session.editor)reviewSelection();
+        },
         template:()=>prepare(null),
         choose:()=>{ if (valid(session,true)) $('prFile')?.click(); },
         upload:input=>{

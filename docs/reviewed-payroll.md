@@ -22,6 +22,8 @@ The bottom row totals days and each monetary column for the employees shown, inc
 
 **Delete row** appears beside the employee in the editor and in the review table. Confirm the name, number and month. This immediately removes that employee’s draft amounts from totals and release, even if the list is filtered. Other unsaved edits remain unsaved. Check the new batch total again before releasing it. Removing the last reviewed row returns you to the editor.
 
+For **Delete selected**, use the checked rows in the editor or mark rows for deletion in review. Only checked rows visible under the current search are included. Editing or importing can check rows automatically in the editor, so verify the month, count and employee list before confirming. In review, changing the search clears the deletion selection. While any row is marked for deletion, release is disabled. Confirmed removals are saved together in one version-checked update.
+
 To include the employee again, choose the name under **Deleted rows**, select **Add back**, enter any adjustments again and save the draft. Importing a file with that employee also asks before adding the row back. Deletion stores only an unchecked employee ID for that private draft. It does not change released payslips, payroll names, employee accounts or other months.
 
 **Delete draft** appears beside **Save draft** when the month has saved rows. Check the month and row count before confirming. Deletion clears your entire private draft for that month, including unchecked and filtered rows, and discards unsaved edits. The table returns to its starting values. Released payslips and payroll names remain intact. To discard only unsaved edits, choose **Back to register** and then **Discard changes**.
