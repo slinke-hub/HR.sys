@@ -151,6 +151,7 @@ const payroll = (() => {
             ${s.manager && !review && !s.rows.length?note(sheet?L('Choose Enter payroll to start or resume your private draft. You can also use Excel.',
                 'اختر إدخال الرواتب لبدء مسودتك الخاصة أو متابعتها. يمكنك أيضاً استخدام إكسل.'):instructions()):''}
             ${s.duplicates && !review?note(L('Multiple payslips found for the same employee and month. Totals include every slip.','توجد عدة قسائم لنفس الموظف والشهر. تشمل الإجماليات جميع القسائم.'),true):''}
+            <div id="prFeedback" aria-live="polite"></div><div id="prResults">${results(s,currentRows(s))}</div>
             ${review?`<div class="pr-review"><strong>${L('Review before release','مراجعة قبل الإصدار')} · ${displayMonth(s.month)}</strong>
                 <p>${modern(s.draft[0])?L('Verify days, loans, Modad and net amounts. PR records stay visible only to payroll managers. Employees see their own payslips.','راجع الأيام والسلف ومُدد وصافي الرواتب. تظهر سجلات PR لمسؤولي الرواتب فقط. يرى كل موظف قسيمته.'):L('Verify all amounts and overtime against approved records. Release makes the entire batch visible to employees immediately.','راجع المبالغ والساعات مع السجلات المعتمدة. تظهر الدفعة كاملة للموظفين فور إصدارها.')}</p>
                 <label><input id="prApprove" type="checkbox" onchange="document.getElementById('prRelease').disabled=!this.checked">
@@ -159,7 +160,7 @@ const payroll = (() => {
                     button('cancel()',L('Save and exit','حفظ وخروج'))+button('editPayroll()',L('Edit draft','تعديل المسودة')):
                     button('cancel()',L('Discard batch','إلغاء الدفعة'))}
                 <button class="pr-btn pr-primary" id="prRelease" disabled onclick="payroll.release()">${L('Release all','إصدار الكل')}</button></div></div>`:''}
-            <div id="prFeedback" aria-live="polite"></div><div id="prResults">${results(s,currentRows(s))}</div></div>`;
+        </div>`;
     }
     function fieldValue(r,key) {
         const value=sheet.display(r,key,currentLang==='ar');

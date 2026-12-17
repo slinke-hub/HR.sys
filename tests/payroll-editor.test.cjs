@@ -163,6 +163,15 @@ const {loadShell,root}=require('./web-shell-fixture.cjs');
             await page.waitForSelector('#prApprove');
             assert.equal(await page.$$eval('.pr-sheet tbody tr',nodes=>nodes.length),1);
             assert.equal(await total('net_pay'),'2,000.00');
+            for(const width of [320,768,1360]){
+                await page.setViewport({width,height:650});
+                assert.ok(await page.$eval('.pr-review',panel=>{
+                    const results=document.getElementById('prResults');
+                    return results.querySelector('.pr-sheet tfoot')&&results.nextElementSibling===panel&&
+                        panel.getBoundingClientRect().top>=results.getBoundingClientRect().bottom&&
+                        panel.contains(document.getElementById('prApprove'))&&panel.contains(document.getElementById('prRelease'));
+                }),'Review controls below payroll totals at '+width);
+            }
             await page.click('#prApprove');
             await page.click('[onclick="payroll.editPayroll()"]');
             await page.waitForSelector('#peFields');
