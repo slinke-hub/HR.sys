@@ -20,6 +20,10 @@ The bottom row totals days and each monetary column for the employees shown, inc
 
 3. Editing selects an employee. Uncheck anyone who should stay in the draft for later. Search filters the list and does not clear selections. Use **Save draft** before leaving the page. Only saved changes persist. Reopen the month if another tab saved a newer version.
 
+**Delete row** appears beside the employee in the editor and in the review table. Confirm the name, number and month. This immediately removes that employee’s draft amounts from totals and release, even if the list is filtered. Other unsaved edits remain unsaved. Check the new batch total again before releasing it. Removing the last reviewed row returns you to the editor.
+
+To include the employee again, choose the name under **Deleted rows**, select **Add back**, enter any adjustments again and save the draft. Importing a file with that employee also asks before adding the row back. Deletion stores only an unchecked employee ID for that private draft. It does not change released payslips, payroll names, employee accounts or other months.
+
 **Delete draft** appears beside **Save draft** when the month has saved rows. Check the month and row count before confirming. Deletion clears your entire private draft for that month, including unchecked and filtered rows, and discards unsaved edits. The table returns to its starting values. Released payslips and payroll names remain intact. To discard only unsaved edits, choose **Back to register** and then **Discard changes**.
 4. **Review selected** saves the private draft and shows the batch. **Edit draft** returns to the table. Only confirm release once every selected slip is correct. Release locks the published rows, leaves other draft entries private and makes no bank payments.
 

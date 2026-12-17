@@ -65,6 +65,10 @@
 #peDecisionDetails p {margin:0;color:var(--text-primary)}
 #peDecisionDetails p+p {margin-top:.65rem}
 #peDelete {color:var(--danger)}
+#payrollWorkspace .pe-delete-row {display:block;cursor:pointer;color:var(--danger);background:transparent;border:0;border-radius:.4rem;font:inherit;font-weight:600;font-size:.8rem;padding:.25rem .4rem;min-height:2rem;margin-top:.15rem}
+#payrollWorkspace .pe-delete-row:hover {background:var(--danger-soft)}
+.pe-restore {display:flex;flex-wrap:wrap;align-items:center;gap:.5rem;min-width:0}
+.pe-restore select {width:13rem;text-overflow:ellipsis}
 #peDelete:hover {border-color:var(--danger);background:var(--danger-soft)}
 #peDecision .pe-danger {background:#b42332;border-color:#b42332;color:white}
 #peDecision .pe-danger:hover {background:#941b28}

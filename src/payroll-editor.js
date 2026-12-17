@@ -8,11 +8,16 @@ window.PayrollEditor = (() => {
     const normalize=v=>v.trim().replace(/[٠-٩]/g,n=>String(n.charCodeAt(0)-1632))
         .replace(/[۰-۹]/g,n=>String(n.charCodeAt(0)-1776)).replace('٫','.');
 
+    // A deselected ID with no payroll fields records an omission for this draft only.
+    const omission=emp=>({employee_id:emp.employee_id,selected:false});
+    const omitted=item=>item?.selected===false&&Object.keys(item).length===2;
     function create(inputs,saved,month) {
         const byId=new Map(saved.items.map(r=>[r.employee_id,r]));
+        const removed=[];
         const rows=inputs.filter(p=>!p.released&&!p.future_release&&p.employee_code&&p.employee_name)
             .sort(sheet.order).map(emp=>{
                 const item=byId.get(emp.employee_id);
+                if(omitted(item)){removed.push(emp);return null;}
                 const fields={employee_id:emp.employee_id,days:'30',base_salary:emp.base_salary??'',
                     new_loan:'',loan_deduction:'',bonus:'',deductions:'',modad:'',payment_method:'-',
                     payroll_note:'',selected:false,...item};
@@ -20,9 +25,9 @@ window.PayrollEditor = (() => {
                 const changed=item && emp.previous_loan!=null && Number(item.previous_loan)!==Number(emp.previous_loan);
                 if(changed) fields.selected=false;
                 return {emp,fields,touched:!!item,changed};
-            });
+            }).filter(Boolean);
         // Retain the roster for import diagnostics. Only eligible rows are editable or saved.
-        const state={month,rows,roster:inputs,revision:saved.revision,savedCount:saved.items.length,dirty:false,query:''};
+        const state={month,rows,removed,roster:inputs,revision:saved.revision,savedItems:saved.items,dirty:false,query:''};
         for(const row of rows) calculate(row,month);
         return state;
     }
@@ -35,19 +40,36 @@ window.PayrollEditor = (() => {
             row.result=null;
         }
     }
-    const items=state=>state.rows.filter(r=>r.touched||r.fields.selected).map(r=>r.fields);
+    const items=state=>state.rows.filter(r=>r.touched||r.fields.selected).map(r=>({...r.fields}))
+        .concat(state.removed.map(omission));
+    function removeRow(state,row) {
+        const rows=state.rows.filter(r=>r!==row);
+        // Reuse the saved snapshot, never persist unrelated unsaved edits as part of deletion.
+        const savedItems=state.savedItems.filter(item=>item.employee_id!==row.emp.employee_id).concat(omission(row.emp));
+        return {...state,rows,removed:state.removed.concat(row.emp),savedItems,dirty:rows.some(r=>r.pending)};
+    }
+    function restoreRows(state,include) {
+        const restored=create(state.removed.filter(include),{items:[]},state.month).rows;
+        if(!restored.length)return state;
+        for(const row of restored)row.pending=true;
+        return {...state,rows:state.rows.concat(restored).sort((a,b)=>sheet.order(a.emp,b.emp)),
+            removed:state.removed.filter(emp=>!include(emp)),dirty:true,query:''};
+    }
     const selected=state=>state.rows.filter(r=>r.fields.selected);
     const name=r=>sheet.display(r.emp,'employee_name',currentLang==='ar');
     function importReview(state,imported) {
         const byId=new Map(imported.rows.map(r=>[r.employee_id,r]));
         const matches=state.rows.filter(r=>byId.has(r.emp.employee_id));
-        if(matches.length+imported.added.length!==byId.size) throw Error();
+        const returning=state.removed.filter(emp=>byId.has(emp.employee_id)).length;
+        if(matches.length+returning+imported.added.length!==byId.size) throw Error();
         const overlaps=matches.filter(r=>r.touched).length;
         const other=selected(state).some(r=>!byId.has(r.emp.employee_id));
-        if(imported.confirmTab||overlaps||other||imported.inferred.length) {
+        if(imported.confirmTab||returning||overlaps||other||imported.inferred.length) {
             const prompt=t(`Import ${byId.size} rows into ${state.month}?`,`استيراد ${byId.size} صف إلى شهر ${state.month}؟`);
             return {title:prompt,details:[
                 imported.confirmTab?t(`Check that the worksheet “${imported.confirmTab}” belongs to this month.`,`تأكد من أن الورقة «${imported.confirmTab}» تخص هذا الشهر.`):'',
+                returning?t(`This adds back ${returning} deleted rows using the Excel values.`,
+                    `سيُعاد إدراج الصفوف المحذوفة (${returning}) بقيم ملف إكسل.`):'',
                 imported.inferred.length?t('Filled missing names or numbers from unique matches. Review these rows before release.',
                     'اكتملت الأسماء أو الأرقام الناقصة من تطابقات فريدة. راجع الصفوف قبل الإصدار.'):'',
                 overlaps?t(`This replaces ${overlaps} matching draft rows, including blank fields.`,`سيتم استبدال ${overlaps} صف من المسودة، بما في ذلك الحقول الفارغة.`):'',
@@ -64,15 +86,16 @@ window.PayrollEditor = (() => {
         if(people.length)state=withPeople(state,people);
         const ids=new Map(imported.added.map((emp,i)=>[emp.employee_id,people[i].employee_id]));
         const byId=new Map(imported.rows.map(r=>[ids.get(r.employee_id)||r.employee_id,r]));
+        state=restoreRows(state,emp=>byId.has(emp.employee_id));
         const inferred=new Set(imported.inferred.map(r=>r.emp.employee_id));
         const rows=state.rows.map(row=>{
             const values=byId.get(row.emp.employee_id);
             const fields={...row.fields,selected:!!values};
-            if(!values)return {...row,fields};
+            if(!values)return {...row,fields,pending:row.pending||row.fields.selected};
             for(const key of Object.keys(fields)) {
                 if(key!=='selected' && key!=='employee_id')fields[key]=values[key];
             }
-            const next={emp:row.emp,fields,touched:true,changed:false,inferred:inferred.has(row.emp.employee_id)};
+            const next={emp:row.emp,fields,touched:true,pending:true,changed:false,inferred:inferred.has(row.emp.employee_id)};
             calculate(next,state.month);
             if(next.error)throw new RangeError(next.error);
             return next;
@@ -90,7 +113,8 @@ window.PayrollEditor = (() => {
             if(j===0)return `<td><label><input type="checkbox" aria-label="${t('Include','تضمين')} ${code}"><bdi>${code}</bdi></label></td>`;
             if(j===1)return `<th scope="row"><bdi>${safe(name(row))}</bdi>
                 ${emp.payroll_only?'<span class="pe-identity">'+t('Payroll only','للرواتب فقط')+'</span>':''}
-                ${row.inferred?'<span class="pe-identity">'+t('Matched from Excel','مطابقة من إكسل')+'</span>':''}<small></small></th>`;
+                ${row.inferred?'<span class="pe-identity">'+t('Matched from Excel','مطابقة من إكسل')+'</span>':''}<small></small>
+                <button type="button" class="pe-delete-row" aria-label="${t('Delete row','حذف الصف')} ${code}">${t('Delete row','حذف الصف')}</button></th>`;
             if([4,8,12].includes(j))return `<td data-result="${key}" dir="ltr"></td>`;
             const control=j===13?`<select data-key="${key}" aria-label="${label}">${sheet.methods.map(m=>
                 `<option value="${m[0]}" ${m[0]===v?'selected':''}>${m[ar?1:0]}</option>`).join('')}</select>`:
@@ -115,6 +139,13 @@ window.PayrollEditor = (() => {
             <div class="pe-controls">
               <input id="peSearch" type="search" autocomplete="off" value="${safe(state.query)}" aria-label="${t('Search employees','بحث عن موظف')}" placeholder="${t('Name or employee number','الاسم أو الرقم الوظيفي')}">
               <label class="pe-check"><input type="checkbox" id="peAll">${t('Select visible','تحديد الظاهر')}</label>
+              ${state.removed.length?`<div class="pe-restore">
+                <select id="peRemoved" aria-label="${t('Deleted rows','الصفوف المحذوفة')}">
+                    <option value="">${t('Deleted rows','الصفوف المحذوفة')} (${state.removed.length})</option>
+                    ${state.removed.map((emp,i)=>`<option value="${i}">${safe(emp.employee_code)} · ${safe(name({emp}))}</option>`).join('')}
+                </select>
+                <button class="pr-btn" id="peRestore" disabled>${t('Add back','إعادة إدراج')}</button>
+              </div>`:''}
               <div class="pe-total" aria-live="polite"><span id="peCount"></span><strong id="peTotal" dir="ltr"></strong></div>
             </div>
             <div class="pe-scroll" tabindex="0" role="region" aria-label="${t('Monthly payroll','مسير الرواتب الشهري')}">
@@ -135,8 +166,8 @@ window.PayrollEditor = (() => {
             find('peNotice').textContent=msg;
         };
         const updateStatus=()=>{
-            find('peDelete').hidden=!state.savedCount||!state.revision;
-            find('peStatus').textContent=state.dirty?t('Unsaved changes','تغييرات غير محفوظة'):state.savedCount?
+            find('peDelete').hidden=!state.savedItems.length||!state.revision;
+            find('peStatus').textContent=state.dirty?t('Unsaved changes','تغييرات غير محفوظة'):state.savedItems.length?
                 t('Private draft saved','المسودة الخاصة محفوظة'):t('Private draft · Only you can see it','مسودة خاصة · لا يراها غيرك');
         };
         function totals() {
@@ -170,6 +201,7 @@ window.PayrollEditor = (() => {
             const row=state.rows[i];
             row.fields.selected=on;
             row.touched=true;
+            row.pending=true;
             state.dirty=true;
             refreshRow(i);
             totals();
@@ -186,13 +218,19 @@ window.PayrollEditor = (() => {
         }
         const bodyEl=find('peFields');
         nodes.forEach((node,i)=>{
+            node.querySelector('.pe-delete-row').onclick=()=>actions.deleteRow(state.rows[i]);
             node.querySelector('input').onchange=e=>include(i,e.target.checked);
             refreshRow(i);
         });
+        if(state.removed.length) {
+            const removed=find('peRemoved');
+            removed.onchange=()=>{find('peRestore').disabled=!removed.value;};
+            find('peRestore').onclick=()=>actions.restore(state.removed[removed.value]);
+        }
         find('peSearch').oninput=filter;
         find('peAll').onchange=e=>{
             nodes.forEach((n,i)=>{
-                if(!n.hidden){state.rows[i].fields.selected=e.target.checked;state.rows[i].touched=true;refreshRow(i);}
+                if(!n.hidden){state.rows[i].fields.selected=e.target.checked;state.rows[i].touched=true;state.rows[i].pending=true;refreshRow(i);}
             });
             state.dirty=true;
             message();totals();
@@ -238,5 +276,5 @@ window.PayrollEditor = (() => {
         filter();
         return {message,updateStatus};
     }
-    return {create,importReview,withPeople,merge,mount,items,selected};
+    return {create,removeRow,restoreRows,importReview,withPeople,merge,mount,items,selected};
 })();
