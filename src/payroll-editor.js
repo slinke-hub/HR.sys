@@ -22,7 +22,7 @@ window.PayrollEditor = (() => {
                 return {emp,fields,touched:!!item,changed};
             });
         // Retain the roster for import diagnostics. Only eligible rows are editable or saved.
-        const state={month,rows,roster:inputs,revision:saved.revision,dirty:false,query:''};
+        const state={month,rows,roster:inputs,revision:saved.revision,savedCount:saved.items.length,dirty:false,query:''};
         for(const row of rows) calculate(row,month);
         return state;
     }
@@ -38,7 +38,7 @@ window.PayrollEditor = (() => {
     const items=state=>state.rows.filter(r=>r.touched||r.fields.selected).map(r=>r.fields);
     const selected=state=>state.rows.filter(r=>r.fields.selected);
     const name=r=>sheet.display(r.emp,'employee_name',currentLang==='ar');
-    function approveImport(state,imported) {
+    function importReview(state,imported) {
         const byId=new Map(imported.rows.map(r=>[r.employee_id,r]));
         const matches=state.rows.filter(r=>byId.has(r.emp.employee_id));
         if(matches.length+imported.added.length!==byId.size) throw Error();
@@ -46,15 +46,15 @@ window.PayrollEditor = (() => {
         const other=selected(state).some(r=>!byId.has(r.emp.employee_id));
         if(imported.confirmTab||overlaps||other||imported.inferred.length) {
             const prompt=t(`Import ${byId.size} rows into ${state.month}?`,`استيراد ${byId.size} صف إلى شهر ${state.month}؟`);
-            if(!window.confirm([prompt,
+            return {title:prompt,details:[
                 imported.confirmTab?t(`Check that the worksheet “${imported.confirmTab}” belongs to this month.`,`تأكد من أن الورقة «${imported.confirmTab}» تخص هذا الشهر.`):'',
                 imported.inferred.length?t('Filled missing names or numbers from unique matches. Review these rows before release.',
                     'اكتملت الأسماء أو الأرقام الناقصة من تطابقات فريدة. راجع الصفوف قبل الإصدار.'):'',
                 overlaps?t(`This replaces ${overlaps} matching draft rows, including blank fields.`,`سيتم استبدال ${overlaps} صف من المسودة، بما في ذلك الحقول الفارغة.`):'',
                 other?t('Other rows stay in the draft and will be unchecked.','ستبقى الصفوف الأخرى في المسودة دون تحديد.'):''
-            ].filter(Boolean).join('\n')))return false;
+            ].filter(Boolean),accept:t('Import rows','استيراد الصفوف')};
         }
-        return true;
+        return null;
     }
     function withPeople(state,people) {
         const extra=create(people,{items:[]},state.month);
@@ -107,6 +107,7 @@ window.PayrollEditor = (() => {
               <input type="file" id="prFile" hidden accept=".xlsx" onchange="payroll.upload(this)">
               <button class="pr-btn" id="peAddName">${t('Add payroll name','إضافة اسم للرواتب')}</button>
               <button class="pr-btn" id="peImport">${t('Import Excel','استيراد إكسل')}</button>
+              <button class="pr-btn" id="peDelete" hidden>${t('Delete draft','حذف المسودة')}</button>
               <button class="pr-btn" id="peSave">${t('Save draft','حفظ المسودة')}</button>
               <button class="pr-btn pr-primary" id="peReview">${t('Review selected','مراجعة المحدد')}</button></div>
             </header>
@@ -134,7 +135,8 @@ window.PayrollEditor = (() => {
             find('peNotice').textContent=msg;
         };
         const updateStatus=()=>{
-            find('peStatus').textContent=state.dirty?t('Unsaved changes','تغييرات غير محفوظة'):state.revision?
+            find('peDelete').hidden=!state.savedCount||!state.revision;
+            find('peStatus').textContent=state.dirty?t('Unsaved changes','تغييرات غير محفوظة'):state.savedCount?
                 t('Private draft saved','المسودة الخاصة محفوظة'):t('Private draft · Only you can see it','مسودة خاصة · لا يراها غيرك');
         };
         function totals() {
@@ -217,6 +219,7 @@ window.PayrollEditor = (() => {
         find('peAddName').onclick=actions.addName;
         find('peImport').onclick=()=>find('prFile').click();
         find('peExit').onclick=actions.exit;
+        find('peDelete').onclick=actions.deleteDraft;
         find('peSave').onclick=()=>actions.save(false);
         find('peReview').onclick=()=>{
             const bad=state.rows.findIndex(r=>r.fields.selected&&r.error);
@@ -235,5 +238,5 @@ window.PayrollEditor = (() => {
         filter();
         return {message,updateStatus};
     }
-    return {create,approveImport,withPeople,merge,mount,items,selected};
+    return {create,importReview,withPeople,merge,mount,items,selected};
 })();

@@ -162,14 +162,27 @@ const {loadShell,root}=require('./web-shell-fixture.cjs');
                     if(!message.includes('2026-11')||!message.includes('2026-12'))throw Error('Wrong month not explained '+tab);
                 }
                 const custom=ar?'مسير موظفي الشركة':'Staff salaries';
-                const confirmBefore=window.confirm;
-                let question='';
-                try {
-                    window.confirm=message=>{question=message;return false;};
-                    await payroll.upload({files:[new File([renamed(custom)],'Salaries.xlsx')]});
-                    if(!question.includes(custom)||!question.includes(month)||document.querySelector('#peFields')||slips.length)
-                        throw Error('Unconfirmed renamed worksheet changed payroll');
-                } finally {window.confirm=confirmBefore;}
+                const waitUntil=async fn=>{
+                    for(let n=0;n<100;n++){if(fn())return;await new Promise(resolve=>setTimeout(resolve,10));}
+                    throw Error('Missing payroll dialog or editor');
+                };
+                const decide=async(choice,expected=[])=>{
+                    await waitUntil(()=>document.querySelector('#peDecision[open]'));
+                    const dialog=document.querySelector('#peDecision');
+                    if(!expected.every(x=>dialog.innerText.includes(x))||dialog.querySelector('img')||
+                        document.activeElement!==dialog.querySelector('[value=cancel]'))throw Error('Missing review or unsafe focus');
+                    dialog.querySelector('[value='+choice+']').click();
+                };
+                const exitEditor=async()=>{
+                    document.querySelector('#peExit').click();
+                    await decide('accept',[month]);
+                    await waitUntil(()=>document.querySelector('#prFeedback'));
+                };
+                const labelTest=custom+' <img>';
+                const cancelled=payroll.upload({files:[new File([renamed(labelTest)],'Salaries.xlsx')]});
+                await decide('cancel',[labelTest,month]);
+                await cancelled;
+                if(document.querySelector('#peFields')||slips.length)throw Error('Unconfirmed renamed worksheet changed payroll');
                 // Codes are authoritative, names may use either registered language.
                 const identityBook=(code,name,second=false)=>{
                     const cells=XLSX.utils.sheet_to_json(sheet,{raw:true,header:1,defval:null}).slice(0,second?3:2);
@@ -218,10 +231,6 @@ const {loadShell,root}=require('./web-shell-fixture.cjs');
                     if(batch.length!==1)throw Error('Unexpected registration');
                     return [{employee_id:'extra'+creations,employee_code:'PR-000000000'+creations,
                         employee_name:batch[0].employee_name,previous_loan:null,payroll_only:true}];
-                };
-                const waitUntil=async fn=>{
-                    for(let n=0;n<100;n++){if(fn())return;await new Promise(resolve=>setTimeout(resolve,10));}
-                    throw Error('Missing payroll dialog or editor');
                 };
                 // Extra stored digits may be used only after checking the two-decimal display.
                 const moneyCell=(v,z='0.00')=>({t:'n',v,z});
@@ -281,9 +290,7 @@ const {loadShell,root}=require('./web-shell-fixture.cjs');
                     if(choice==='accept'){
                         if(rows[0]?.querySelector('[data-result=net_pay]')?.innerText!=='1,673.46'||
                             rows[1]?.querySelector('[data-key=days]')?.value!=='30')throw Error('Days review totals');
-                        window.confirm=()=>true;
-                        try{document.querySelector('#peExit').click();await waitUntil(()=>document.querySelector('#prFeedback'));}
-                        finally{window.confirm=confirmBefore;}
+                        await exitEditor();
                     }
                 }
                 const sendPrecise=()=>payroll.upload({files:[new File([precise],'Rounding.xlsx')]});
@@ -300,9 +307,7 @@ const {loadShell,root}=require('./web-shell-fixture.cjs');
                         (row?.querySelector('[data-result=net_pay]')?.innerText!=='3,111.12'||row.querySelector('[data-key=bonus]').value!=='123.46'))
                         throw Error('Unexpected rounding review outcome');
                 }
-                window.confirm=()=>true;
-                try{document.querySelector('#peExit').click();await waitUntil(()=>document.querySelector('#prFeedback'));}
-                finally{window.confirm=confirmBefore;}
+                await exitEditor();
                 const sendNew=()=>payroll.upload({files:[new File([newFile],'Extra.xlsx')]});
                 let sending=sendNew();
                 await waitUntil(()=>document.querySelector('#pePeople[open]'));
@@ -325,9 +330,7 @@ const {loadShell,root}=require('./web-shell-fixture.cjs');
                 await waitUntil(()=>document.querySelectorAll('#peFields tr').length===4);
                 if(creations!==2||!document.querySelector('#peFields tr:last-child').textContent.includes(manualName))
                     throw Error('Manual payroll-only add');
-                window.confirm=()=>true;
-                try{document.querySelector('#peExit').click();await waitUntil(()=>document.querySelector('#prFeedback'));}
-                finally{window.confirm=confirmBefore;}
+                await exitEditor();
                 expectedError(identityBook('MQ-01','Demo Two'),[first,people[1]],'B2');
                 expectedError(identityBook('MQ-01','Demo'),[first],'B2');
                 for(const [flag,marker] of [['released',ar?'صدرت قسيمة هذا':'already released'],['future_release',ar?'لشهر لاحق':'later payslip']]){
@@ -353,9 +356,7 @@ const {loadShell,root}=require('./web-shell-fixture.cjs');
                 bonus.value='210';bonus.dispatchEvent(new Event('input',{bubbles:true}));
                 if(values()[2]!=='2,010.00'||importedNet()!=='2,010.00')throw Error('Import not editable');
                 // Test a partial, undated workbook over unsaved edits. Reject bad input without mutating the table.
-                const originalConfirm=window.confirm;
-                let confirms=0;
-                try {
+                {
                     const subset=XLSX.utils.book_new();
                     const cells=XLSX.utils.sheet_to_json(sheet,{raw:true,header:1,defval:null});
                     if(ar){cells[0][6]='السلف الجديدة';cells[0][9]='المكافآت';cells[0][14]='ملاحظات';}
@@ -363,28 +364,30 @@ const {loadShell,root}=require('./web-shell-fixture.cjs');
                     const partial=XLSX.utils.aoa_to_sheet(cells.slice(0,2));
                     XLSX.utils.book_append_sheet(subset,partial,custom);
                     const send=()=>payroll.upload({files:[new File([XLSX.write(subset,{type:'array',bookType:'xlsx'})],'Partial.xlsx')]});
-                    window.confirm=()=>{confirms++;return false;};
-                    await send();
-                    if(confirms!==1||values()[2]!=='2,010.00')throw Error('Cancel changed the table');
+                    const cancelImport=send();
+                    await decide('cancel',[month,custom,ar?'استبدال 1':'replaces 1',ar?'دون تحديد':'unchecked']);
+                    await cancelImport;
+                    if(document.querySelector('#peDecision')||values()[2]!=='2,010.00')throw Error('Cancel changed the table');
                     partial.A2.v='MQ-unknown';
                     await send();
-                    if(!document.querySelector('#peNotice.pr-error')||confirms!==1||values()[2]!=='2,010.00')throw Error('Invalid partial import');
+                    if(!document.querySelector('#peNotice.pr-error')||document.querySelector('#peDecision')||values()[2]!=='2,010.00')throw Error('Invalid partial import');
                     partial.A2.v='MQ-901';
                     partial.B2.v='Demo Two';
                     await send();
                     const mismatch=document.querySelector('#peNotice.pr-error')?.innerText;
-                    if(!mismatch?.includes('B2')||!mismatch.includes(ar?'موظف تجريبي':'Demo One')||confirms!==1||values()[2]!=='2,010.00')
+                    if(!mismatch?.includes('B2')||!mismatch.includes(ar?'موظف تجريبي':'Demo One')||document.querySelector('#peDecision')||values()[2]!=='2,010.00')
                         throw Error('Mismatched name changed the draft');
                     partial.A2.v='mq‑٩٠١';
                     partial.B2.v=ar?'DEMO  ONE':'مُوظف تجريبي';
-                    window.confirm=()=>{confirms++;return true;};
-                    await send();
+                    const acceptImport=send();
+                    await decide('accept',[month,custom]);
+                    await acceptImport;
                     const updatedGrid=document.querySelector('#peFields');
-                    if(confirms!==2||updatedGrid.rows[0].querySelector('[data-result=net_pay]').innerText!=='2,000.00'||
+                    if(document.querySelector('#peDecision')||updatedGrid.rows[0].querySelector('[data-result=net_pay]').innerText!=='2,000.00'||
                         updatedGrid.rows[1].querySelector('input').checked||updatedGrid.rows[1].querySelector('[data-key=days]').value!=='15')
                         throw Error('Partial import failed');
                     updatedGrid.rows[1].querySelector('input').click();
-                } finally {window.confirm=originalConfirm;}
+                }
                 document.querySelector('#peReview').click();
                 await Promise.resolve();
                 const rows=parse(updated);

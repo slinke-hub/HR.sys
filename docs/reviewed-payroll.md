@@ -19,6 +19,8 @@ Apply 20261216235500_payroll_only_people.sql after payroll drafts. Test with tes
 The bottom row totals days and each monetary column for the employees shown, including unchecked employees. Search narrows these totals. If draft rows are incomplete or invalid, the subtotal counts only valid rows and shows how many were included. The selected net amount above the table covers the release selection across searches.
 
 3. Editing selects an employee. Uncheck anyone who should stay in the draft for later. Search filters the list and does not clear selections. Use **Save draft** before leaving the page. Only saved changes persist. Reopen the month if another tab saved a newer version.
+
+**Delete draft** appears beside **Save draft** when the month has saved rows. Check the month and row count before confirming. Deletion clears your entire private draft for that month, including unchecked and filtered rows, and discards unsaved edits. The table returns to its starting values. Released payslips and payroll names remain intact. To discard only unsaved edits, choose **Back to register** and then **Discard changes**.
 4. **Review selected** saves the private draft and shows the batch. **Edit draft** returns to the table. Only confirm release once every selected slip is correct. Release locks the published rows, leaves other draft entries private and makes no bank payments.
 
 Apply 20261216233000_payroll_drafts.sql after the monthly register migration. Use tests/payroll-drafts.local.sql on a disposable fixture or tests/payroll-drafts.staging.sql on Security Staging. Run node tests/payroll-editor.test.cjs against the built web app.
