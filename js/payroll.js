@@ -67,6 +67,7 @@ const payroll = (() => {
     function reset() {
         session = null;
         $('pePeople')?.close();
+        $('peRounding')?.close();
         $('payrollSlip')?.remove();
         $('payrollWorkspace')?.remove();
         for (const id of ['payrollLogSalesModal','payrollLogAbsenceModal','payrollNewLoanModal']) {
@@ -435,6 +436,34 @@ const payroll = (() => {
         document.querySelectorAll('.pr-tabs button').forEach(b=>b.disabled=busy || !!s.draft || !!s.editor);
         $('prBody').inert = busy;
     }
+    async function confirmRounding(s,changes) {
+        const dialog=document.createElement('dialog');
+        dialog.id='peRounding';
+        dialog.setAttribute('aria-labelledby','peRoundingTitle');
+        dialog.setAttribute('aria-describedby','peRoundingHint');
+        const fields=new Map(sheet.columns.map(([key,en,ar])=>[key,L(en,ar)]));
+        dialog.innerHTML=`<form method="dialog">
+            <h3 id="peRoundingTitle">${L('Review rounded amounts','مراجعة المبالغ المقرّبة')}</h3>
+            <p id="peRoundingHint">${L('Excel stores more decimal places than it shows. Use the displayed amounts to recalculate payroll? Your workbook will stay unchanged.',
+              'يخزّن إكسل منازل عشرية أكثر مما يعرضه. هل تريد استخدام المبالغ المعروضة لإعادة حساب الرواتب؟ لن يتغيّر ملفك.')}</p>
+            <div class="pe-round-list" tabindex="0"><table>
+                <thead><tr><th>${L('Cell','الخلية')}</th><th>${L('Stored value','القيمة المخزنة')}</th><th>${L('Use (SAR)','المعتمد (ر.س)')}</th></tr></thead>
+                <tbody>${changes.map(({address,key,original,shown})=>`<tr>
+                    <th scope="row"><bdi>${safe(address)}</bdi> · ${safe(fields.get(key))}</th>
+                    <td><bdi dir="ltr">${safe(original)}</bdi></td><td><bdi dir="ltr">${safe(shown)}</bdi></td>
+                </tr>`).join('')}</tbody>
+            </table></div>
+            <div class="pr-tools"><button class="pr-btn" value="cancel" autofocus>${L('Cancel','إلغاء')}</button>
+            <button class="pr-btn pr-primary" value="accept">${L('Use displayed amounts','استخدام المبالغ المعروضة')}</button></div>
+        </form>`;
+        $('payrollWorkspace').append(dialog);
+        try {
+            const closed=new Promise(resolve=>dialog.onclose=resolve);
+            dialog.showModal();
+            await closed;
+            return valid(s,true)&&dialog.returnValue==='accept';
+        } finally {dialog.remove();}
+    }
     async function importExcel(s,file) {
         const feedback=(msg,error=false)=>{
             if(s.editor) {
@@ -458,6 +487,7 @@ const payroll = (() => {
             const bytes=await file.arrayBuffer();
             if(!valid(s,true))return;
             const imported=sheet.parse(bytes,editor.roster,s.month);
+            if(imported.rounding.length && !(await confirmRounding(s,imported.rounding)))return;
             if(!window.PayrollEditor.approveImport(editor,imported))return;
             const added=imported.added.length?await registerPeople(s,imported.added):[];
             if(!added||!valid(s,true))return;

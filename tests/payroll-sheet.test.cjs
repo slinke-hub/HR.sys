@@ -49,10 +49,11 @@ const {loadShell,root}=require('./web-shell-fixture.cjs');
                 const parse=(bytes,m=month)=>PayrollSheet.parse(bytes,people,m).rows;
                 const fresh=parse(bytes);
                 // Reproduce J27 with pasted amounts, including Arabic headings in the English UI.
-                const bonusBook=value=>{
+                const bonusBook=(value,overrides={})=>{
                     const cells=[PayrollSheet.headings(true),...Array.from({length:25},()=>[]),
                         ['MQ-901','Demo One','٣٠','3,000.00',null,'  ','','',null,value,'','',null,'-','']];
                     const wb=XLSX.utils.book_new(),ws=XLSX.utils.aoa_to_sheet(cells);
+                    Object.assign(ws,overrides);
                     XLSX.utils.book_append_sheet(wb,ws,'Payroll '+month);
                     return XLSX.write(wb,{type:'array',bookType:'xlsx'});
                 };
@@ -222,6 +223,37 @@ const {loadShell,root}=require('./web-shell-fixture.cjs');
                     for(let n=0;n<100;n++){if(fn())return;await new Promise(resolve=>setTimeout(resolve,10));}
                     throw Error('Missing payroll dialog or editor');
                 };
+                // Extra stored digits may be used only after checking the two-decimal display.
+                const moneyCell=(v,z='0.00')=>({t:'n',v,z});
+                const precise=bonusBook(0,{J27:moneyCell(123.4567890123),K27:moneyCell(12.344,'#,##0.00')});
+                const proposed=PayrollSheet.parse(precise,people,month);
+                if(proposed.rounding.map(x=>x.address+'='+x.shown).join('|')!=='J27=123.46|K27=12.34'||
+                    proposed.rows[0].net_pay!==3111.12)throw Error('Rounding should happen per cell before totals');
+                if(PayrollSheet.parse(bonusBook(0,{J27:moneyCell(12.34)}),people,month).rounding.length)
+                    throw Error('Unexpected review for exact money');
+                for(const [address,cell] of [
+                    ['C27',moneyCell(15.555)],['F27',moneyCell(1565.001)],['J27',moneyCell(-0.001)],
+                    ['J27',moneyCell(1.111,'General')],['J27',moneyCell(1.234,'0.000')],
+                    ['J27',moneyCell(0.555,'0.00%')],['J27',{...moneyCell(1.234),f:'1+0.234'}],
+                    ['J27',{t:'s',v:'12.345',z:'0.00'}]
+                ])expectedError(bonusBook(0,{[address]:cell}),people,address);
+                const sendPrecise=()=>payroll.upload({files:[new File([precise],'Rounding.xlsx')]});
+                for(const choice of ['cancel','accept']) {
+                    const pending=sendPrecise();
+                    await waitUntil(()=>document.querySelector('#peRounding[open]'));
+                    const dialog=document.querySelector('#peRounding');
+                    if(!['J27','K27','123.4567890123','123.46','12.34',PayrollSheet.headings(ar)[9]].every(v=>dialog.textContent.includes(v))||
+                        document.querySelector('#peFields')||creations||slips.length)throw Error('Amounts must be reviewed first');
+                    dialog.querySelector('button[value="'+choice+'"]').click();
+                    await pending;
+                    const row=document.querySelector('#peFields tr');
+                    if(choice==='cancel'?(row||creations||slips.length):
+                        (row?.querySelector('[data-result=net_pay]')?.innerText!=='3,111.12'||row.querySelector('[data-key=bonus]').value!=='123.46'))
+                        throw Error('Unexpected rounding review outcome');
+                }
+                window.confirm=()=>true;
+                try{document.querySelector('#peExit').click();await waitUntil(()=>document.querySelector('#prFeedback'));}
+                finally{window.confirm=confirmBefore;}
                 const sendNew=()=>payroll.upload({files:[new File([newFile],'Extra.xlsx')]});
                 let sending=sendNew();
                 await waitUntil(()=>document.querySelector('#pePeople[open]'));
