@@ -4,6 +4,43 @@ const path = require('node:path');
 const puppeteer = require('puppeteer');
 const {root,loadShell} = require('./web-shell-fixture.cjs');
 
+async function checkUnconfigured(page,choice){
+    await page.evaluate(async()=>{
+        window.originalSettings={fetchPayrollSettings:db.fetchPayrollSettings,updatePayrollSettings:db.updatePayrollSettings};
+        window.preference=null;
+        window.settingWrites=[];
+        db.fetchPayrollSettings=async()=>({is_overtime_enabled:preference,missing:preference===null});
+        db.updatePayrollSettings=async(values,missing)=>{
+            settingWrites.push([values.is_overtime_enabled,missing]);
+            preference=values.is_overtime_enabled;
+            return {success:true};
+        };
+        await payroll.tab('settings');
+    });
+    const save='#prBody [onclick="payroll.overtime()"]';
+    assert.equal(await page.$eval('#prOvertimeChoice',el=>el.value),'');
+    await page.click(save);
+    assert.deepEqual(await page.evaluate(()=>settingWrites),[]);
+    await page.select('#prOvertimeChoice',choice);
+    await page.click(save);
+    const checkbox='#prBody input[type=checkbox]';
+    await page.waitForSelector(checkbox,{timeout:3000});
+    assert.equal(await page.$eval(checkbox,el=>el.checked),choice==='yes');
+    assert.deepEqual(await page.evaluate(()=>settingWrites),[[choice==='yes',true]]);
+    await page.click(checkbox);
+    assert.deepEqual(await page.evaluate(()=>settingWrites.at(-1)),[choice!=='yes',false]);
+    await page.evaluate(async()=>{
+        db.fetchPayrollSettings=async()=>null;
+        await payroll.refresh();
+    });
+    assert.ok(await page.$('#prBody .pr-error'));
+    assert.equal(await page.$('#prOvertimeChoice'),null);
+    await page.evaluate(()=>{
+        Object.assign(db,originalSettings);
+        delete window.originalSettings;
+        return payroll.tab('dashboard');
+    });
+}
 async function setup(page,role='ADMIN',lang='en',width=1360,title='') {
     await page.setViewport({width,height:width<500?880:960});
     await page.evaluate(async(role,lang,title)=>{
@@ -131,6 +168,7 @@ async function capture(page,name){
         });
         assert.doesNotMatch(await body(),/Sami Ali/);
         assert.deepEqual(await page.evaluate(()=>reads.at(-1)),['2020-12']);
+        await checkUnconfigured(page,'no');
         for(const key of ['settings','eos','loans','attendance','commissions']){
             await page.evaluate(key=>payroll.tab(key),key);
             assert.doesNotMatch(await body(),/Unable to load/);
@@ -155,6 +193,7 @@ async function capture(page,name){
         await setup(page,'MANAGER','ar',390,'Finance Manager');
         assert.ok(await page.$('#payrollMonth'));
         await capture(page,'manager-ar');
+        await checkUnconfigured(page,'yes');
         await page.evaluate(async()=>{
             historyRows[0].employee_name='<img onerror="throw Error()" src="x">';
             historyRows[0].housing_allowance=null;
