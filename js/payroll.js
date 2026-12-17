@@ -67,6 +67,7 @@ const payroll = (() => {
     function reset() {
         session = null;
         $('pePeople')?.close();
+        $('peDecision')?.close();
         $('peDays')?.close();
         $('peRounding')?.close();
         $('payrollSlip')?.remove();
@@ -348,6 +349,27 @@ const payroll = (() => {
                   'تعذر تأكيد الأسماء الجديدة. راجع سجل الرواتب قبل المحاولة مجدداً.'));
         }
     }
+    async function confirmDecision(s,{title,details,accept,danger=false}) {
+        const dialog=document.createElement('dialog');
+        dialog.id='peDecision';
+        dialog.setAttribute('aria-labelledby','peDecisionTitle');
+        dialog.setAttribute('aria-describedby','peDecisionDetails');
+        dialog.innerHTML=`<form method="dialog">
+            <h3 id="peDecisionTitle">${safe(title)}</h3>
+            <div id="peDecisionDetails">${details.filter(Boolean).map(line=>`<p>${safe(line)}</p>`).join('')}</div>
+            <div class="pr-tools">
+                <button class="pr-btn" value="cancel" autofocus>${L('Cancel','إلغاء')}</button>
+                <button class="pr-btn ${danger?'pe-danger':'pr-primary'}" value="accept">${safe(accept)}</button>
+            </div>
+        </form>`;
+        $('payrollWorkspace').append(dialog);
+        try {
+            const closed=new Promise(resolve=>dialog.onclose=resolve);
+            dialog.showModal();
+            await closed;
+            return valid(s,true)&&dialog.returnValue==='accept';
+        } finally {dialog.remove();}
+    }
     function showEditor(s) {
         const editor=s.editor;
         s.draft=null;
@@ -368,13 +390,51 @@ const payroll = (() => {
                     if(valid(s,true))ui.message(e instanceof RangeError?e.message:L('Unable to add name.','تعذرت إضافة الاسم.'),true);
                 } finally {if(valid(s,true))lock(s,false);}
             },
-            exit:()=>{
-                if(!valid(s,true)||s.busy)return;
-                if(editor.dirty&&!window.confirm(L('Discard unsaved edits? Your last saved draft will remain.',
-                    'هل تريد تجاهل التغييرات غير المحفوظة؟ ستبقى آخر مسودة محفوظة.')))return;
+            exit:async()=>{
+                if(!valid(s,true)||s.busy||s.editor!==editor)return;
+                if(editor.dirty) {
+                    lock(s,true);
+                    try {
+                        if(!await confirmDecision(s,{
+                            title:L('Discard unsaved changes?','تجاهل التغييرات غير المحفوظة؟'),
+                            details:[L(`You will lose unsaved edits for ${s.month}. Any saved draft will remain.`,
+                                `ستفقد التغييرات غير المحفوظة لشهر ${s.month}. ستبقى أي مسودة محفوظة.`)],
+                            accept:L('Discard changes','تجاهل التغييرات'),danger:true
+                        }))return;
+                    } finally {if(valid(s,true))lock(s,false);}
+                }
                 s.editor=null;
                 lock(s,false);
                 refresh();
+            },
+            deleteDraft:async()=>{
+                if(!valid(s,true)||s.busy||s.editor!==editor||!editor.revision||!editor.savedCount)return;
+                lock(s,true);
+                try {
+                    if(!await confirmDecision(s,{
+                        title:L(`Delete your draft for ${s.month}?`,`حذف مسودتك لشهر ${s.month}؟`),
+                        details:[
+                            L(`This permanently removes all ${editor.savedCount} saved rows, including hidden and unchecked rows.`,
+                                `سيتم حذف جميع الصفوف المحفوظة (${editor.savedCount}) نهائياً، بما فيها الصفوف المخفية وغير المحددة.`),
+                            editor.dirty&&L('You will also lose unsaved edits.','ستفقد أيضاً التغييرات غير المحفوظة.'),
+                            L('Released payslips and payroll names will stay unchanged.','لن تتغيّر قسائم الرواتب الصادرة أو الأسماء المسجّلة.')
+                        ],
+                        accept:L('Delete draft','حذف المسودة'),danger:true
+                    }))return;
+                    // Keep the new revision even with no rows so stale tabs cannot overwrite a later save.
+                    const saved=await db.payrollDraft(s.month,'save',editor.revision,[]);
+                    if(!valid(s,true))return;
+                    if(!saved?.revision)throw Error();
+                    s.editor=window.PayrollEditor.create(editor.roster,{revision:saved.revision,items:[]},s.month);
+                    showEditor(s).message(L('Draft deleted. The table now shows the starting values.',
+                        'تم حذف المسودة. يعرض الجدول الآن القيم الأولية.'));
+                } catch(e) {
+                    if(valid(s,true))ui.message(e.message==='DRAFT_CHANGED'?
+                        L('The draft changed in another tab. Reopen this month to review it before deleting.',
+                          'تغيّرت المسودة في تبويب آخر. أعد فتح الشهر لمراجعتها قبل الحذف.'):
+                        L('Deletion could not be confirmed. Reopen this month to check the saved draft.',
+                          'تعذّر تأكيد الحذف. أعد فتح الشهر للتحقق من المسودة المحفوظة.'),true);
+                } finally {if(valid(s,true))lock(s,false);}
             },
             save:async review=>{
                 if(!valid(s,true)||s.busy||s.editor!==editor)return;
@@ -383,10 +443,12 @@ const payroll = (() => {
                 lock(s,true);
                 ui.message();
                 try {
-                    const saved=await db.payrollDraft(s.month,'save',editor.revision,window.PayrollEditor.items(editor));
+                    const items=window.PayrollEditor.items(editor);
+                    const saved=await db.payrollDraft(s.month,'save',editor.revision,items);
                     if(!valid(s,true))return;
                     if(!saved?.revision)throw Error();
                     editor.revision=saved.revision;
+                    editor.savedCount=items.length;
                     editor.dirty=false;
                     ui.updateStatus();
                     if(review) {
@@ -531,7 +593,8 @@ const payroll = (() => {
                 imported=sheet.parse(bytes,editor.roster,s.month,corrections);
             }
             if(imported.rounding.length && !(await confirmRounding(s,imported.rounding)))return;
-            if(!window.PayrollEditor.approveImport(editor,imported))return;
+            const review=window.PayrollEditor.importReview(editor,imported);
+            if(review&&!await confirmDecision(s,review))return;
             const added=imported.added.length?await registerPeople(s,imported.added):[];
             if(!added||!valid(s,true))return;
             const merged=window.PayrollEditor.merge(editor,imported,added);

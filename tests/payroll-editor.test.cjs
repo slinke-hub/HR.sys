@@ -57,6 +57,49 @@ const {loadShell,root}=require('./web-shell-fixture.cjs');
             assert.ok(await page.$eval('[data-key="previous_loan"]',n=>n.readOnly));
             const total=key=>page.$eval('[data-total="'+key+'"]',el=>el.innerText);
             assert.equal(await total('net_pay'),'30,250.01');
+            const hiddenDelete=()=>page.$eval('#peDelete',n=>n.hidden);
+            const deletePrompt=async()=>{
+                await page.click('#peDelete');
+                await page.waitForSelector('#peDecision[open]',{timeout:3000});
+                assert.ok(await page.$eval('#peDecision',d=>d.innerText.includes(document.querySelector('#payrollMonth').value)&&
+                    d.scrollWidth<=d.clientWidth+1&&document.activeElement.value==='cancel'));
+            };
+            const closePrompt=async choice=>{
+                if(choice==='escape')await page.keyboard.press('Escape');
+                else await page.click('#peDecision [value='+choice+']');
+                await page.waitForSelector('#peDecision',{hidden:true,timeout:3000});
+            };
+            assert.ok(await hiddenDelete());
+            await edit('bonus','100');
+            await edit('bonus','120',1);
+            await page.click('#peSave');
+            assert.equal(await hiddenDelete(),false);
+            const previous=await page.evaluate(()=>saved.revision);
+            await edit('bonus','200');
+            await page.type('#peSearch','901');
+            await page.setViewport({width:320,height:650});
+            for(const choice of ['escape','cancel','accept']){
+                await deletePrompt();
+                assert.ok(await page.$eval('#peDecisionDetails',(d,ar)=>d.innerText.includes('2')&&
+                    d.innerText.includes(ar?'غير المحفوظة':'unsaved'),ar));
+                await closePrompt(choice);
+                if(choice!=='accept'){
+                    assert.equal(await page.evaluate(()=>saved.revision),previous);
+                    assert.equal(await read('net_pay'),'3,200.00');
+                }
+            }
+            assert.ok(await hiddenDelete());
+            assert.deepEqual(await page.evaluate(()=>saved.items),[]);
+            assert.notEqual(await page.evaluate(()=>saved.revision),previous);
+            assert.equal(await total('net_pay'),'30,250.01');
+            assert.equal(await page.$eval('#peSearch',n=>n.value),'');
+            await page.click('#peExit');
+            await page.waitForSelector('#prFind');
+            await page.click('[onclick="payroll.editPayroll()"]');
+            await page.waitForSelector('#peFields');
+            assert.ok(await hiddenDelete());
+            assert.equal(await total('net_pay'),'30,250.01');
+            await page.setViewport({width:1480,height:890});
             await edit('days',ar?'١٥':'15');
             assert.equal(await read('actual_salary'),'1,500.00');
             await edit('base_salary','6000');
@@ -146,7 +189,16 @@ const {loadShell,root}=require('./web-shell-fixture.cjs');
             await page.evaluate(async()=>{await payroll.editPayroll();window.saved.revision='newer';});
             await page.click('#peSave');
             assert.ok(await page.$eval('#peNotice',n=>n.classList.contains('pr-error')));
+            const newer=await page.evaluate(()=>structuredClone(saved));
+            await deletePrompt();
+            await closePrompt('accept');
+            assert.ok(await page.$eval('#peNotice',n=>n.classList.contains('pr-error')));
+            assert.deepEqual(await page.evaluate(()=>saved),newer);
+            assert.deepEqual(await page.evaluate(()=>slips.map(r=>r.net_pay)),[2100]);
+            await deletePrompt();
             await page.evaluate(()=>clearSessionViewState());
+            assert.equal(await page.$('#peDecision'),null);
+            assert.deepEqual(await page.evaluate(()=>saved),newer);
             assert.equal(await page.$('#peFields'),null);
         }
         assert.deepEqual(errors,[]);
