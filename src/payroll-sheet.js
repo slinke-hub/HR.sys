@@ -97,15 +97,17 @@ window.PayrollSheet = (() => {
     }
     const totalLabel=ar=>ar?'الإجمالي':'Total';
     const totalFormula=(col,last)=>'SUM('+col+'2:'+col+last+')';
-    // Only ignore the generated footer. Employee rows still go through the normal checks.
+    // A totals row may sum only money columns. Require exact formulas for every amount.
     function hasTotals(sheet,n) {
-        if(n<3 || ![totalLabel(true),totalLabel(false)].includes(sheet['A'+n]?.v))return false;
+        const label=sheet['A'+n];
+        if(n<3 || label?.f!=null || label?.F || ![totalLabel(true),totalLabel(false)].includes(label?.v))return false;
         if(['B','N','O'].some(col=>{
             const cell=sheet[col+n];
             return cell?.f!=null || cell?.F || (cell?.v!=null && cell.v!=='');
         }))return false;
         return [...'CDEFGHIJKLM'].every(col=>{
             const cell=sheet[col+n];
+            if(col==='C'&&!cell?.F&&cell?.f==null&&(cell?.v==null||cell.v===''))return true;
             const formula=cell?.f?.toUpperCase();
             return !cell?.F && (formula===totalFormula(col,n-1) || (n===3&&formula==='SUM('+col+'2)'));
         });
@@ -134,12 +136,16 @@ window.PayrollSheet = (() => {
             .match(/\p{L}+|\d+/gu)||[];
         const months=['january','february','march','april','may','june','july','august','september','october','november','december'];
         const arabic=['يناير','فبراير','مارس','أبريل','مايو','يونيو','يوليو','أغسطس','سبتمبر','أكتوبر','نوفمبر','ديسمبر'];
+        const namedMonth=token=>1+months.findIndex((m,j)=>
+            m===token||m.slice(0,3)===token||(m==='september'&&token==='sept')||arabic[j].replace('أ','ا')===token.replace('أ','ا'));
+        if(tokens.length===1&&namedMonth(tokens[0])&&namedMonth(tokens[0])!==Number(month.slice(5)))
+            throw new RangeError(text(`Worksheet “${name}” does not match ${month}. Choose the correct month.`,
+                `الورقة «${name}» لا تطابق الشهر ${month}. اختر الشهر الصحيح.`));
         for(const [i,year] of tokens.entries()) {
             if(!/^\d{4}$/.test(year))continue;
             for(const token of [tokens[i-1],tokens[i+1]]) {
                 if(!token)continue;
-                const number=/^\d{1,2}$/.test(token)?Number(token):1+months.findIndex((m,j)=>
-                    m===token||m.slice(0,3)===token||(m==='september'&&token==='sept')||arabic[j].replace('أ','ا')===token.replace('أ','ا'));
+                const number=/^\d{1,2}$/.test(token)?Number(token):namedMonth(token);
                 if(!number||number>12)continue;
                 const period=year+'-'+String(number).padStart(2,'0');
                 if(period!==month)throw new RangeError(text(
@@ -220,37 +226,63 @@ window.PayrollSheet = (() => {
         rounding.push({address,key,original:String(value),shown});
         return Number(shown);
     }
+    // Read only workbook metadata for the picker. Never combine worksheets.
+    function worksheets(buffer) {
+        const book=XLSX.read(buffer,{type:'array',sheets:[]});
+        const tabs=book.SheetNames.map((name,index)=>({name,index})).filter(t=>!book.Workbook?.Sheets?.[t.index]?.Hidden);
+        if(!tabs.length)throw new RangeError(text('No visible worksheets.','لا توجد أوراق عمل ظاهرة.'));
+        return tabs;
+    }
     // Calculated cells are discarded. Workbook formulas are never evaluated or saved.
-    function parse(buffer,inputs,month,corrections) {
-        const book=XLSX.read(buffer,{type:'array',cellFormula:true,cellDates:true,cellNF:true,sheetStubs:true});
-        const tab=book.SheetNames[0];
+    function parse(buffer,inputs,month,corrections,index) {
+        const book=XLSX.read(buffer,{type:'array',sheets:index??0,cellFormula:true,cellDates:true,cellNF:true,sheetStubs:true});
+        if(index===undefined&&book.SheetNames.length===1)index=0;
+        if(!Number.isInteger(index)||!book.SheetNames[index]||book.Workbook?.Sheets?.[index]?.Hidden)
+            throw new RangeError(text('Select a visible payroll worksheet.','اختر ورقة رواتب ظاهرة.'));
+        const tab=book.SheetNames[index];
         const sheet=book.Sheets[tab];
-        if(book.SheetNames.length!==1 || !sheet?.['!ref']) throw Error();
         const confirmTab=worksheetToConfirm(tab,month);
-        const range=XLSX.utils.decode_range(sheet['!ref']);
-        if(range.s.r || range.s.c || range.e.r>1001 || range.e.c!==14 || !range.e.r) throw Error();
-        const footer=hasTotals(sheet,range.e.r+1);
-        if(!footer && range.e.r>1000)throw Error();
+        if(!sheet?.['!ref'])throw new RangeError(text('The selected worksheet is empty.','ورقة العمل المحددة فارغة.'));
+        // Formatting alone can extend Excel's used range thousands of rows past the payroll.
+        let last=0;
+        for(const [addr,cell] of Object.entries(sheet)) {
+            if(addr.startsWith('!')||(!cell.F&&cell.f==null&&cell.t!=='e'&&(cell.v==null||cell.v==='')))continue;
+            if(!/^[A-O][1-9]\d*$/.test(addr))throw new RangeError(text('Unexpected data outside columns A–O at ',
+                'توجد بيانات خارج الأعمدة A–O في الخلية ')+addr);
+            last=Math.max(last,Number(addr.slice(1)));
+        }
+        const footer=hasTotals(sheet,last);
+        if(last-(footer?1:0)>1001)throw new RangeError(text('Use up to 1,000 payroll rows.','الحد الأقصى ١٠٠٠ صف للرواتب.'));
+        if(last<2)throw new RangeError(text('No payroll rows below the headings.','لا توجد صفوف رواتب تحت العناوين.'));
         for (const [addr,cell] of Object.entries(sheet)) {
             if(addr.startsWith('!')) continue;
-            if(footer && Number(addr.slice(1))===range.e.r+1)continue;
+            if(footer && Number(addr.slice(1))===last)continue;
             if(/^[EIM]\d+$/.test(addr)&&Number(addr.slice(1))>=2) continue;
             if(cell.F || cell.t==='e' || cell.f!=null) throw new RangeError(
                 text('Use a plain value in cell ','أدخل قيمة مباشرة في الخلية ')+addr);
         }
-        const [header,...rows]=XLSX.utils.sheet_to_json(sheet,{header:1,raw:true,defval:null,blankrows:true});
+        const [header,...rows]=XLSX.utils.sheet_to_json(sheet,{range:'A1:O'+last,header:1,raw:true,defval:null,blankrows:true});
         if(footer)rows.pop();
         const clean=v=>String(v??'').trim().replace(/[\u064B-\u065F]/g,'').replace(/[إأآ]/g,'ا').replace(/\s+/g,' ');
         const ar=clean(header[0])===columns[0][2];
         const labels=headings(ar);
         const aliases=ar?{6:['السلف الجديدة'],9:['المكافآت','المكافئات'],14:['ملاحظات']}:{14:['Notes']};
-        if(labels.some((label,i)=>![label,...aliases[i]||[]].some(title=>clean(title)===clean(header[i])))) throw Error();
+        const bad=labels.findIndex((label,i)=>![label,...aliases[i]||[]].some(title=>clean(title)===clean(header[i])));
+        if(bad>=0)throw new RangeError(XLSX.utils.encode_col(bad)+'1 · '+text(
+            `Expected “${labels[bad]}”. Use the 15 payroll columns in template order.`,
+            `العنوان المطلوب «${labels[bad]}». استخدم أعمدة الرواتب الخمسة عشر بترتيب النموذج.`));
         const added=[],inferred=[];
         const matchEmployee=employeeMatcher(inputs,month,added,inferred);
-        const parsed=[],rounding=[],invalidDays=[];
+        const parsed=[],rounding=[],invalidDays=[],placeholders=[];
         rows.forEach((values,i)=>{
             if(values.every((v,j)=>[4,8,12].includes(j)||v==null||v==='')) return;
             const fail=msg=>{throw new RangeError(text('Row ','الصف ')+(i+2)+' · '+msg);};
+            // A number alone contains no payroll input. Report it before applying any import.
+            if(/^MQ-\d+$/.test(employeeNumber(values[0]))&&values.slice(1).every(v=>v==null||v==='')&&
+                !['E','I','M'].some(col=>sheet[col+(i+2)]?.f!=null||sheet[col+(i+2)]?.F)) {
+                placeholders.push('A'+(i+2)+' · '+employeeNumber(values[0]));
+                return;
+            }
             const emp=matchEmployee(values,i+2,fail);
             const dayCell='C'+(i+2);
             values[2]=normalizeDays(values[2])??normalizeDays(corrections?.get(dayCell));
@@ -274,8 +306,8 @@ window.PayrollSheet = (() => {
             error.invalidDays=invalidDays;
             throw error;
         }
-        if(!parsed.length) throw Error();
-        return {rows:parsed,confirmTab,added,inferred,rounding};
+        if(!parsed.length)throw new RangeError(text('No employee rows with payroll data.','لا توجد صفوف موظفين بها بيانات رواتب.'));
+        return {rows:parsed,confirmTab,added,inferred,rounding,placeholders};
     }
     function workbook(rows,month,ar,template) {
         const data=[headings(ar)];
@@ -397,5 +429,5 @@ window.PayrollSheet = (() => {
         document.body.append(link);
         try {link.click();} finally {link.remove();setTimeout(()=>URL.revokeObjectURL(link.href),60000);}
     }
-    return {columns,methods,direct,headings,display,order,parse,normalizeDays,instructions,workbook,download};
+    return {columns,methods,direct,headings,display,order,worksheets,parse,normalizeDays,instructions,workbook,download};
 })();

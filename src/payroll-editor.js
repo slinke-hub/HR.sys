@@ -66,10 +66,12 @@ window.PayrollEditor = (() => {
         if(matches.length+returning+imported.added.length!==byId.size) throw Error();
         const overlaps=matches.filter(r=>r.touched).length;
         const other=selected(state).some(r=>!byId.has(r.emp.employee_id));
-        if(imported.confirmTab||returning||overlaps||other||imported.inferred.length) {
+        if(imported.confirmTab||imported.placeholders?.length||returning||overlaps||other||imported.inferred.length) {
             const prompt=t(`Import ${byId.size} rows into ${state.month}?`,`استيراد ${byId.size} صف إلى شهر ${state.month}؟`);
             return {title:prompt,details:[
                 imported.confirmTab?t(`Check that the worksheet “${imported.confirmTab}” belongs to this month.`,`تأكد من أن الورقة «${imported.confirmTab}» تخص هذا الشهر.`):'',
+                imported.placeholders?.length?t('These cells contain only an employee number. Their rows will be skipped. ',
+                    'تحتوي هذه الخلايا على رقم الموظف فقط. سيتم تخطي صفوفها. ')+imported.placeholders.join('، '):'',
                 returning?t(`This adds back ${returning} deleted rows using the Excel values.`,
                     `سيُعاد إدراج الصفوف المحذوفة (${returning}) بقيم ملف إكسل.`):'',
                 imported.inferred.length?t('Filled missing names or numbers from unique matches. Review these rows before release.',
