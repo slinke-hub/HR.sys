@@ -45,6 +45,7 @@ window.inbox = (() => {
     const sections=()=>({
         tasks:['list-checks',L('Tasks','المهام')], requests:['file-check',L('Requests','الطلبات')],
         documents:['files',L('Documents','المستندات')], payroll:['receipt',L('Payroll','الرواتب')],
+        expenses:['wallet',L('Expenses','المصروفات')],
         time:['clock',L('Attendance','الحضور')], performance:['target',L('Performance','الأداء')],
         projects:['folder',L('Projects','المشاريع')], crm:['briefcase-business',L('CRM','العملاء')],
         ats_beta:['users',L('Recruitment','التوظيف')],approvals:['check-check',L('Approvals','الاعتمادات')],
@@ -78,11 +79,8 @@ window.inbox = (() => {
         if (!routes.has(view)) view='';
         return {view,task,project,todo,request};
     }
-    function section(view) {
-        const key=({expenses:'requests',leave:'requests','project-command-center':'projects',
-            appraisals_beta:'performance',lms_beta:'performance',clients:'crm'})[view]||view;
-        return sections()[key]||sections().other;
-    }
+    const aliases={leave:'requests','project-command-center':'projects',
+        appraisals_beta:'performance',lms_beta:'performance',clients:'crm'};
     // This bundled Lucide release scans the document. Scope replacements to new
     // placeholders so a refresh never detaches the bell during its click event.
     function icons(root) {
@@ -94,47 +92,83 @@ window.inbox = (() => {
     }
     const button=(action,icon,text,extra='')=>`<button type="button" class="in-action" data-in-action="${action}" ${extra}>
         <i data-lucide="${icon}" aria-hidden="true"></i>${text}</button>`;
-    function retainFocus(root,html) {
-        if (rendered.get(root)===html) return;
+    function retainFocus(root,html,searchChanged=false) {
+        if (!searchChanged && rendered.get(root)===html) return;
         rendered.set(root,html);
         const current=document.activeElement;
-        const anchor=root.contains(current)?current.closest('[data-in-action]'):null;
+        const anchor=root.contains(current)?current.closest('[data-in-action],summary'):null;
+        const group=anchor?.closest('[data-in-group]')?.dataset.inGroup;
+        const previous=new Map([...root.querySelectorAll('[data-in-group]')].map(el=>[el.dataset.inGroup,el.open]));
         const ref=anchor?.closest('[data-note]')?.dataset.note;
         const scroll=root.scrollTop;
         root.innerHTML=html;
+        if (!searchChanged) {
+            for (const el of root.querySelectorAll('[data-in-group]')) {
+                if (previous.has(el.dataset.inGroup)) el.open=previous.get(el.dataset.inGroup);
+            }
+        }
         icons(root);
         if (anchor) {
-            const next=[...root.querySelectorAll('[data-in-action]')].find(b=>b.dataset.inAction===anchor.dataset.inAction &&
+            const next=anchor.dataset.inAction && [...root.querySelectorAll('[data-in-action]')].find(b=>b.dataset.inAction===anchor.dataset.inAction &&
                 b.closest('[data-note]')?.dataset.note===ref);
-            (next||root.querySelector('button')||root).focus({preventScroll:true});
+            const summary=group && root.querySelector(`[data-in-group="${group}"] > summary`);
+            (next||summary||root.querySelector('summary,button')||root).focus({preventScroll:true});
         }
         root.scrollTop=scroll;
     }
     function rows(s,compact) {
         const records=compact?s.rows.slice(0,6):s.filter==='unread'?(s.unread||s.rows.filter(n=>!n.is_read)):s.rows;
         const key=compact?'':directorySearchKey(s.query);
-        const items=records.filter(n=>!key||directorySearchKey([localizeNotificationMessage(n.message),n.message,
-            section(target(n).view)[1],n.metadata?.actor_name,n.metadata?.comment_text].join(' ')).includes(key));
+        // Keep the server's newest-first order both between sections and inside each section.
+        const labels=sections(), groups=new Map();
+        for (const n of records) {
+            const {view}=target(n);
+            const section=aliases[view]||view;
+            const id=Object.hasOwn(labels,section)?section:'other';
+            const message=localizeNotificationMessage(n.message);
+            if (key&&!directorySearchKey([message,n.message,labels[id][1],n.metadata?.actor_name,
+                n.metadata?.comment_text].join(' ')).includes(key)) continue;
+            if (!groups.has(id)) groups.set(id,{latest:message,unread:0,items:[]});
+            const group=groups.get(id);
+            if (!n.is_read) group.unread++;
+            group.items.push({n,view});
+        }
         const empty=key?L('No matching notifications','لا توجد إشعارات مطابقة'):
             !compact&&s.filter==='unread'?L('You’re all caught up','قرأت جميع الإشعارات'):L('No notifications yet','لا توجد إشعارات بعد');
         const failure=s.failed?`<div class="in-empty" role="alert">${L('Could not refresh notifications.','تعذر تحديث الإشعارات.')}
             ${button('refresh','rotate-cw',L('Try again','إعادة المحاولة'))}</div>`:'';
-        if (!items.length) return failure||`<div class="in-empty">${s.ready?empty:L('Loading…','جارٍ التحميل…')}</div>`;
+        if (!groups.size) return failure||`<div class="in-empty">${s.ready?empty:L('Loading…','جارٍ التحميل…')}</div>`;
         const lang=L('en-GB','ar-SA-u-ca-gregory');
         const dateFormat=new Intl.DateTimeFormat(lang,{timeZone:'Asia/Riyadh',day:'numeric',month:'short',year:'numeric'});
         const timeFormat=new Intl.DateTimeFormat(lang,{timeZone:'Asia/Riyadh',hour:'2-digit',minute:'2-digit'});
         const today=dateFormat.format(new Date());
-        let lastDay='';
-        const body=items.map(n=>{
-            const date=new Date(n.created_at);
-            const valid=Number.isFinite(date.getTime());
-            const day=valid?dateFormat.format(date):'';
-            const title=day===today?L('Today','اليوم'):day;
-            const header=!compact&&lastDay!==day?`<h2>${title}</h2>`:'';
-            lastDay=day;
-            const stamp=valid?(compact&&day!==today?title:timeFormat.format(date)):'';
-            const dest=target(n);
-            return header+renderInboxRow(n,compact,section(dest.view),stamp,dest.view);
+        const body=[...groups].map(([id,{latest,unread,items}])=>{
+            const [icon,label]=labels[id];
+            let lastDay='';
+            const content=items.map(({n,view})=>{
+                const date=new Date(n.created_at);
+                const valid=Number.isFinite(date.getTime());
+                const day=valid?dateFormat.format(date):'';
+                const title=day===today?L('Today','اليوم'):day;
+                const header=!compact&&day&&lastDay!==day?`<h2>${title}</h2>`:'';
+                lastDay=day;
+                const stamp=valid?(compact&&day!==today?title:timeFormat.format(date)):'';
+                return header+renderInboxRow(n,compact,labels[id],stamp,view);
+            }).join('');
+            return `<details class="in-group" data-in-group="${id}"${key?' open':''}>
+                <summary>
+                    <span class="in-group-icon"><i data-lucide="${icon}" aria-hidden="true"></i></span>
+                    <span class="in-group-copy">
+                        <span class="in-group-line"><strong>${label}</strong>
+                            <span class="in-group-total">${items.length}</span>
+                            ${unread?`<span class="in-dot">${L(unread+' unread','غير المقروءة · '+unread)}</span>`:''}
+                        </span>
+                        <span class="in-group-latest" dir="auto">${escapeHTML(latest||label)}</span>
+                    </span>
+                    <i data-lucide="chevron-down" aria-hidden="true"></i>
+                </summary>
+                ${content}
+            </details>`;
         }).join('');
         return failure+body+(!compact&&records.length===100?`<p class="in-empty">${L('Showing results from the latest 100 notifications.','تظهر النتائج من أحدث ١٠٠ إشعار.')}</p>`:'');
     }
@@ -143,7 +177,7 @@ window.inbox = (() => {
     function draw(s) {
         if (!active(s)) return;
         if (expanded()) {
-            retainFocus(preview(),`<div class="in-preview-head"><strong>${title()}</strong>
+            retainFocus(preview(),`<div class="in-preview-head"><strong>${title()}${s.rows.length>=6?L(' · Latest 6',' · آخر ٦'):''}</strong>
                 ${button('center','arrow-up-right',L('View all','عرض الكل'))}</div>${rows(s,true)}`);
             window.positionNotificationsDropdown();
         }
@@ -238,7 +272,7 @@ window.inbox = (() => {
     document.addEventListener('input',e=>{
         if (e.target.id!=='inSearch'||!state||!active(state)) return;
         state.query=e.target.value;
-        retainFocus($('inList'),rows(state,false));
+        retainFocus($('inList'),rows(state,false),true);
     });
     document.addEventListener('click',async e=>{
         const el=e.target.closest('#notificationCenter [data-in-action],#notificationsDropdown [data-in-action]');
@@ -263,5 +297,13 @@ window.inbox = (() => {
             case 'center': window.toggleNotifications(false); await window.renderView('notifications'); break;
         }
     });
-    return {reset,sync,render,refresh,mark,allowed,target,show(){const s=sync();if(s) draw(s);}};
+    function show() {
+        const s=sync();
+        if (!s) return;
+        draw(s);
+        // Start a new visit collapsed, but preserve the user's choices during polling.
+        preview().querySelectorAll('.in-group[open]').forEach(group=>{group.open=false;});
+        preview().scrollTop=0;
+    }
+    return {reset,sync,render,refresh,mark,allowed,target,show};
 })();

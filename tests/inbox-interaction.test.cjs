@@ -73,7 +73,7 @@ async function setup(page,lang,width){
         const center=async()=>{await page.click('[data-in-action="center"]');await page.waitForSelector('#inSearch');};
         const clickRow=(id,action)=>page.click(`#inList [data-note="${id}"] [data-in-action="${action}"]`);
         const count=()=>page.$eval('.notification-badge',b=>b.textContent);
-        const fits=async()=>assert.deepEqual(await page.$$eval('.topbar,.in-row,.in-head,.in-controls,.sidebar-nav>.nav-item,#notificationCenter,#notificationsDropdown,#myRequests',
+        const fits=async()=>assert.deepEqual(await page.$$eval('.topbar,.in-row,.in-group>summary,.in-head,.in-controls,.sidebar-nav>.nav-item,#notificationCenter,#notificationsDropdown,#myRequests',
             els=>els.filter(e=>e.clientWidth&&(e.scrollWidth>e.clientWidth+1||e.getBoundingClientRect().left< -1||e.getBoundingClientRect().right>innerWidth+1))
                 .map(e=>[e.id,e.className,e.clientWidth,e.scrollWidth])),[]);
         assert.equal(await count(),'3');
@@ -83,23 +83,64 @@ async function setup(page,lang,width){
         await page.waitForSelector('#appNavigationDrawerOverlay',{hidden:true});
         await page.click(bell);
         await page.waitForSelector('#notificationsDropdown .in-row');
+        const summary=(id,root='#inList')=>root+' [data-in-group="'+id+'"] > summary';
+        const previewTasks=summary('tasks','#notificationsDropdown');
+        const groupIds=root=>page.$$eval(root+' [data-in-group]',els=>els.map(e=>e.dataset.inGroup));
+        const openGroup=selector=>page.$eval(selector,e=>e.parentElement.open);
+        assert.deepEqual(await groupIds('#notificationsDropdown'),['requests','tasks','documents','payroll','other']);
+        assert.equal(await openGroup(previewTasks),false);
+        assert.equal(await page.$eval(previewTasks+' .in-group-total',el=>el.textContent),'2');
+        assert.equal(await page.$eval(previewTasks+' .in-dot',el=>el.textContent),'1 unread');
+        assert.match(await page.$eval(previewTasks+' .in-group-latest',el=>el.textContent),/Training plan/);
         await capture('01-preview');
+        await page.focus(previewTasks);
+        await page.keyboard.press('Enter');
+        assert.equal(await openGroup(previewTasks),true);
+        assert.deepEqual(await page.$$eval('#notificationsDropdown details[open] [data-note]',es=>es.map(e=>e.dataset.note)),['2','5']);
+        await page.evaluate(async()=>{
+            records[1].message='Updated <img src=x> task';
+            await pollNotifications({playSound:false});
+        });
+        assert.equal(await openGroup(previewTasks),true);
+        assert.equal(await page.$eval(previewTasks,el=>el===document.activeElement),true);
+        assert.equal(await page.$(previewTasks+' img'),null);
+        await page.keyboard.press('Space');
+        assert.equal(await openGroup(previewTasks),false);
+        await page.click(previewTasks);
+        await page.evaluate(async()=>{
+            records[1].message='New comment on Training plan';
+            await pollNotifications({playSound:false});
+        });
+        assert.equal(await openGroup(previewTasks),true);
+        assert.deepEqual((await calls()).read,[]);
+        assert.equal(await count(),'3');
         assert.equal((await calls()).bulk,0);
         await page.keyboard.press('Escape');
         assert.equal(await page.evaluate(()=>document.activeElement.id),'headerNotificationsButton');
         await page.click(bell);
+        assert.equal(await openGroup(previewTasks),false);
         await center();
+        assert.equal((await page.$$('#inList details[open]')).length,0);
+        assert.equal((await groupIds('#inList')).length,5);
         await capture('02-center');
         await fits();
         assert.equal(await page.$$eval('#inList .in-new',els=>els.length),3);
         assert.equal(await page.$('#inList [data-note="4"] [data-in-action="open"]'),null);
         await page.type('#inSearch','Sara');
+        assert.equal(await openGroup(summary('tasks')),true);
         assert.equal((await page.$$('#inList .in-row')).length,1);
         await page.$eval('#inSearch',el=>{el.value='';el.dispatchEvent(new Event('input',{bubbles:true}));});
+        assert.equal(await openGroup(summary('tasks')),false);
+        await page.click(summary('tasks'));
+        await capture('06-expanded');
         await clickRow('2','read');
         assert.equal(await count(),'2');
+        assert.equal(await openGroup(summary('tasks')),true);
+        assert.equal(await page.$(summary('tasks')+' .in-dot'),null);
         await page.click('[data-filter="unread"]');
         assert.equal((await page.$$('#inList .in-row')).length,2);
+        assert.deepEqual(await groupIds('#inList'),['requests','payroll']);
+        await page.click(summary('requests'));
         await clickRow('1','open');
         await page.waitForSelector('#request-row-req1.request-row-highlight');
         await capture('03-request');
@@ -115,6 +156,8 @@ async function setup(page,lang,width){
         await capture('05-center-ar');
         await fits();
         await page.setViewport({width:320,height:650});
+        assert.equal(await page.$eval(summary('tasks')+' strong',el=>el.textContent),'المهام');
+        await page.click(summary('requests'));
         await fits();
         await page.evaluate(()=>{db.markNotificationRead=async()=>({success:false});});
         await clickRow('1','read');
@@ -149,6 +192,25 @@ async function setup(page,lang,width){
             if (logCalls.list!==start+1) throw Error('Duplicate reads');
         });
         assert.equal(await count(),'99+');
+        await page.evaluate(async()=>{
+            const note=records[0];
+            records=[
+                {...note,id:'other-account',user_id:'other',message:'Hidden'},
+                {...note,id:'expense',action_url:'/?view=expenses',event_type:'expense_sent'},
+                {...note,id:'lead',action_url:'/?view=crm'},
+                {...note,id:'client',action_url:'/?view=clients'},
+                {...note,id:'project',action_url:'/?view=projects'},
+                {...note,id:'command',action_url:'/?view=project-command-center'},
+                ...records
+            ];
+            await renderView('notifications');
+        });
+        assert.deepEqual((await groupIds('#inList')).slice(0,3),['expenses','crm','projects']);
+        assert.equal(await page.$('#inList [data-note="other-account"]'),null);
+        for (const id of ['crm','projects']) {
+            assert.equal(await page.$eval(summary(id)+' .in-group-total',el=>el.textContent),'2');
+            assert.equal(await page.$eval(summary(id)+' .in-dot',el=>el.textContent),'2 unread');
+        }
         await page.evaluate(async()=>{db.fetchNotifications=async()=>null;await renderView('notifications');});
         await page.waitForSelector('#notificationCenter [role=alert]');
         await page.evaluate(async()=>{
