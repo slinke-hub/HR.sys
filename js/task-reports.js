@@ -1,0 +1,290 @@
+// The report uses the signed-in client's task SELECT policies. Card summaries
+// from list_accessible_tasks_secure are deliberately not an export source.
+window.taskReports = (() => {
+    const text = (en, ar) => currentLang === 'ar' ? ar : en;
+    const fields = ['created_at', 'due_date', 'completed_at'];
+    const reportRole = role => isAdminRole(role) || ['MANAGER', 'SUPERVISOR'].includes(normalizeAccessValue(role));
+    const grants = (page, permissions) => permissions.some(p => p.allowed_pages?.includes(page)) &&
+        !permissions.some(p => p.disabled_pages?.includes(page));
+
+    function scope(profile, role, userPermissions, rolePermissions) {
+        if (!profile?.id || profile.id !== currentUser?.id || profile.is_active !== true ||
+            isMq20Profile(profile) || !reportRole(role)) return {};
+        if (isAdminRole(role)) return { tasks: true, archived_tasks: true };
+        const permissions = [userPermissions, ...rolePermissions.filter(p =>
+            normalizeAccessValue(p.role) === normalizeAccessValue(role) ||
+            (profile.department_id && p.role === 'DEPT_' + profile.department_id))].filter(Boolean);
+        if (permissions.some(p => p.disabled_features?.includes('reports') ||
+            p.disabled_pages?.includes('task_reports'))) return {};
+        return { tasks: grants('tasks', permissions), archived_tasks: grants('archived_tasks', permissions) };
+    }
+
+    function sessionScope() {
+        return scope(currentUserProfile, currentUserRole, {
+            allowed_pages: window.appUserPermissions, disabled_pages: window.appUserDisabledPages,
+            disabled_features: window.appUserDisabledFeatures
+        }, window.appRolePermissionsCache || []);
+    }
+
+    function allowed() {
+        const access = sessionScope();
+        return !!(access.tasks || access.archived_tasks);
+    }
+
+    async function checkedScope(client, id) {
+        const result = await db.getCurrentUserProfile();
+        if (!acceptsSessionProfile(result, id)) return {};
+        const profile = result.profile;
+        const role = isExecutiveAdminProfile(profile) ? 'ADMIN' : profile.role;
+        if (isAdminRole(role)) return scope(profile, role);
+        if (!reportRole(role)) return {};
+        const columns = 'allowed_pages,disabled_pages,disabled_features';
+        const [user, roles] = await Promise.all([
+            client.from('user_permissions').select(columns).eq('user_id', id).maybeSingle(),
+            client.from('role_permissions').select('role,' + columns)
+        ]);
+        if (user.error || roles.error || !Array.isArray(roles.data)) throw Error('Permissions unavailable');
+        return scope(profile, role, user.data, roles.data);
+    }
+
+    function shift(day, offset) {
+        const d = new Date(day + 'T00:00:00Z');
+        d.setUTCDate(d.getUTCDate() + offset);
+        return d.toISOString().slice(0, 10);
+    }
+
+    const dayOf = timestamp => timestamp ? getRiyadhDateISO(new Date(timestamp)) : '';
+    const done = status => ['completed', 'approved', 'done'].includes(status);
+    const canceled = status => ['canceled', 'cancelled'].includes(status);
+    const label = (value, kind) => {
+        const raw = String(value || '').trim();
+        if (!raw) return '—';
+        if (currentLang === 'ar') return taskDetailValue(raw, kind);
+        const words = raw.toLowerCase().replaceAll('_', ' ');
+        return words === 'todo' ? 'To do' : words[0].toUpperCase() + words.slice(1);
+    };
+
+    async function readRows(client, filter, valid) {
+        const { field, from, to, active, archive } = filter;
+        if (!fields.includes(field) || !(active || archive)) throw Error('Invalid selection');
+        const tasks = [];
+        // Dates on tasks are calendar days. Timestamp filters use Riyadh
+        // midnight and an exclusive upper bound so fractional seconds count.
+        const suffix = field === 'due_date' ? '' : 'T00:00:00+03:00';
+        const columns = 'id,title,title_i18n,assignee_id,assignee_ids,created_by,supervisor_id,status,priority,created_at,due_date,completed_at,archived_at';
+        let total;
+        do {
+            let query = client.from('tasks').select(columns, { count: 'exact' })
+                .gte(field, from + suffix).lt(field, shift(to, 1) + suffix);
+            if (!archive) query = query.is('archived_at', null);
+            if (!active) query = query.not('archived_at', 'is', null);
+            const { data, error, count } = await query.order(field, { ascending: false }).order('id')
+                .range(tasks.length, tasks.length + 499);
+            if (!valid()) return;
+            if (error || !Array.isArray(data) || !Number.isSafeInteger(count) ||
+                (total !== undefined && total !== count) || (!data.length && tasks.length < count))
+                throw Error('Incomplete task report');
+            total = count;
+            tasks.push(...data);
+        } while (tasks.length < total);
+        if (tasks.length !== total || new Set(tasks.map(t => t.id)).size !== total)
+            throw Error('Task list changed');
+
+        const assigned = t => [...new Set([t.assignee_id, ...(t.assignee_ids || [])].filter(Boolean))];
+        const ids = [...new Set(tasks.flatMap(t => [...assigned(t), t.created_by, t.supervisor_id]).filter(Boolean))];
+        const names = new Map();
+        for (let i = 0; i < ids.length; i += 80) {
+            const { data, error } = await client.from('profiles').select('id,full_name,display_name_ar').in('id', ids.slice(i, i + 80));
+            if (!valid()) return;
+            if (error || !Array.isArray(data)) throw Error('Names unavailable');
+            for (const p of data) names.set(p.id, text(p.full_name, p.display_name_ar) || p.full_name || p.display_name_ar);
+        }
+        const name = id => id ? names.get(id) || text('Name unavailable', 'الاسم غير متاح') : '—';
+        const today = getRiyadhDateISO();
+        return tasks.map(t => {
+            const status = String(t.status || 'todo').toLowerCase();
+            const due = t.due_date?.slice(0, 10) || '';
+            const group = done(status) ? 'done' : canceled(status) ? 'canceled' :
+                due && due < today ? 'overdue' : 'open';
+            return {
+                group, cells: [
+                    getLocalizedTaskTitle(t) || '—',
+                    assigned(t).map(name).join(text(', ', '، ')) || text('Unassigned', 'غير معينة'),
+                    label(status, 'status'), label(t.priority, 'priority'),
+                    dayOf(t.created_at), due, done(status) ? dayOf(t.completed_at) : '',
+                    name(t.created_by), name(t.supervisor_id), dayOf(t.archived_at)
+                ]
+            };
+        }).filter(row => field !== 'completed_at' || row.group === 'done');
+    }
+
+    function download(headers, rows, filter, summary) {
+        const X = window.XLSX;
+        const book = X.utils.book_new();
+        book.Workbook = { Views: [{ RTL: currentLang === 'ar' }] };
+        const table = X.utils.aoa_to_sheet([headers, ...rows.map(row => row.cells)]);
+        table['!cols'] = [48, 36, 22, 16, 17, 17, 17, 28, 28, 17].map(wch => ({ wch }));
+        table['!autofilter'] = { ref: table['!ref'] };
+        // Keep dates sortable without letting the device timezone shift the day.
+        for (let r = 2; r <= rows.length + 1; r++) {
+            for (const col of ['E', 'F', 'G', 'J']) {
+                const cell = table[col + r];
+                if (cell?.v) Object.assign(cell, { t: 'n', v: Date.parse(cell.v + 'T00:00:00Z') / 86400000 + 25569, z: 'yyyy-mm-dd' });
+            }
+        }
+        X.utils.book_append_sheet(book, table, text('Tasks', 'المهام'));
+        const info = X.utils.aoa_to_sheet(summary);
+        info['!cols'] = [{ wch: 28 }, { wch: 38 }];
+        X.utils.book_append_sheet(book, info, text('Summary', 'الملخص'));
+        X.writeFile(book, 'SYS-HR-Tasks-' + filter.field + '-' + filter.from + '_' + filter.to + '.xlsx');
+    }
+
+    function mount(root) {
+        if (!root || !allowed()) return;
+        const epoch = viewSessionEpoch, id = currentUser.id, access = sessionScope();
+        const current = () => root.isConnected && currentView === 'task_reports' &&
+            epoch === viewSessionEpoch && currentUser?.id === id && allowed();
+        const headers = [text('Task', 'المهمة'), text('Assigned to', 'المكلفون'), text('Status', 'الحالة'),
+            text('Priority', 'الأولوية'), text('Created', 'تاريخ الإنشاء'), text('Due date', 'تاريخ الاستحقاق'),
+            text('Completed on', 'تاريخ الإنجاز'), text('Created by', 'المنشئ'), text('Supervisor', 'المشرف'),
+            text('Archived on', 'تاريخ الأرشفة')];
+        const groups = { all: text('All tasks', 'جميع المهام'), open: text('Open', 'مفتوحة'),
+            overdue: text('Overdue (open)', 'المتأخرة من المفتوحة'), done: text('Completed', 'مكتملة'), canceled: text('Canceled', 'ملغاة') };
+        const today = getRiyadhDateISO();
+        root.innerHTML = `
+            <header class="tr-head"><div><h1>${text('Task Reports', 'تقارير المهام')}</h1>
+            <p>${text('Only tasks you can open are included. Dates use Riyadh time.', 'يشمل التقرير المهام التي يمكنك فتحها فقط. التواريخ بتوقيت الرياض.')}</p></div>
+            <button type="button" class="btn btn-primary" id="trExport" disabled><i data-lucide="download"></i>${text('Download Excel', 'تنزيل Excel')}</button></header>
+            <form class="card tr-controls" novalidate>
+                <div class="tr-fields">
+                <label>${text('Date basis', 'التصفية حسب')}<select class="form-control" name="basis">
+                    ${fields.map((f, i) => '<option value="' + f + '">' + headers[4+i] + '</option>').join('')}
+                </select></label>
+                <label>${text('From', 'من')}<input class="form-control" type="date" name="from" required value="${shift(today, -29)}"></label>
+                <label>${text('To', 'إلى')}<input class="form-control" type="date" name="to" required value="${today}"></label>
+                <button class="btn btn-secondary" type="submit"><i data-lucide="refresh-cw"></i>${text('Update report', 'تحديث التقرير')}</button>
+                </div>
+                <div class="tr-options">
+                    <button type="button" data-period="7">${text('Last 7 days', 'آخر ٧ أيام')}</button>
+                    <button type="button" data-period="30">${text('Last 30 days', 'آخر ٣٠ يومًا')}</button>
+                    <button type="button" data-period="month">${text('This month', 'هذا الشهر')}</button>
+                    ${access.archived_tasks && access.tasks ? '<label><input type="checkbox" name="archive" checked> ' + text('Include archived tasks', 'تضمين المهام المؤرشفة') + '</label>' : ''}
+                    ${!access.tasks ? text('Archived tasks only', 'المهام المؤرشفة فقط') : ''}
+                </div>
+            </form>
+            <div role="status" id="trNotice"></div>
+            <section class="card tr-results" hidden>
+                <div class="tr-totals"></div>
+                <div class="tr-scroll" tabindex="0" role="region" aria-label="${text('Report preview', 'معاينة التقرير')}">
+                    <table><thead><tr>${headers.map(h => '<th scope="col">' + h + '</th>').join('')}</tr></thead><tbody></tbody></table>
+                </div>
+                <footer><span></span>
+                    <button class="btn btn-secondary" type="button" id="trPrev">${text('Previous', 'السابق')}</button>
+                    <button class="btn btn-secondary" type="button" id="trNext">${text('Next', 'التالي')}</button>
+                </footer>
+            </section>`;
+        const el = selector => root.querySelector(selector);
+        const form = el('form'), controls = form.elements, notice = el('#trNotice'), save = el('#trExport');
+        const results = el('.tr-results'), size = 20;
+        let revision = 0, rows = [], page = 0, busy = false;
+        const selection = () => ({
+            field: controls.basis.value, from: controls.from.value, to: controls.to.value,
+            active: !!access.tasks, archive: !!access.archived_tasks && (!access.tasks || controls.archive.checked)
+        });
+        const totals = () => Object.keys(groups).map(key => [groups[key], rows.filter(row =>
+            key === 'all' || row.group === key || (key === 'open' && row.group === 'overdue')).length]);
+
+        function draw() {
+            results.hidden = !rows.length;
+            save.disabled = busy || !rows.length;
+            if (!rows.length) return;
+            el('.tr-totals').innerHTML = totals().map(([title, n]) => '<div><span>' + title + '</span><strong>' + n + '</strong></div>').join('');
+            const first = page * size;
+            el('tbody').innerHTML = rows.slice(first, first + size).map(({ group, cells }) =>
+                '<tr class="tr-' + group + '">' + cells.map((value, index) => {
+                    const content = escapeHTML(String(value || '—'));
+                    return '<td>' + (index === 2 ? '<span>' + content + '</span>' : content) + '</td>';
+                }).join('') + '</tr>').join('');
+            el('footer span').textContent = (first + 1) + '–' + Math.min(first + size, rows.length) + ' / ' + rows.length;
+            el('#trPrev').disabled = !page;
+            el('#trNext').disabled = first + size >= rows.length;
+        }
+
+        function clear() {
+            revision++;
+            rows = [];
+            page = 0;
+            busy = false;
+            results.hidden = true;
+            el('tbody').replaceChildren();
+            el('.tr-totals').replaceChildren();
+            save.disabled = true;
+            notice.textContent = '';
+        }
+
+        async function load(exporting = false) {
+            if (!current() || busy || (exporting && !rows.length)) return;
+            const filter = selection();
+            if (!exporting) clear();
+            if (![filter.from, filter.to].every(day => /^\d{4}-\d{2}-\d{2}$/.test(day)) ||
+                filter.from > filter.to || filter.to === '9999-12-31') {
+                notice.textContent = text('Choose both dates. The end date must be on or after the start date.', 'حدد التاريخين. يجب ألا يسبق تاريخ النهاية تاريخ البداية.');
+                return;
+            }
+            const token = ++revision;
+            const valid = () => token === revision && current();
+            busy = save.disabled = true;
+            notice.textContent = exporting ? text('Checking access and updating totals…', 'جارٍ التحقق من الصلاحيات وتحديث الأعداد…') :
+                text('Loading tasks…', 'جارٍ تحميل المهام…');
+            try {
+                const client = window.supabaseClient;
+                const fresh = await checkedScope(client, id);
+                if (!valid()) return;
+                if ((filter.active && !fresh.tasks) || (filter.archive && !fresh.archived_tasks)) {
+                    clear();
+                    notice.textContent = text('Your access changed. Reopen Task Reports.', 'تغيرت صلاحياتك. أعد فتح تقارير المهام.');
+                    return;
+                }
+                const updated = await readRows(client, filter, valid);
+                if (!valid()) return;
+                const changed = exporting && JSON.stringify(rows) !== JSON.stringify(updated);
+                rows = updated;
+                page = 0;
+                busy = false;
+                draw();
+                notice.textContent = !rows.length ? text('No tasks match these dates.', 'لا توجد مهام ضمن هذه الفترة.') :
+                    changed ? text('The task list changed. Review the updated report before downloading.', 'تغيرت المهام. راجع التقرير المحدث قبل التنزيل.') : '';
+                if (exporting && !changed && rows.length) {
+                    download(headers, rows, filter, [
+                        [text('Date basis', 'التصفية حسب'), headers[4 + fields.indexOf(filter.field)]],
+                        [text('From', 'من'), filter.from], [text('To', 'إلى'), filter.to],
+                        [text('Time zone', 'المنطقة الزمنية'), 'Asia/Riyadh'],
+                        [text('Archived tasks', 'المهام المؤرشفة'), !filter.active ? text('Only', 'فقط') : filter.archive ? text('Included', 'مشمولة') : text('Excluded', 'مستبعدة')],
+                        ...totals()
+                    ]);
+                }
+            } catch {
+                if (!valid()) return;
+                clear();
+                notice.textContent = text('Could not prepare the report. Use Update report to try again.', 'تعذر إعداد التقرير. اضغط على تحديث التقرير للمحاولة مجددًا.');
+            }
+        }
+
+        form.oninput = clear;
+        form.onchange = () => load();
+        form.onsubmit = e => { e.preventDefault(); load(); };
+        for (const button of form.querySelectorAll('[data-period]')) button.onclick = () => {
+            const now = getRiyadhDateISO(), period = button.dataset.period;
+            controls.from.value = period === 'month' ? now.slice(0, 8) + '01' : shift(now, 1 - Number(period));
+            controls.to.value = now;
+            clear();
+            load();
+        };
+        el('#trPrev').onclick = () => { page--; draw(); };
+        el('#trNext').onclick = () => { page++; draw(); };
+        save.onclick = () => load(true);
+        load();
+    }
+
+    return { allowed, mount };
+})();

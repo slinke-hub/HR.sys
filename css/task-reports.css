@@ -1,0 +1,84 @@
+#taskReports {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 18px;
+    min-width: 0;
+    color: var(--text-primary);
+    container-type: inline-size;
+}
+#taskReports [hidden], #trNotice:empty { display: none !important; }
+#taskReports :is(.tr-head, .tr-options, footer) {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 12px;
+}
+#taskReports .tr-head { justify-content: space-between; }
+#taskReports h1 { margin: 0; font-size: var(--font-size-title); }
+#taskReports p { margin: 5px 0 0; font-size: .9rem; color: var(--text-secondary); }
+#taskReports .card { margin: 0; min-width: 0; }
+#taskReports .tr-controls { padding: 20px; }
+#taskReports .tr-fields {
+    display: grid;
+    grid-template-columns: 1.2fr 1fr 1fr auto;
+    align-items: end;
+    gap: 14px;
+}
+#taskReports .tr-fields label {
+    display: grid;
+    gap: 6px;
+    min-width: 0;
+    color: var(--text-secondary);
+    font-size: .85rem;
+    font-weight: 600;
+}
+#taskReports .tr-fields :is(input,select,button) { min-width: 0; width: 100%; height: 44px; box-sizing: border-box; }
+#taskReports input[type=date] { direction: ltr; padding-inline: 10px; }
+#taskReports .tr-options { margin-top: 16px; gap: 8px; font-size: .85rem; }
+#taskReports .tr-options button {
+    border: 1px solid var(--border-default);
+    color: var(--text-secondary);
+    background: var(--bg-subtle);
+    padding: 7px 12px;
+    border-radius: 20px;
+    font: inherit;
+    cursor: pointer;
+}
+#taskReports .tr-options button:hover { background: var(--hover-surface); border-color: var(--focus-ring); }
+#taskReports .tr-options label { display: flex; align-items: center; gap: 8px; margin-inline-start: auto; cursor: pointer; }
+#taskReports input[type=checkbox] { width: 17px; height: 17px; margin: 0; }
+#taskReports button:disabled { opacity: .52; cursor: not-allowed; }
+#trNotice { padding: 14px; border-radius: 12px; background: var(--bg-subtle); color: var(--text-secondary); }
+#taskReports .tr-results { display: block; overflow: hidden; padding: 0; }
+#taskReports .tr-totals { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 14px; padding: 20px; }
+#taskReports .tr-totals div { display: grid; gap: 3px; padding-inline-start: 14px; border-inline-start: 3px solid var(--border-default); }
+#taskReports .tr-totals div:first-child { border-color: var(--brand-accent); }
+#taskReports .tr-totals div:nth-child(3) { border-color: var(--warning); }
+#taskReports .tr-totals div:nth-child(4) { border-color: var(--success); }
+#taskReports .tr-totals span { font-size: .83rem; color: var(--text-secondary); }
+#taskReports strong { font-size: 1.4rem; font-variant-numeric: tabular-nums; }
+#taskReports .tr-scroll { overflow: auto; max-height: 54vh; }
+#taskReports table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: .86rem; }
+#taskReports :is(th,td) { padding: 13px 16px; text-align: start; vertical-align: middle; white-space: nowrap; border-bottom: 1px solid var(--border-subtle); }
+#taskReports th { position: sticky; top: 0; background: var(--bg-subtle); z-index: 1; }
+#taskReports td:is(:first-child,:nth-child(2)) { min-width: 160px; max-width: 320px; white-space: normal; overflow-wrap: anywhere; }
+#taskReports td:first-child { font-weight: 600; min-width: 214px; }
+#taskReports td span { border-radius: 10px; padding: 4px 9px; font-weight: 600; font-size: .78rem; color: var(--info); background: var(--info-soft); }
+#taskReports .tr-done td span { color: var(--success); background: var(--success-soft); }
+#taskReports .tr-overdue td span { color: var(--warning); background: var(--warning-soft); }
+#taskReports .tr-canceled td span { color: var(--text-secondary); background: var(--bg-subtle); }
+#taskReports footer { padding: 12px 18px; font-size: .85rem; }
+#taskReports footer span { margin-inline-end: auto; direction: ltr; }
+@container (max-width: 800px) {
+    #taskReports .tr-fields { grid-template-columns: repeat(2,minmax(0,1fr)); }
+    #taskReports .tr-totals { grid-template-columns: repeat(3,minmax(0,1fr)); }
+    #taskReports .tr-options label { width: 100%; margin-top: 6px; }
+}
+@container (max-width: 500px) {
+    #taskReports .tr-fields { grid-template-columns: minmax(0,1fr); }
+    #taskReports .tr-controls, #taskReports .tr-totals { padding: 14px; }
+    #taskReports .tr-totals { grid-template-columns: repeat(2, minmax(0,1fr)); }
+    #taskReports footer { padding: 10px; gap: 6px; }
+    #taskReports footer button { padding-inline: 10px; }
+    #trExport { width: 100%; }
+}

@@ -1622,7 +1622,7 @@ window.openMobileNavigation = async function (opener = null, focusSearch = false
     const searchLabel = localized('Search pages', 'البحث في الصفحات');
     const shortcut = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘ K' : 'Ctrl K';
     const groups = [
-        { key: 'workspace', label: localized('Workspace', 'مساحة العمل'), views: new Set(['dashboard', 'my-day', 'tasks', 'projects', 'notifications', 'archived_tasks']) },
+        { key: 'workspace', label: localized('Workspace', 'مساحة العمل'), views: new Set(['dashboard', 'my-day', 'tasks', 'projects', 'notifications', 'archived_tasks', 'task_reports']) },
         { key: 'people-hr', label: localized('People & HR', 'الأفراد والموارد البشرية'), views: new Set(['time', 'requests', 'departments', 'leave', 'leave_calculator']) },
         { key: 'business', label: localized('Business', 'الأعمال'), views: new Set(['employees', 'clients', 'crm', 'documents', 'approvals', 'schedule', 'whatsapp_inbox', 'ats_beta', 'lms_beta', 'appraisals_beta', 'surveys_beta', 'shifts_beta', 'expenses_beta', 'payroll', 'performance', 'custody_handover', 'archived']) },
         { key: 'administration', label: localized('Administration', 'الإدارة'), views: new Set(['admin', 'admin_page_access', 'users', 'translations', 'templates', 'integrations', 'hr_suite_beta']) },
@@ -3095,6 +3095,7 @@ function canCurrentUserUseFeature(featureId) {
     return !((permission?.disabled_features || []).includes(featureId));
 }
 function hasExplicitPageGrant(viewId) {
+    if (viewId === 'task_reports') return window.taskReports?.allowed() === true;
     if (window.ExpensesV2 && (viewId === 'expenses' || viewId === 'expenses_beta')) {
         return !!currentUser?.id && expensePageUserId === currentUser.id;
     }
@@ -13949,7 +13950,7 @@ window.switchTransTab = function (tabId, btn) {
 };
 window.viewHTMLCache = window.viewHTMLCache || {};
 
-const uncachedRequestViews = new Set(['leave','leave_calculator','requests','approvals','archived','archived_tasks']);
+const uncachedRequestViews = new Set(['leave','leave_calculator','requests','approvals','archived','archived_tasks','task_reports']);
 const performanceViews = new Set(['performance','appraisals_beta','lms_beta']);
 window.renderView = async function (viewId, isBack = false) {
     document.getElementById('updatesDialog')?.close();
@@ -14121,6 +14122,7 @@ window.renderView = async function (viewId, isBack = false) {
                 }
                 break;
             case 'archived_tasks': content = await renderArchivedTasks(); break;
+            case 'task_reports': content = '<section id="taskReports"></section>'; break;
             case 'departments': content = await renderDepartments(); break;
             case 'translations': content = await renderTranslationsPage(); break;
             case 'templates': content = await renderTemplates(); break;
@@ -14171,6 +14173,7 @@ window.renderView = async function (viewId, isBack = false) {
         viewContainer.innerHTML = content;
         applyFeatureAccessControls(viewContainer);
         translateArabicInterface(viewContainer);
+        if (viewId === 'task_reports') window.taskReports.mount(viewContainer.querySelector('#taskReports'));
         if (viewId === 'expenses_beta') window.ExpensesV2?.mount(viewContainer.querySelector('#expenseInvoices'), window.supabaseClient, currentLang, currentUser.id);
         if (viewId === 'time') attendanceLog.apply('restore');
         if (viewId === 'leave') leavePlanner.draw();
@@ -19502,6 +19505,7 @@ async function initApp() {
         if (restoreEpoch !== viewSessionEpoch) return;
 
         const restorableViews = new Set([
+            'task_reports',
             'dashboard', 'time', 'leave', 'requests', 'archived',
             'payroll', 'expenses', 'analytics', 'admin', 'users', 'employees',
             'archived_contracts', 'messages', 'notifications', 'performance',
