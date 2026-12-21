@@ -149,67 +149,170 @@ window.taskReports = (() => {
             text('Completed on', 'تاريخ الإنجاز'), text('Created by', 'المنشئ'), text('Supervisor', 'المشرف'),
             text('Archived on', 'تاريخ الأرشفة')];
         const groups = { all: text('All tasks', 'جميع المهام'), open: text('Open', 'مفتوحة'),
-            overdue: text('Overdue (open)', 'المتأخرة من المفتوحة'), done: text('Completed', 'مكتملة'), canceled: text('Canceled', 'ملغاة') };
+            overdue: text('Overdue', 'متأخرة'), done: text('Completed', 'مكتملة'), canceled: text('Canceled', 'ملغاة') };
+        const icons = { open: 'clock', overdue: 'alert-circle', done: 'check-circle', canceled: 'x-circle' };
         const today = getRiyadhDateISO();
+        const refresh = text('Update report', 'تحديث التقرير');
+        const searchLabel = text('Search tasks or people', 'ابحث عن مهمة أو شخص');
+        const resetLabel = text('Clear filters', 'مسح الفلاتر');
+        const dateBasis = text('Date basis', 'التصفية حسب');
         root.innerHTML = `
-            <header class="tr-head"><div><h1>${text('Task Reports', 'تقارير المهام')}</h1>
-            <p>${text('Only tasks you can open are included. Dates use Riyadh time.', 'يشمل التقرير المهام التي يمكنك فتحها فقط. التواريخ بتوقيت الرياض.')}</p></div>
-            <button type="button" class="btn btn-primary" id="trExport" disabled><i data-lucide="download"></i>${text('Download Excel', 'تنزيل Excel')}</button></header>
-            <form class="card tr-controls" novalidate>
-                <div class="tr-fields">
-                <label>${text('Date basis', 'التصفية حسب')}<select class="form-control" name="basis">
-                    ${fields.map((f, i) => '<option value="' + f + '">' + headers[4+i] + '</option>').join('')}
-                </select></label>
-                <label>${text('From', 'من')}<input class="form-control" type="date" name="from" required value="${shift(today, -29)}"></label>
-                <label>${text('To', 'إلى')}<input class="form-control" type="date" name="to" required value="${today}"></label>
-                <button class="btn btn-secondary" type="submit"><i data-lucide="refresh-cw"></i>${text('Update report', 'تحديث التقرير')}</button>
-                </div>
+            <header class="tr-head">
+                <div><h1>${text('Task Reports', 'تقارير المهام')}</h1>
+                <p>${text('Tasks you can open · Riyadh time', 'المهام التي يمكنك فتحها · توقيت الرياض')}</p></div>
+                <button type="button" class="btn btn-primary" id="trExport" disabled>
+                    <i data-lucide="download"></i><bdi>${text('Download Excel', 'تنزيل Excel')}</bdi><span hidden></span>
+                </button>
+            </header>
+            <form class="tr-panel tr-controls" novalidate>
                 <div class="tr-options">
-                    <button type="button" data-period="7">${text('Last 7 days', 'آخر ٧ أيام')}</button>
-                    <button type="button" data-period="30">${text('Last 30 days', 'آخر ٣٠ يومًا')}</button>
-                    <button type="button" data-period="month">${text('This month', 'هذا الشهر')}</button>
-                    ${access.archived_tasks && access.tasks ? '<label><input type="checkbox" name="archive" checked> ' + text('Include archived tasks', 'تضمين المهام المؤرشفة') + '</label>' : ''}
-                    ${!access.tasks ? text('Archived tasks only', 'المهام المؤرشفة فقط') : ''}
+                    <div class="tr-periods">
+                        <button type="button" data-period="7">${text('Last 7 days', 'آخر ٧ أيام')}</button>
+                        <button type="button" data-period="30">${text('Last 30 days', 'آخر ٣٠ يومًا')}</button>
+                        <button type="button" data-period="month">${text('This month', 'هذا الشهر')}</button>
+                    </div>
+                    <button id="trDates" aria-controls="trFields trArchive" aria-expanded="false" type="button">
+                        <i data-lucide="sliders-horizontal"></i><span></span><i data-lucide="chevron-down"></i>
+                    </button>
+                    <div id="trArchive">
+                        ${access.archived_tasks && access.tasks ? '<label><input type="checkbox" name="archive" checked> ' + text('Include archived tasks', 'تضمين المهام المؤرشفة') + '</label>' : ''}
+                        ${!access.tasks ? text('Archived tasks only', 'المهام المؤرشفة فقط') : ''}
+                    </div>
+                </div>
+                <div class="tr-fields" id="trFields">
+                    <label>${dateBasis}<select name="basis">
+                        ${fields.map((f, i) => '<option value="' + f + '">' + headers[4+i] + '</option>').join('')}
+                    </select></label>
+                    <label>${text('From', 'من')}<input type="date" name="from" required value="${shift(today, -29)}"></label>
+                    <label>${text('To', 'إلى')}<input type="date" name="to" required value="${today}"></label>
+                    <button class="btn btn-secondary" type="submit" title="${refresh}" aria-label="${refresh}"><i data-lucide="refresh-cw"></i><span>${refresh}</span></button>
                 </div>
             </form>
             <div role="status" id="trNotice"></div>
-            <section class="card tr-results" hidden>
-                <div class="tr-totals"></div>
-                <div class="tr-scroll" tabindex="0" role="region" aria-label="${text('Report preview', 'معاينة التقرير')}">
-                    <table><thead><tr>${headers.map(h => '<th scope="col">' + h + '</th>').join('')}</tr></thead><tbody></tbody></table>
+            <section class="tr-results" hidden>
+                <div class="tr-totals" role="group" aria-label="${text('Filter by status', 'تصفية حسب الحالة')}">
+                    ${Object.entries(groups).map(([key, name]) => `
+                        <button type="button" class="tr-${key}" data-group="${key}" aria-pressed="false">
+                            ${key === 'all' ? '<span class="tr-ring" aria-hidden="true"></span>' : '<i data-lucide="' + icons[key] + '"></i>'}
+                            <span>${name}</span><strong></strong>
+                            ${key === 'all' ? '<small></small>' : ''}
+                        </button>`).join('')}
                 </div>
-                <footer><span></span>
-                    <button class="btn btn-secondary" type="button" id="trPrev">${text('Previous', 'السابق')}</button>
-                    <button class="btn btn-secondary" type="button" id="trNext">${text('Next', 'التالي')}</button>
-                </footer>
+                <div class="tr-panel">
+                    <div class="tr-toolbar">
+                        <label class="tr-search"><i data-lucide="search"></i><input type="search" id="trQuery" maxlength="150" placeholder="${searchLabel}" aria-label="${searchLabel}" autocomplete="off"></label>
+                        <span role="status" id="trCount"></span>
+                        <button type="button" id="trReset" hidden>${resetLabel}</button>
+                    </div>
+                    <div class="tr-scroll">
+                        <table aria-label="${text('Report preview', 'معاينة التقرير')}"><thead><tr>
+                            <th scope="col">${headers[0]}</th><th scope="col">${headers[1]}</th>
+                            <th scope="col">${headers[2]}</th><th scope="col" id="trDateHeading"></th>
+                        </tr></thead><tbody></tbody></table>
+                    </div>
+                    <p id="trEmpty" hidden>${text('No matching tasks. Clear filters or try another search.', 'لا توجد مهام مطابقة. امسح الفلاتر أو غيّر البحث.')}</p>
+                    <footer hidden><span></span>
+                        <button class="btn btn-secondary" type="button" id="trPrev">${text('Previous', 'السابق')}</button>
+                        <button class="btn btn-secondary" type="button" id="trNext">${text('Next', 'التالي')}</button>
+                    </footer>
+                </div>
             </section>`;
         const el = selector => root.querySelector(selector);
         const form = el('form'), controls = form.elements, notice = el('#trNotice'), save = el('#trExport');
         const results = el('.tr-results'), size = 20;
-        let revision = 0, rows = [], page = 0, busy = false;
+        const search = el('#trQuery'), badges = root.querySelectorAll('[data-group]');
+        let revision = 0, rows = [], page = 0, busy = false, status = 'all';
         const selection = () => ({
             field: controls.basis.value, from: controls.from.value, to: controls.to.value,
             active: !!access.tasks, archive: !!access.archived_tasks && (!access.tasks || controls.archive.checked)
         });
-        const totals = () => Object.keys(groups).map(key => [groups[key], rows.filter(row =>
-            key === 'all' || row.group === key || (key === 'open' && row.group === 'overdue')).length]);
+        const matches = (row, key) => key === 'all' || row.group === key || (key === 'open' && row.group === 'overdue');
+        const totals = list => Object.keys(groups).map(key => [
+            key === 'overdue' ? text('Overdue (open)', 'المتأخرة من المفتوحة') : groups[key],
+            list.filter(row => matches(row, key)).length
+        ]);
+        const searched = () => {
+            const term = search.value.trim().toLowerCase();
+            return !term ? rows : rows.filter(({ cells }) =>
+                [0, 1, 7, 8].some(i => cells[i].toLowerCase().includes(term)));
+        };
+
+        function preview({group, cells}, dateIndex) {
+            const value = i => escapeHTML(String(cells[i] || '—'));
+            const metadata = [4, 5, 6, 7, 8, 9].filter(i => i !== dateIndex);
+            return `<tr class="tr-${group}">
+                <td><button type="button" class="tr-expand" aria-expanded="false">
+                    <bdi>${value(0)}</bdi></button>
+                    <small>${headers[3]} · ${value(3)}${cells[9] ? ' · ' + text('Archived', 'مؤرشفة') : ''}</small>
+                </td>
+                <td><small>${headers[1]}</small><bdi>${value(1)}</bdi></td>
+                <td><span class="tr-badge">${value(2)}</span></td>
+                <td><small>${headers[dateIndex]}</small><bdi>${value(dateIndex)}</bdi></td>
+            </tr><tr class="tr-detail" hidden><td colspan="4"><dl>
+                ${metadata.map(i => '<div><dt>' + headers[i] + '</dt><dd><bdi>' + value(i) + '</bdi></dd></div>').join('')}
+            </dl></td></tr>`;
+        }
 
         function draw() {
             results.hidden = !rows.length;
-            save.disabled = busy || !rows.length;
-            if (!rows.length) return;
-            el('.tr-totals').innerHTML = totals().map(([title, n]) => '<div><span>' + title + '</span><strong>' + n + '</strong></div>').join('');
-            const first = page * size;
-            el('tbody').innerHTML = rows.slice(first, first + size).map(({ group, cells }) =>
-                '<tr class="tr-' + group + '">' + cells.map((value, index) => {
-                    const content = escapeHTML(String(value || '—'));
-                    return '<td>' + (index === 2 ? '<span>' + content + '</span>' : content) + '</td>';
-                }).join('') + '</tr>').join('');
-            el('footer span').textContent = (first + 1) + '–' + Math.min(first + size, rows.length) + ' / ' + rows.length;
+            const found = searched();
+            const list = found.filter(row => matches(row, status));
+            save.disabled = busy || !list.length;
+            el('#trExport span').hidden = !list.length;
+            el('#trExport span').textContent = list.length;
+            if (!rows.length) return list;
+            for (const button of badges) {
+                const key = button.dataset.group;
+                button.setAttribute('aria-pressed', key === status);
+                button.querySelector('strong').textContent = found.filter(row => matches(row, key)).length;
+            }
+            const rate = found.length ? Math.round(100 * found.filter(r => r.group === 'done').length / found.length) : 0;
+            el('.tr-ring').style.setProperty('--rate', rate + '%');
+            el('.tr-all small').textContent = text(rate + '% completed', 'نسبة الإنجاز ' + rate + '٪');
+            el('#trReset').hidden = !search.value && status === 'all';
+            el('#trCount').textContent = groups[status] + ' · ' + list.length;
+            el('.tr-scroll').hidden = !list.length;
+            el('#trEmpty').hidden = !!list.length;
+            const first = page * size, dateIndex = 4 + fields.indexOf(controls.basis.value);
+            el('#trDateHeading').textContent = headers[dateIndex];
+            el('tbody').innerHTML = list.slice(first, first + size).map(row => preview(row, dateIndex)).join('');
+            el('footer').hidden = list.length <= size;
+            el('footer span').textContent = (first + 1) + '–' + Math.min(first + size, list.length) + ' / ' + list.length;
             el('#trPrev').disabled = !page;
-            el('#trNext').disabled = first + size >= rows.length;
+            el('#trNext').disabled = first + size >= list.length;
+            return list;
         }
 
+        function refilter() {
+            if (busy) {
+                revision++;
+                busy = false;
+                notice.textContent = '';
+            }
+            page = 0;
+            draw();
+        }
+        search.oninput = refilter;
+        for (const button of badges) button.onclick = () => {
+            status = status === button.dataset.group ? 'all' : button.dataset.group;
+            refilter();
+        };
+        el('#trReset').onclick = () => {
+            status = 'all';
+            search.value = '';
+            refilter();
+            search.focus();
+        };
+        el('tbody').onclick = event => {
+            const button = event.target.closest('tr')?.querySelector('.tr-expand');
+            if (!button || (event.detail && window.getSelection()?.toString())) return;
+            const detail = button.closest('tr').nextElementSibling;
+            detail.hidden = !detail.hidden;
+            button.setAttribute('aria-expanded', !detail.hidden);
+        };
+
+        const dates = el('#trDates');
+        dates.onclick = () => dates.setAttribute('aria-expanded', dates.getAttribute('aria-expanded') !== 'true');
         function clear() {
             revision++;
             rows = [];
@@ -217,7 +320,18 @@ window.taskReports = (() => {
             busy = false;
             results.hidden = true;
             el('tbody').replaceChildren();
-            el('.tr-totals').replaceChildren();
+            el('#trExport span').hidden = true;
+            const { field, from, to } = selection();
+            const interval = document.createElement('bdi');
+            interval.dir = 'ltr';
+            interval.textContent = from === to ? from : [from, to].filter(Boolean).join(' – ');
+            dates.querySelector('span').replaceChildren(headers[4 + fields.indexOf(field)] + ' · ', interval);
+            const now = getRiyadhDateISO();
+            for (const button of form.querySelectorAll('[data-period]')) {
+                const period = button.dataset.period;
+                const start = period === 'month' ? now.slice(0, 8) + '01' : shift(now, 1 - Number(period));
+                button.setAttribute('aria-pressed', controls.from.value === start && controls.to.value === now);
+            }
             save.disabled = true;
             notice.textContent = '';
         }
@@ -249,18 +363,20 @@ window.taskReports = (() => {
                 if (!valid()) return;
                 const changed = exporting && JSON.stringify(rows) !== JSON.stringify(updated);
                 rows = updated;
-                page = 0;
+                if (!exporting || changed) page = 0;
                 busy = false;
-                draw();
+                const list = draw();
                 notice.textContent = !rows.length ? text('No tasks match these dates.', 'لا توجد مهام ضمن هذه الفترة.') :
                     changed ? text('The task list changed. Review the updated report before downloading.', 'تغيرت المهام. راجع التقرير المحدث قبل التنزيل.') : '';
-                if (exporting && !changed && rows.length) {
-                    download(headers, rows, filter, [
+                if (exporting && !changed && list.length) {
+                    download(headers, list, filter, [
                         [text('Date basis', 'التصفية حسب'), headers[4 + fields.indexOf(filter.field)]],
                         [text('From', 'من'), filter.from], [text('To', 'إلى'), filter.to],
                         [text('Time zone', 'المنطقة الزمنية'), 'Asia/Riyadh'],
                         [text('Archived tasks', 'المهام المؤرشفة'), !filter.active ? text('Only', 'فقط') : filter.archive ? text('Included', 'مشمولة') : text('Excluded', 'مستبعدة')],
-                        ...totals()
+                        ...totals(list),
+                        [headers[2], groups[status]],
+                        [text('Search', 'البحث'), search.value.trim()]
                     ]);
                 }
             } catch {
@@ -280,8 +396,14 @@ window.taskReports = (() => {
             clear();
             load();
         };
-        el('#trPrev').onclick = () => { page--; draw(); };
-        el('#trNext').onclick = () => { page++; draw(); };
+        function goTo(next) {
+            page = next;
+            draw();
+            el('.tr-toolbar').scrollIntoView({ block: 'start' });
+            el('.tr-expand')?.focus({ preventScroll: true });
+        }
+        el('#trPrev').onclick = () => goTo(page - 1);
+        el('#trNext').onclick = () => goTo(page + 1);
         save.onclick = () => load(true);
         load();
     }

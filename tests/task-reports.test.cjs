@@ -102,15 +102,19 @@ async function fixture(page, lang) {
             const nav = '#navigationPages [data-view="task_reports"]';
             await page.waitForSelector(nav,{visible:true});
             assert.equal(await page.$eval(nav + ' span', node=>node.textContent.trim()),lang==='ar'?'تقارير المهام':'Task Reports');
+            await page.evaluate(()=>Promise.all(document.getAnimations().filter(a=>a.effect.getComputedTiming().iterations!==Infinity).map(a=>a.finished.catch(()=>{}))));
             await page.click(nav);
             await page.waitForSelector('#taskReports form');
             await page.evaluate(()=>range());
             const ready = () => page.waitForSelector('#trExport:enabled');
             await ready();
             assert.equal(await page.evaluate(()=>document.querySelector('.sidebar-nav [data-view="task_reports"]').style.display),'flex');
-            assert.equal(await page.evaluate(()=>document.querySelectorAll('#taskReports tbody tr').length),2);
+            assert.equal(await page.evaluate(()=>document.querySelectorAll('#taskReports tbody tr:not(.tr-detail)').length),2);
             assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth > innerWidth),false);
-            if (process.env.REPORT_CAPTURE) await page.screenshot({path:'tmp/tasks-'+lang+'.png'});
+            if (process.env.REPORT_CAPTURE) {
+                await page.evaluate(()=>Promise.all(document.getAnimations().filter(a=>a.effect.getComputedTiming().iterations!==Infinity).map(a=>a.finished.catch(()=>{}))));
+                await page.screenshot({path:'tmp/tasks-'+lang+'.png',fullPage:true});
+            }
             await page.click('#trExport');
             await page.waitForFunction(()=>downloads.length===1);
             const book = await page.evaluate(()=>downloads[0]);
@@ -123,18 +127,46 @@ async function fixture(page, lang) {
             assert.equal(book.info[5][1],2);
             assert.match(book.file,/2026-07-01_2026-07-01.xlsx$/);
             assert.equal(await page.evaluate(()=>calls.some(([table,cols])=>table==='tasks' && /description|watcher|\*/.test(cols))),false);
+            const types = lang==='ar' ? 'دانا' : 'dana';
+            await page.type('#trQuery',types);
+            await page.click('#taskReports [data-group=done]');
+            assert.equal(await page.$$eval('#taskReports .tr-expand',nodes=>nodes.length),1);
+            await page.click('#trExport');
+            await page.waitForFunction(()=>downloads.length===2);
+            const filtered = await page.evaluate(()=>downloads.pop());
+            assert.equal(filtered.info[5][1],1);
+            assert.equal(filtered.values.length,2);
+            assert.equal(filtered.values[1][0],'=2+2');
+            await page.type('#trQuery','absent');
+            assert.ok(await page.$('#trExport:disabled'));
+            await page.click('#trReset');
+            await page.click('#taskReports .tr-expand');
+            assert.ok(await page.$('#taskReports .tr-detail:not([hidden]) dd'));
+            for (const w of [320,375,430,600,768,900,1024,1400,width]) {
+                await page.setViewport({width:w,height:900});
+                await page.evaluate(()=>{
+                    const toggle = document.querySelector('#trDates');
+                    if (toggle.offsetWidth && toggle.getAttribute('aria-expanded')==='false') toggle.click();
+                });
+                const clipped = await page.evaluate(()=>[...document.querySelectorAll('#taskReports, #taskReports :is(.tr-fields,.tr-panel,.tr-scroll,table,td,button,.tr-totals)')]
+                    .filter(e=>e.scrollWidth > e.clientWidth+2 || e.getBoundingClientRect().right > innerWidth+1 || e.getBoundingClientRect().left < -1)
+                    .map(e=>[e.className||e.id||e.textContent.slice(0,20),e.scrollWidth,e.clientWidth]));
+                if (process.env.REPORT_CAPTURE && [320,375,768].includes(w))
+                    await page.screenshot({path:'tmp/tasks-'+lang+w+'.png'});
+                assert.deepEqual(clipped,[],lang+' '+w+' '+JSON.stringify(clipped));
+            }
             await page.evaluate(()=>range('2026-07-02','2026-07-01'));
             assert.ok(await page.$('#trExport:disabled'));
             await page.evaluate(()=>range());
             await ready();
             await page.select('#taskReports select','completed_at');
             await ready();
-            assert.equal(await page.evaluate(()=>document.querySelectorAll('#taskReports tbody tr').length),1);
+            assert.equal(await page.evaluate(()=>document.querySelectorAll('#taskReports tbody tr:not(.tr-detail)').length),1);
             await page.click('#taskReports input[type=checkbox]');
             await page.waitForSelector('#trExport:disabled');
             await page.select('#taskReports select','due_date');
             await ready();
-            assert.equal(await page.evaluate(()=>document.querySelectorAll('#taskReports tbody tr').length),1);
+            assert.equal(await page.evaluate(()=>document.querySelectorAll('#taskReports tbody tr:not(.tr-detail)').length),1);
             await page.evaluate(()=>{ window.blocks=['reports']; });
             await page.click('#trExport');
             await page.waitForSelector('#taskReports .tr-results[hidden]');
@@ -147,7 +179,7 @@ async function fixture(page, lang) {
             }, role);
             await ready();
             assert.equal(await page.$('#taskReports input[type=checkbox]'),null);
-            assert.equal(await page.evaluate(()=>document.querySelectorAll('#taskReports tbody tr').length),1);
+            assert.equal(await page.evaluate(()=>document.querySelectorAll('#taskReports tbody tr:not(.tr-detail)').length),1);
             await page.evaluate(()=>{ window.fresh={id:'viewer', role:'EMPLOYEE', is_active:true}; });
             await page.click('#trExport');
             await page.waitForSelector('#taskReports .tr-results[hidden]');
@@ -156,13 +188,19 @@ async function fixture(page, lang) {
                 window.fresh=null;
                 window.blocks=[];
                 await asRole('ADMIN',[]);
-                records = Array.from({length:25},(_,i)=>({...records[0],id:String(i)}));
+                records = Array.from({length:25},(_,i)=>({...records[0],id:String(i),
+                    title: i<22 ? 'Project '+i : 'Misc', title_i18n:{} }));
                 await renderView('task_reports');
                 range();
             });
             await ready();
+            await page.type('#trQuery','project');
+            await page.click('#trExport');
+            await page.waitForFunction(()=>downloads.length===2);
+            assert.equal(await page.evaluate(()=>downloads.pop().values.length),23);
+            await page.click('#trReset');
             await page.click('#trNext');
-            assert.equal(await page.evaluate(()=>document.querySelectorAll('#taskReports tbody tr').length),5);
+            assert.equal(await page.evaluate(()=>document.querySelectorAll('#taskReports tbody tr:not(.tr-detail)').length),5);
             await page.click('#trExport');
             await page.waitForFunction(()=>downloads.length===2);
             assert.equal(await page.evaluate(()=>downloads[1].values.length),26);
@@ -175,6 +213,12 @@ async function fixture(page, lang) {
             await page.evaluate(()=>{window.fail=false; range();});
             await ready();
             await page.evaluate(()=>{window.pause=true;});
+            await page.click('#trExport');
+            await page.waitForFunction(()=>!!window.release);
+            await page.type('#trQuery','x');
+            await page.evaluate(()=>{ window.release(); delete window.release; });
+            await page.click('#trReset');
+            assert.equal(await page.evaluate(()=>downloads.length),2);
             await page.click('#trExport');
             await page.waitForFunction(()=>!!window.release);
             await page.evaluate(()=>{clearSessionViewState(); window.release();});
