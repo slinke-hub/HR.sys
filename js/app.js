@@ -10,6 +10,7 @@ let pageAccessRefreshPromise = null;
 let expensePageUserId = null;
 const pristineTaskPanelMarkup = document.getElementById('taskSidePanel')?.innerHTML || '';
 function clearSessionViewState() {
+    document.getElementById('transferSelection')?.close();
     document.getElementById('employeeHandoff')?.close();
     document.getElementById('updatesDialog')?.close();
     document.getElementById('crmMoveBackDialog')?.close('cancel');
@@ -506,6 +507,10 @@ function canRemoveTransferredTask(task) {
         !!currentUser?.id && task.assignee_id === currentUser.id &&
         !(task.assignee_ids || []).some(id => id && id !== currentUser.id) &&
         !['completed', 'approved', 'done', 'cancelled', 'canceled'].includes(String(task.status).trim().toLowerCase());
+}
+
+function canBulkRemoveTransfer(task) {
+    return task?.can_bulk_remove_transfer === true && canRemoveTransferredTask(task);
 }
 
 function canDeleteTaskRecord(task, list) {
@@ -9390,6 +9395,7 @@ async function renderTasksV2() {
 
     const visibleIds = new Set(window.visibleTaskIds || []);
     const tasks = Object.values(window.taskCache || {}).filter(task => visibleIds.has(String(task.id)));
+    const bulkCount = tasks.filter(canBulkRemoveTransfer).length;
     const selectedProject = window.taskV2SelectedProject || 'all';
     const matchesSelectedTaskScope = task => {
         if (selectedProject === 'all') return true;
@@ -10084,6 +10090,9 @@ async function renderTasksV2() {
                     <div class="task-v2-header-metrics"><div><strong>${taskFocusCount}</strong><span>${taskDetailText('Needs attention', 'تحتاج متابعة')}</span></div><div><strong>${dueSoonCount}</strong><span>${taskDetailText('Due this week', 'هذا الأسبوع')}</span></div><div><strong>${overdueCount}</strong><span>${taskDetailText('Overdue', 'متأخرة')}</span></div></div>
                 </div>
                 ${taskViewMode === 'list' ? `<div class="task-v2-summary-grid" aria-label="${taskDetailText('Task list summary', 'ملخص قائمة المهام')}"><div class="task-v2-summary-tile tone-blue"><span>${taskDetailText('Visible tasks', 'المهام الظاهرة')}</span><strong data-task-v2-visible-count>${selectedScopeTasks.length}</strong></div><div class="task-v2-summary-tile tone-amber"><span>${taskDetailText('Due this week', 'مستحقة هذا الأسبوع')}</span><strong>${dueSoonCount}</strong></div><div class="task-v2-summary-tile tone-red"><span>${taskDetailText('High priority', 'أولوية عالية')}</span><strong>${highPriorityCount}</strong></div><div class="task-v2-summary-tile tone-green"><span>${taskDetailText('Completed', 'مكتملة')}</span><strong>${completedTaskCount}</strong></div></div>` : ''}
+                ${bulkCount ? `<button type="button" class="btn btn-secondary task-transfer-bulk" onclick="openTransferSelection()">
+                    <i data-lucide="list-checks"></i>${taskDetailText('Bulk delete reassigned tasks', 'حذف المهام المنقولة دفعة واحدة')} (${bulkCount})
+                </button>` : ''}
                 <header class="task-v2-toolbar" aria-label="${taskDetailText('Task filters and views', 'مرشحات وعروض المهام')}" data-ui-control="task-filter-bar">
                     <div class="task-v2-toolbar-left">
                         <div class="task-v2-filter-group task-v2-search">
@@ -12189,6 +12198,116 @@ window.renderTaskCommentAttachmentSelection = function () {
     if (window.lucide) window.lucide.createIcons();
 };
 
+window.openTransferSelection = function () {
+    if (document.getElementById('transferSelection') || !window.requireFeature('task_delete')) return;
+    const epoch = viewSessionEpoch;
+    const tasks = (window.visibleTaskIds || []).map(id => window.taskCache?.[id]).filter(canBulkRemoveTransfer);
+    if (!tasks.length) return window.scheduleTaskWorkspaceRefresh(0);
+    const items = tasks.map(task => ({ task_id: task.id, handoff_id: task.transfer_removal_id }));
+    const text = taskDetailText;
+    const dialog = document.createElement('dialog');
+    dialog.id = 'transferSelection';
+    dialog.dir = currentLang === 'ar' ? 'rtl' : 'ltr';
+    dialog.setAttribute('aria-labelledby', 'transferHeading');
+    dialog.setAttribute('aria-describedby', 'transferHint');
+    dialog.innerHTML = `
+        <h2 id="transferHeading">${text('Reassigned tasks', 'المهام المنقولة')}</h2>
+        <p id="transferHint"></p>
+        <div class="transfer-summary">
+            <label><input type="checkbox" data-all> ${text('Select all', 'تحديد الكل')}</label>
+            <strong aria-live="polite"></strong>
+        </div>
+        <div class="transfer-list" tabindex="0">
+            ${tasks.map(task => `<label>
+                <input type="checkbox">
+                <span>${escapeHTML(getLocalizedTaskTitle(task) || text('Untitled task', 'مهمة بدون عنوان'))}
+                    <small>${escapeHTML([taskDetailValue(task.status, 'status'), task.due_date].filter(Boolean).join(' · '))}</small>
+                </span>
+            </label>`).join('')}
+        </div>
+        <footer>
+            <button type="button" class="btn btn-secondary" data-cancel>${text('Cancel', 'إلغاء')}</button>
+            <button type="button" class="btn btn-secondary" data-back hidden>${text('Back', 'رجوع')}</button>
+            <button type="button" class="btn" data-next></button>
+        </footer>`;
+    const list = dialog.querySelector('.transfer-list');
+    const boxes = [...list.querySelectorAll('input')];
+    const all = dialog.querySelector('[data-all]');
+    const next = dialog.querySelector('[data-next]');
+    const back = dialog.querySelector('[data-back]');
+    let reviewing = false;
+    let busy = false;
+    const selection = () => items.filter((_, i) => boxes[i].checked);
+    const update = () => {
+        const count = selection().length;
+        all.checked = count === items.length;
+        all.indeterminate = count > 0 && count < items.length;
+        dialog.querySelector('strong').textContent = text(`${count} of ${items.length} selected`, `المحدد ${count} من ${items.length}`);
+        next.disabled = !count;
+        next.textContent = reviewing ? text(`Confirm delete (${count})`, `تأكيد الحذف (${count})`)
+            : text('Delete selected', 'حذف المحدد');
+    };
+    const review = enabled => {
+        reviewing = enabled;
+        all.parentElement.hidden = enabled;
+        back.hidden = !enabled;
+        dialog.querySelector('p').textContent = enabled ? text(
+            'Delete the tasks below for everyone? An administrator can recover them. Files and linked deals will be kept.',
+            'هل تريد حذف المهام التالية لدى الجميع؟ يمكن للمسؤول استعادتها. ستبقى الملفات والصفقات المرتبطة محفوظة.'
+        ) : text('All eligible transfers are listed here, regardless of your task filters.',
+            'تظهر هنا جميع المهام المنقولة المؤهلة للحذف بغض النظر عن مرشحات المهام.');
+        boxes.forEach(box => {
+            box.disabled = enabled;
+            box.parentElement.hidden = enabled && !box.checked;
+        });
+        list.scrollTop = 0;
+        update();
+        if (dialog.open) (enabled ? back : all).focus();
+    };
+    all.onchange = () => { boxes.forEach(box => { box.checked = all.checked; }); update(); };
+    list.onchange = update;
+    back.onclick = () => review(false);
+    dialog.querySelector('[data-cancel]').onclick = () => dialog.close();
+    dialog.oncancel = event => { if (busy) event.preventDefault(); };
+    dialog.onclose = () => dialog.remove();
+    next.onclick = async () => {
+        if (busy || !dialog.open || epoch !== viewSessionEpoch) return;
+        const chosen = selection();
+        if (!chosen.length) return;
+        if (!reviewing) return review(true);
+        busy = true;
+        dialog.querySelectorAll('button').forEach(button => { button.disabled = true; });
+        next.textContent = text('Deleting…', 'جارٍ الحذف…');
+        const valid = chosen.every(item => {
+            const task = window.taskCache?.[item.task_id];
+            return canBulkRemoveTransfer(task) && task.transfer_removal_id === item.handoff_id;
+        });
+        const result = valid && await db.removeTransferredTasks?.(chosen);
+        dialog.close();
+        if (epoch !== viewSessionEpoch) return;
+        if (result?.success) {
+            const deleted = new Set(chosen.map(item => item.task_id));
+            document.querySelectorAll('[data-task-id]').forEach(node => {
+                if (deleted.has(node.dataset.taskId)) node.remove();
+            });
+            deleted.forEach(id => delete window.taskCache[id]);
+            if (deleted.has(window.activeTaskDetail?.id)) {
+                window.activeTaskDetail = null;
+                window.closeTaskDetailsModal?.();
+            }
+            showToast(text(`Deleted ${chosen.length} tasks.`, `تم حذف ${chosen.length} من المهام.`), 'success');
+        } else {
+            showToast(text('Could not confirm deletion. Check the refreshed list before trying again.',
+                'تعذر تأكيد الحذف. راجع القائمة المحدثة قبل المحاولة مجدداً.'), 'danger');
+        }
+        delete window.viewHTMLCache?.tasks;
+        window.scheduleTaskWorkspaceRefresh(0);
+    };
+    review(false);
+    document.body.append(dialog);
+    dialog.showModal();
+};
+
 window.handleDeleteTask = async function (id) {
     if (!window.requireFeature('task_delete')) return;
     const task = window.taskCache?.[id];
@@ -13979,6 +14098,7 @@ window.viewHTMLCache = window.viewHTMLCache || {};
 const uncachedRequestViews = new Set(['leave','leave_calculator','requests','approvals','archived','archived_tasks','task_reports']);
 const performanceViews = new Set(['performance','appraisals_beta','lms_beta']);
 window.renderView = async function (viewId, isBack = false) {
+    document.getElementById('transferSelection')?.close();
     document.getElementById('updatesDialog')?.close();
     const renderSessionEpoch = viewSessionEpoch;
     if (!viewId) return;

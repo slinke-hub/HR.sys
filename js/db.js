@@ -2939,6 +2939,15 @@ const db = {
             return { success: false, error };
         }
     },
+    async removeTransferredTasks(items) {
+        try {
+            const { data, error } = await supabaseClient.rpc('remove_transferred_tasks', { p_items: items });
+            if (error || data !== items.length) throw error || new Error('Unexpected task count');
+            return { success: true };
+        } catch (error) {
+            return { success: false, error };
+        }
+    },
     async removeTransferredTask(taskId, handoffId) {
         // Never fall back to the permanent delete path.
         try {
