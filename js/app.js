@@ -5501,6 +5501,7 @@ async function prepareTeamworkTaskDetail(task) {
         const canUploadFiles = canInteractWithTask(task);
         content.innerHTML = `
             ${crmDesignDealStatusHTML}
+            <div data-follow-up></div>
             ${taskDependencies.length || canManageDependencies ? renderTaskDependencyPanel(task, taskDependencies, canManageDependencies) : ''}
             <section class="task-detail-description"><p>${task.description ? escapeHTML(task.description) : `<span>${taskDetailText('Add a description', 'أضف وصفاً')}</span>`}</p></section>
             <nav class="task-detail-tabs" aria-label="${taskDetailText('Task information', 'معلومات المهمة')}"><button type="button" class="active" data-task-info-tab="details" onclick="setTaskDetailInfoTab('details')">${taskDetailText('Details', 'التفاصيل')}</button><button type="button" data-task-info-tab="proofs" onclick="setTaskDetailInfoTab('proofs')">${taskDetailText('Proofs', 'الإثباتات')}</button></nav>
@@ -5509,6 +5510,7 @@ async function prepareTeamworkTaskDetail(task) {
                 <div class="task-detail-files-heading"><h3>${taskDetailText('Files & links', 'الملفات والروابط')}</h3>${canUploadFiles ? `<div class="task-file-upload-controls"><label class="attachment-sharing-choice"><input id="taskAttachmentProjectVisible" type="checkbox"><span>${taskDetailText('Share new files with project assignee', 'مشاركة الملفات الجديدة مع المكلّف بالمشروع')}</span></label><button type="button" class="btn btn-secondary task-file-upload-button" onclick="document.getElementById('taskAttachmentInput').click()"><i data-lucide="paperclip"></i> ${taskDetailText('Replace files', 'استبدال الملفات')}</button><input id="taskAttachmentInput" type="file" multiple style="display: none;" onchange="uploadTaskAttachment(this)"></div>` : ''}</div>
                 <div id="taskDetailFileList">${attachmentHTML ? `<div class="task-detail-link-list">${attachmentHTML}</div>` : ''}${crmPresentationAssetsHTML || attachmentHTML ? crmPresentationAssetsHTML : `<div class="task-detail-file-drop"><i data-lucide="cloud-upload"></i><span>${taskDetailText('No files or links have been added', 'لم تتم إضافة ملفات أو روابط')}</span></div>`}</div>
             </section>`;
+        void window.taskFollowUp?.assignee(content.querySelector('[data-follow-up]'),task);
     }
     const commentsHeading = panel.querySelector('#taskUpdatesHeading');
     if (commentsHeading) {

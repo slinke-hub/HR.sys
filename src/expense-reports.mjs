@@ -4,7 +4,7 @@ import {pageReport} from './expense-pages.mjs';
 
 // Shared presentation model. Both paged and workbook exports use the same
 // authorized, date-scoped snapshot, including the separate current cash sheet.
-const palette={
+export const palette={
   header:['183453','FFFFFF'], plain:['FFFFFF','20334B'], alternate:['F1F6FC','20334B'],
   total:['CDECE7','084C49'], info:['E1EDFF','174D93'], muted:['E9EDF2','475467'],
   success:['D7F4E7','096044'], warning:['FFF0CD','864500'], danger:['FFE5E5','A32232'],
@@ -49,7 +49,7 @@ function sections(X,book,t) {
 
 // SheetJS CE writes typed values and dates but omits custom fills and borders.
 // Edit only our generated OOXML. User text stays in the original escaped cells.
-function styledWorkbook(X,book,tables,ar){
+export function styledWorkbook(X,book,tables,ar){
   const enc=new TextEncoder(),dec=new TextDecoder();
   const zip=X.CFB.read(new Uint8Array(X.write(book,{type:'array',bookType:'xlsx'})),{type:'array'});
   const part=path=>X.CFB.find(zip,'/xl/'+path);

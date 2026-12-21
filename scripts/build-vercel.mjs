@@ -1,9 +1,10 @@
-import { cp, mkdir, mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { dirname, relative, resolve, sep } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { buildPayrollWeb } from './build-payroll-web.mjs';
 import { buildExpensesWeb } from './build-expenses-web.mjs';
 import { buildCrmWeb } from './build-crm-web.mjs';
+import { build } from 'esbuild';
 import { writeAppLinks } from './app-links.mjs';
 
 const projectRoot = resolve(import.meta.dirname, '..');
@@ -135,6 +136,12 @@ try {
   await buildCrmWeb(sourceRoot);
   await buildExpensesWeb(sourceRoot);
   await buildPayrollWeb(sourceRoot);
+  const reportBundle = await build({
+    entryPoints: [resolve(projectRoot,'src/task-report-files.mjs')], bundle:true,
+    format:'iife',globalName:'TaskReportFiles',minify:true,write:false
+  });
+  const reportPath = resolve(sourceRoot,'js/task-reports.js');
+  await writeFile(reportPath,reportBundle.outputFiles[0].text+'\n'+await readFile(reportPath,'utf8'));
   await writeAppLinks(sourceRoot, environment);
   await copySelectedBuild(sourceRoot);
   await verifyOutput(environment);
