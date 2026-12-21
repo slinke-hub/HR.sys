@@ -100,6 +100,64 @@ const { loadShell } = require('./web-shell-fixture.cjs');
             });
             assert.deepEqual(deletion,{enabled:true,blocked:true,disabled:true,pending:true,
                 calls:[['example','handoff']],removed:true});
+            const bulk = await page.evaluate(async () => {
+                const base = {...sample,assignee_id:'peer',assignee_ids:['peer'],can_open_task:true,
+                    task_list_id:null,transfer_removal_id:'individual'};
+                const calls = [];
+                const tasks = Array.from({length:46},(_,i)=>({...base,id:'b'+i,title:'Batch <title> '+i,
+                    transfer_removal_id:'ref'+i,can_bulk_remove_transfer:true}));
+                const container = document.getElementById('viewContainer');
+                const absent = !container.querySelector('.task-transfer-bulk');
+                db.fetchTasks = async()=>[...tasks,base,{...tasks[0],id:'shared',assignee_ids:['peer','other']}];
+                db.removeTransferredTasks = async items=>{calls.push(items);return {success:true};};
+                window.taskV2Mode = 'focus';
+                container.innerHTML = await renderTasksV2();
+                const button = container.querySelector('.task-transfer-bulk');
+                const open = () => {
+                    button.click();
+                    return document.getElementById('transferSelection');
+                };
+                const closed = dialog=>new Promise(resolve=>dialog.addEventListener('close',()=>resolve(),{once:true}));
+                const dialog = open();
+                const boxes = dialog.querySelectorAll('.transfer-list input');
+                const layout = dialog.open && dialog.scrollWidth<=dialog.clientWidth+1 &&
+                    dialog.getBoundingClientRect().width<=innerWidth && !dialog.querySelector('title');
+                const next = dialog.querySelector('[data-next]');
+                const start = next.disabled && boxes.length===46;
+                boxes[0].click();
+                boxes[2].click();
+                next.click();
+                const review = dialog.querySelectorAll('.transfer-list label:not([hidden])').length===2 &&
+                    next.textContent.includes('(2)') && !calls.length;
+                dialog.querySelector('[data-back]').click();
+                const restored = boxes[0].checked && boxes[2].checked && !boxes[1].checked;
+                const canceled = closed(dialog);
+                dialog.querySelector('[data-cancel]').click();
+                await canceled;
+                const stale = open();
+                stale.querySelector('[data-all]').click();
+                stale.querySelector('[data-next]').click();
+                const failed = closed(stale);
+                window.taskCache.b3.transfer_removal_id = 'changed';
+                stale.querySelector('[data-next]').click();
+                await failed;
+                const safe = !calls.length && !!window.taskCache.b0;
+                window.taskCache.b3.transfer_removal_id = 'ref3';
+                const full = open();
+                full.querySelector('[data-all]').click();
+                const confirm = full.querySelector('[data-next]');
+                confirm.click();
+                const finished = closed(full);
+                confirm.click();
+                confirm.click();
+                await finished;
+                const complete = calls.length===1 && calls[0].length===46 && tasks.every(t=>
+                    calls[0].some(i=>i.task_id===t.id && i.handoff_id===t.transfer_removal_id) && !window.taskCache[t.id]);
+                const untouched = !!window.taskCache.example && !!window.taskCache.shared;
+                return {absent,layout,start,review,restored,safe,complete,untouched};
+            });
+            assert.deepEqual(bulk,{absent:true,layout:true,start:true,review:true,restored:true,
+                safe:true,complete:true,untouched:true});
             await page.close();
         }
         console.log('Task card creator, assignees, refresh and coworker privacy passed in all views and both languages.');

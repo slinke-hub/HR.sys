@@ -11995,3 +11995,36 @@ textarea.form-control { min-height: 112px; resize: vertical; }
 #employeeHandoff footer { display: flex; flex-wrap: wrap; gap: .65rem; justify-content: flex-end; }
 #employeeHandoff button[type=submit] { background: var(--action-danger-bg); color: var(--action-danger-text); }
 #employeeHandoff button:disabled { opacity: .55; cursor: not-allowed; }
+
+.task-v2-list-pane .task-transfer-bulk {
+    align-self: flex-start; justify-self: start; margin: .75rem 1rem;
+    max-width: calc(100% - 2rem); white-space: normal; height: auto;
+}
+#transferSelection {
+    width: min(36rem, 94vw); max-height: 90vh; max-height: 90dvh; margin: auto;
+    padding: clamp(.9rem, 3vw, 1.5rem); border-radius: 1.2rem;
+    color: var(--text-primary); background: var(--bg-surface);
+    border: 1px solid var(--border-default); box-shadow: 0 24px 72px #0f172a40;
+}
+#transferSelection::backdrop { background: rgb(8 20 40 / 56%); }
+#transferSelection[open] { display: flex; flex-direction: column; gap: .85rem; }
+#transferSelection [hidden] { display: none !important; }
+#transferSelection h2 { margin: 0; font-size: 1.25rem; }
+#transferSelection :is(p,small) { margin: 0; line-height: 1.5; color: var(--text-secondary); }
+#transferSelection :is(.transfer-summary,footer) {
+    display: flex; align-items: center; flex-wrap: wrap; gap: .55rem; justify-content: space-between;
+}
+#transferSelection label { display: flex; gap: .7rem; align-items: center; cursor: pointer; }
+#transferSelection input { width: 1.15rem; height: 1.15rem; flex: none; accent-color: var(--brand-accent); }
+#transferSelection .transfer-list {
+    overflow: auto; overscroll-behavior: contain; min-height: 4rem;
+    border: 1px solid var(--border-default); border-radius: .85rem;
+}
+#transferSelection .transfer-list label { padding: .8rem; overflow-wrap: anywhere; }
+#transferSelection .transfer-list label + label { border-top: 1px solid var(--border-default); }
+#transferSelection .transfer-list label:has(:checked) { background: var(--bg-subtle); }
+#transferSelection .transfer-list label:has(:disabled) { cursor: default; }
+#transferSelection small { display: block; margin-top: .15rem; }
+#transferSelection footer { justify-content: flex-end; }
+#transferSelection [data-next] { color: var(--action-danger-text); background: var(--action-danger-bg); }
+#transferSelection button:disabled { opacity: .55; cursor: not-allowed; }
