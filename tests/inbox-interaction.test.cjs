@@ -238,6 +238,60 @@ async function setup(page,lang,width){
         assert.equal(await page.$eval('.user-profile',e=>e.getAttribute('aria-expanded')),'true');
         await page.keyboard.press('Escape');
         assert.equal(await page.$eval('.user-profile',e=>e.getAttribute('aria-expanded')),'false');
+        for (const [lang,width] of [['en',1280],['ar',375]]) {
+            await setup(page,lang,width);
+            await page.evaluate(async()=>{
+                records=[{...records[0],id:'batch',event_type:'task_follow_up_batch',
+                    message:'Updates requested for 2 overdue tasks.',action_url:'/?view=tasks'}];
+                window.requestedTasks=[
+                    {id:'t1',title:'Check invoice <img src=x>',title_i18n:{ar:'مراجعة الفاتورة'},members:['me','two'],
+                        version:'v1',due_date:'2026-12-01',step:'Verify totals',follow:'2026-12-22'},
+                    {id:'t2',title:'Confirm delivery',title_i18n:{ar:'تأكيد التسليم'},members:['me'],
+                        version:'v2',due_date:'2026-12-02',step:'Call supplier',follow:'2026-12-22'}
+                ];
+                window.supabaseClient={async rpc(name,args) {
+                    if (name==='my_overdue_update_tasks' && args.p_notification==='batch') {
+                        if (window.waitForTasks) return new Promise(resolve=>window.delayedList=resolve);
+                        return {data:structuredClone(requestedTasks)};
+                    }
+                    if (name==='save_task_follow_up') {
+                        logCalls.update=args;
+                        requestedTasks=requestedTasks.filter(t=>t.id!==args.p_task);
+                        return {data:'changed'};
+                    }
+                    throw Error('Unexpected RPC');
+                }};
+                await renderView('notifications');
+            });
+            await page.click(summary('tasks'));
+            assert.equal(await count(),'1');
+            assert.match(await page.$eval('#inList [data-in-action=open]',e=>e.textContent),lang==='ar'?/مطلوب تحديث/:/2 overdue tasks/);
+            await clickRow('batch','open');
+            await page.waitForSelector('#fuInbox details');
+            assert.deepEqual((await calls()).read,['batch']);
+            assert.equal(await page.$$eval('#fuInbox details',es=>es.length),2);
+            assert.equal(await page.$('#fuInbox img'),null);
+            await page.click('#fuInbox summary');
+            assert.equal(await page.$eval('#fuInbox',e=>e.scrollWidth>e.clientWidth),false);
+            await page.type('#fuInbox details[open] textarea','Ready');
+            if (process.env.REPORT_CAPTURE) await page.screenshot({path:'tmp/follow-inbox-'+lang+'.png'});
+            await page.click('#fuInbox details[open] [type=submit]');
+            await page.waitForFunction(()=>document.querySelectorAll('#fuInbox details').length===1);
+            assert.deepEqual((await calls()).update,{p_task:'t1',p_version:'v1',p_members:['me','two'],
+                p_action:'reply',p_text:'Ready',p_date:null,p_reason:'none'});
+            await page.click('#fuInbox > button');
+            await page.waitForSelector('#fuInbox',{hidden:true});
+            await clickRow('batch','open');
+            await page.waitForSelector('#fuInbox details');
+            assert.equal(await page.$$eval('#fuInbox details',es=>es.length),1);
+            await page.keyboard.press('Escape');
+            await page.waitForSelector('#fuInbox',{hidden:true});
+            await page.evaluate(()=>window.waitForTasks=true);
+            await clickRow('batch','open');
+            await page.waitForFunction(()=>!!window.delayedList);
+            await page.evaluate(()=>{clearSessionViewState();delayedList({data:requestedTasks});delete window.waitForTasks;});
+            assert.equal(await page.$('#fuInbox'),null);
+        }
         assert.deepEqual(errors,[]);
         console.log('Inbox, access, cross-module navigation, badge, keyboard, mobile and RTL passed');
     } finally {await browser.close();}

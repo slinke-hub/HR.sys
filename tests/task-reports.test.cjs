@@ -323,7 +323,7 @@ async function fixture(page, lang) {
             assert.ok(await page.$('#fuProceed:disabled'));
             await page.click('#fuAll');
             await page.click('#fuProceed');
-            assert.deepEqual(await page.$eval('#fuBulk [role=status]',el=>el.textContent.match(/[0-9]+/g)),['21','2','42']);
+            assert.deepEqual(await page.$eval('#fuBulk [role=status]',el=>el.textContent.match(/[0-9]+/g)),['21','2','2']);
             await page.click('#fuBack');
             await page.keyboard.press('Escape');
             await page.waitForSelector('#fuBulk',{hidden:true});
@@ -336,7 +336,7 @@ async function fixture(page, lang) {
             await page.click('.fu-choices label:nth-child(3)');
             assert.ok(await page.$eval('#fuAll',el=>el.indeterminate));
             await page.click('#fuProceed');
-            assert.deepEqual(await page.$eval('#fuBulk [role=status]',el=>el.textContent.match(/[0-9]+/g)),['2','2','4']);
+            assert.deepEqual(await page.$eval('#fuBulk [role=status]',el=>el.textContent.match(/[0-9]+/g)),['2','2','2']);
             assert.equal(await page.$eval('#fuBulk',el=>el.scrollWidth>el.clientWidth),false);
             if (process.env.REPORT_CAPTURE) await page.screenshot({path:'tmp/bulk-'+lang+'.png'});
             await page.$eval('#fuProceed',b=>{b.click();b.click();});

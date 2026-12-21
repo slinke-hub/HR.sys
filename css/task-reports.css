@@ -333,6 +333,23 @@
     background:var(--bg-surface); color:var(--text-primary); overflow-wrap:anywhere;
 }
 #fuBulk::backdrop { background:rgba(6,14,32,.62); }
+#fuInbox::backdrop { background:rgba(6,14,32,.62); }
+#fuInbox[open] {
+    display:flex; flex-direction:column; gap:12px; box-sizing:border-box;
+    width:min(34rem,94vw); margin:auto; padding:clamp(16px,3vw,24px); max-height:90dvh;
+    border:1px solid var(--border-default); border-radius:18px; color:var(--text-primary);
+    background:var(--bg-surface); overflow-wrap:anywhere;
+}
+#fuInbox h2 { margin:0; font-size:1.2rem; }
+#fuInbox p { margin:0; font-size:.9rem; }
+#fuInbox > p { color:var(--text-secondary); }
+#fuInbox > button { align-self:flex-end; }
+#fuInbox .fu-inbox-list { overflow:auto; overscroll-behavior:contain; min-height:0; }
+#fuInbox .fu-reply { margin:0 0 8px; border:1px solid var(--border-default); }
+#fuInbox summary { cursor:pointer; font-weight:650; }
+#fuInbox summary small { display:block; margin-top:4px; font-weight:500; color:var(--text-secondary); }
+#fuInbox details[open] { border-color:var(--brand-accent); }
+#fuInbox .fu-form { border-top:1px solid var(--border-default); padding-top:12px; }
 #fuBulk > * { flex:none; margin:0; min-width:0; }
 #fuBulk [role=status] { color:var(--info); font-size:.9rem; font-weight:600; }
 #fuBulk small { color:var(--text-secondary); line-height:1.5; }
