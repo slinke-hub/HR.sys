@@ -106,10 +106,11 @@ window.taskReports = (() => {
             const due = t.due_date?.slice(0, 10) || '';
             const group = done(status) ? 'done' : canceled(status) ? 'canceled' :
                 due && due < today ? 'overdue' : 'open';
+            const assignees = assigned(t).map(id => ({ id, name: name(id) }));
             return {
-                group, cells: [
+                group, assignees, cells: [
                     getLocalizedTaskTitle(t) || '—',
-                    assigned(t).map(name).join(text(', ', '، ')) || text('Unassigned', 'غير معينة'),
+                    assignees.map(person => person.name).join(text(', ', '، ')) || text('Unassigned', 'غير معينة'),
                     label(status, 'status'), label(t.priority, 'priority'),
                     dayOf(t.created_at), due, done(status) ? dayOf(t.completed_at) : '',
                     name(t.created_by), name(t.supervisor_id), dayOf(t.archived_at)
@@ -200,6 +201,7 @@ window.taskReports = (() => {
                 </div>
                 <div class="tr-panel">
                     <div class="tr-toolbar">
+                        <select id="trEmployee" aria-label="${text('Assigned employee', 'الموظف المكلّف')}"></select>
                         <label class="tr-search"><i data-lucide="search"></i><input type="search" id="trQuery" maxlength="150" placeholder="${searchLabel}" aria-label="${searchLabel}" autocomplete="off"></label>
                         <span role="status" id="trCount"></span>
                         <button type="button" id="trReset" hidden>${resetLabel}</button>
@@ -221,6 +223,8 @@ window.taskReports = (() => {
         const form = el('form'), controls = form.elements, notice = el('#trNotice'), save = el('#trExport');
         const results = el('.tr-results'), size = 20;
         const search = el('#trQuery'), badges = root.querySelectorAll('[data-group]');
+        const employee = el('#trEmployee');
+        let employeeId = '';
         let revision = 0, rows = [], page = 0, busy = false, status = 'all';
         const selection = () => ({
             field: controls.basis.value, from: controls.from.value, to: controls.to.value,
@@ -231,10 +235,27 @@ window.taskReports = (() => {
             key === 'overdue' ? text('Overdue (open)', 'المتأخرة من المفتوحة') : groups[key],
             list.filter(row => matches(row, key)).length
         ]);
+        function refreshEmployees() {
+            const names = new Map();
+            for (const row of rows) {
+                for (const person of row.assignees) names.set(person.id, person.name);
+            }
+            const sorted = [...names].sort(([a, left], [b, right]) =>
+                left.localeCompare(right, currentLang) || a.localeCompare(b));
+            const options = [new Option(text('All employees', 'جميع الموظفين'), '')];
+            // A changed date range must never silently broaden a filtered export.
+            if (employeeId && !names.has(employeeId)) {
+                options.push(new Option(text('Selected employee · no tasks', 'الموظف المختار · لا توجد مهام'), employeeId));
+            }
+            for (const [id, name] of sorted) options.push(new Option(name, id));
+            employee.replaceChildren(...options);
+            employee.value = employeeId;
+        }
         const searched = () => {
             const term = search.value.trim().toLowerCase();
-            return !term ? rows : rows.filter(({ cells }) =>
-                [0, 1, 7, 8].some(i => cells[i].toLowerCase().includes(term)));
+            return rows.filter(({ assignees, cells }) =>
+                (!employeeId || assignees.some(person => person.id === employeeId)) &&
+                (!term || [0, 1, 7, 8].some(i => cells[i].toLowerCase().includes(term))));
         };
 
         function preview({group, cells}, dateIndex) {
@@ -269,7 +290,7 @@ window.taskReports = (() => {
             const rate = found.length ? Math.round(100 * found.filter(r => r.group === 'done').length / found.length) : 0;
             el('.tr-ring').style.setProperty('--rate', rate + '%');
             el('.tr-all small').textContent = text(rate + '% completed', 'نسبة الإنجاز ' + rate + '٪');
-            el('#trReset').hidden = !search.value && status === 'all';
+            el('#trReset').hidden = !employeeId && !search.value && status === 'all';
             el('#trCount').textContent = groups[status] + ' · ' + list.length;
             el('.tr-scroll').hidden = !list.length;
             el('#trEmpty').hidden = !!list.length;
@@ -293,6 +314,10 @@ window.taskReports = (() => {
             draw();
         }
         search.oninput = refilter;
+        employee.onchange = () => {
+            employeeId = employee.value;
+            refilter();
+        };
         for (const button of badges) button.onclick = () => {
             status = status === button.dataset.group ? 'all' : button.dataset.group;
             refilter();
@@ -300,6 +325,8 @@ window.taskReports = (() => {
         el('#trReset').onclick = () => {
             status = 'all';
             search.value = '';
+            employeeId = '';
+            refreshEmployees();
             refilter();
             search.focus();
         };
@@ -320,6 +347,7 @@ window.taskReports = (() => {
             busy = false;
             results.hidden = true;
             el('tbody').replaceChildren();
+            employee.replaceChildren();
             el('#trExport span').hidden = true;
             const { field, from, to } = selection();
             const interval = document.createElement('bdi');
@@ -363,6 +391,7 @@ window.taskReports = (() => {
                 if (!valid()) return;
                 const changed = exporting && JSON.stringify(rows) !== JSON.stringify(updated);
                 rows = updated;
+                if (!exporting || changed) refreshEmployees();
                 if (!exporting || changed) page = 0;
                 busy = false;
                 const list = draw();
@@ -376,7 +405,8 @@ window.taskReports = (() => {
                         [text('Archived tasks', 'المهام المؤرشفة'), !filter.active ? text('Only', 'فقط') : filter.archive ? text('Included', 'مشمولة') : text('Excluded', 'مستبعدة')],
                         ...totals(list),
                         [headers[2], groups[status]],
-                        [text('Search', 'البحث'), search.value.trim()]
+                        [text('Search', 'البحث'), search.value.trim()],
+                        [headers[1], employee.selectedOptions[0].text]
                     ]);
                 }
             } catch {

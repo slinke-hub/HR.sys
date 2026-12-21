@@ -31,6 +31,7 @@ async function fixture(page, lang) {
             assignee_id:'one', assignee_ids:['one','two'] };
         window.records = [task,
             {...task, id:'b', title:'=2+2', title_i18n:{}, created_at:'2026-07-01T20:59:59.999Z', status:'completed',
+                assignee_ids:['one'],
                 completed_at:'2026-07-01T20:00:00Z', archived_at:'2026-07-03T00:00:00Z'},
             {...task, id:'c', title:'Outside interval', created_at:'2026-07-01T21:00:00Z', due_date:null},
         ];
@@ -127,6 +128,34 @@ async function fixture(page, lang) {
             assert.equal(book.info[5][1],2);
             assert.match(book.file,/2026-07-01_2026-07-01.xlsx$/);
             assert.equal(await page.evaluate(()=>calls.some(([table,cols])=>table==='tasks' && /description|watcher|\*/.test(cols))),false);
+            const employees = () => page.$$eval('#trEmployee option',opts=>opts.map(o=>o.text));
+            const all = lang==='ar'?'جميع الموظفين':'All employees';
+            const jo = lang==='ar'?'جمانة':'Jo Allen';
+            const dana = lang==='ar'?'دانا':'Dana Lee';
+            assert.deepEqual(await employees(),[all,...[dana,jo].sort((a,b)=>a.localeCompare(b,lang))]);
+            // Jo is a secondary assignee on one task and only creator/supervisor on the other.
+            await page.select('#trEmployee','two');
+            assert.equal(await page.$eval('#taskReports .tr-all strong',e=>e.textContent),'1');
+            assert.equal(await page.$eval('#taskReports .tr-done strong',e=>e.textContent),'0');
+            await page.click('#taskReports [data-group=done]');
+            assert.ok(await page.$('#trExport:disabled'));
+            await page.click('#taskReports [data-group=all]');
+            await page.click('#trExport');
+            await page.waitForFunction(()=>downloads.length===2);
+            const byEmployee = await page.evaluate(()=>downloads.pop());
+            assert.equal(byEmployee.values.length,2);
+            assert.equal(byEmployee.info.at(-1)[1],jo);
+            assert.equal(byEmployee.info[5][1],1);
+            assert.equal(byEmployee.values[1][1],book.values[1][1]);
+            await page.select('#taskReports select[name=basis]','completed_at');
+            await page.waitForSelector('#trEmpty',{visible:true});
+            assert.ok(await page.$('#trExport:disabled'));
+            assert.ok(!(await employees()).includes(jo));
+            await page.select('#taskReports select[name=basis]','created_at');
+            await ready();
+            assert.equal(await page.$eval('#trEmployee',node=>node.value),'two');
+            await page.click('#trReset');
+            assert.equal(await page.$eval('#trEmployee',node=>node.value),'');
             const types = lang==='ar' ? 'دانا' : 'dana';
             await page.type('#trQuery',types);
             await page.click('#taskReports [data-group=done]');
@@ -148,7 +177,7 @@ async function fixture(page, lang) {
                     const toggle = document.querySelector('#trDates');
                     if (toggle.offsetWidth && toggle.getAttribute('aria-expanded')==='false') toggle.click();
                 });
-                const clipped = await page.evaluate(()=>[...document.querySelectorAll('#taskReports, #taskReports :is(.tr-fields,.tr-panel,.tr-scroll,table,td,button,.tr-totals)')]
+                const clipped = await page.evaluate(()=>[...document.querySelectorAll('#taskReports, #taskReports :is(.tr-fields,.tr-panel,.tr-scroll,table,td,button,.tr-totals,.tr-toolbar,#trEmployee)')]
                     .filter(e=>e.scrollWidth > e.clientWidth+2 || e.getBoundingClientRect().right > innerWidth+1 || e.getBoundingClientRect().left < -1)
                     .map(e=>[e.className||e.id||e.textContent.slice(0,20),e.scrollWidth,e.clientWidth]));
                 if (process.env.REPORT_CAPTURE && [320,375,768].includes(w))
@@ -170,6 +199,7 @@ async function fixture(page, lang) {
             await page.evaluate(()=>{ window.blocks=['reports']; });
             await page.click('#trExport');
             await page.waitForSelector('#taskReports .tr-results[hidden]');
+            assert.deepEqual(await employees(),[]);
             assert.equal(await page.evaluate(()=>downloads.length),1);
             await page.evaluate(async role => {
                 window.blocks=[];
@@ -189,15 +219,17 @@ async function fixture(page, lang) {
                 window.blocks=[];
                 await asRole('ADMIN',[]);
                 records = Array.from({length:25},(_,i)=>({...records[0],id:String(i),
+                    assignee_ids:i<21?['one','two']:['one'],
                     title: i<22 ? 'Project '+i : 'Misc', title_i18n:{} }));
                 await renderView('task_reports');
                 range();
             });
             await ready();
             await page.type('#trQuery','project');
+            await page.select('#trEmployee','two');
             await page.click('#trExport');
             await page.waitForFunction(()=>downloads.length===2);
-            assert.equal(await page.evaluate(()=>downloads.pop().values.length),23);
+            assert.equal(await page.evaluate(()=>downloads.pop().values.length),22);
             await page.click('#trReset');
             await page.click('#trNext');
             assert.equal(await page.evaluate(()=>document.querySelectorAll('#taskReports tbody tr:not(.tr-detail)').length),5);
@@ -215,7 +247,7 @@ async function fixture(page, lang) {
             await page.evaluate(()=>{window.pause=true;});
             await page.click('#trExport');
             await page.waitForFunction(()=>!!window.release);
-            await page.type('#trQuery','x');
+            await page.select('#trEmployee','two');
             await page.evaluate(()=>{ window.release(); delete window.release; });
             await page.click('#trReset');
             assert.equal(await page.evaluate(()=>downloads.length),2);
