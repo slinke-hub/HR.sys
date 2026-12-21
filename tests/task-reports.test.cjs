@@ -37,7 +37,14 @@ async function fixture(page, lang) {
         ];
         db.getCurrentUserProfile = async () => ({user:currentUser, profile:window.fresh || currentUserProfile});
         window.plans={};
+        window.batches=[];
         window.supabaseClient = {async rpc(name,args) {
+            if (name==='bulk_overdue_requests') {
+                if (args.p_send) batches.push(args);
+                if (window.rejectBatch && args.p_send) return {error:'Selection changed'};
+                return {data:Object.fromEntries(args.p_items.filter(item=>item.id!==window.omitId)
+                    .map(item=>[item.id,item.members]))};
+            }
             if (name==='task_follow_up_state') return {data:Object.fromEntries(args.p_ids.map(id=>[id,plans[id]||{}]))};
             if (name==='save_task_follow_up') {
                 window.followArgs=args;
@@ -194,6 +201,7 @@ async function fixture(page, lang) {
             assert.equal(await page.$eval('#taskReports .tr-all strong',e=>e.textContent),'1');
             assert.equal(await page.$eval('#taskReports .tr-done strong',e=>e.textContent),'0');
             await page.click('#taskReports [data-group=done]');
+            assert.ok(await page.$('#trBulk[hidden]'));
             assert.ok(await page.$('#trExport:disabled'));
             await page.click('#taskReports [data-group=all]');
             await page.click('#trExport');
@@ -233,6 +241,12 @@ async function fixture(page, lang) {
             await page.click('#trReset');
             await page.click('.fu-signals [data-focus="attention"]');
             assert.equal(await page.$$eval('#taskReports .tr-expand',n=>n.length),1);
+            await page.click('#trBulk');
+            await page.waitForSelector('#fuAll',{visible:true});
+            assert.equal(await page.$$eval('.fu-choices input',nodes=>nodes.length),1);
+            await page.click('#fuCancel');
+            await page.waitForSelector('#fuBulk',{hidden:true});
+            assert.equal(await page.evaluate(()=>batches.length),0);
             await page.type('#fuPanel textarea','Review proof');
             await page.click('#fuPanel [value=request]');
             await page.waitForSelector('#fuPanel [value=request]:disabled');
@@ -294,7 +308,7 @@ async function fixture(page, lang) {
                 window.fresh=null;
                 window.blocks=[];
                 await asRole('ADMIN',[]);
-                records = Array.from({length:25},(_,i)=>({...records[0],id:String(i),
+                records = Array.from({length:25},(_,i)=>({...records[0],id:String(i),due_date:'2020-01-01',
                     assignee_ids:i<21?['one','two']:['one'],
                     title: i<22 ? 'Project '+i : 'Misc', title_i18n:{} }));
                 await renderView('task_reports');
@@ -303,6 +317,45 @@ async function fixture(page, lang) {
             await ready();
             await page.type('#trQuery','project');
             await page.select('#trEmployee','two');
+            await page.click('#trBulk');
+            await page.waitForSelector('#fuAll',{visible:true});
+            assert.equal(await page.$$eval('.fu-choices input',nodes=>nodes.length),21);
+            assert.ok(await page.$('#fuProceed:disabled'));
+            await page.click('#fuAll');
+            await page.click('#fuProceed');
+            assert.deepEqual(await page.$eval('#fuBulk [role=status]',el=>el.textContent.match(/[0-9]+/g)),['21','2','42']);
+            await page.click('#fuBack');
+            await page.keyboard.press('Escape');
+            await page.waitForSelector('#fuBulk',{hidden:true});
+            assert.equal(await page.evaluate(()=>batches.length),0);
+            await page.evaluate(()=>window.omitId='2');
+            await page.click('#trBulk');
+            await page.waitForSelector('#fuAll',{visible:true});
+            assert.equal(await page.$$eval('.fu-choices input',nodes=>nodes.length),20);
+            await page.click('.fu-choices label:first-child');
+            await page.click('.fu-choices label:nth-child(3)');
+            assert.ok(await page.$eval('#fuAll',el=>el.indeterminate));
+            await page.click('#fuProceed');
+            assert.deepEqual(await page.$eval('#fuBulk [role=status]',el=>el.textContent.match(/[0-9]+/g)),['2','2','4']);
+            assert.equal(await page.$eval('#fuBulk',el=>el.scrollWidth>el.clientWidth),false);
+            if (process.env.REPORT_CAPTURE) await page.screenshot({path:'tmp/bulk-'+lang+'.png'});
+            await page.$eval('#fuProceed',b=>{b.click();b.click();});
+            await page.waitForSelector('#fuProceed[hidden]');
+            assert.deepEqual(await page.evaluate(()=>[batches.length,batches[0].p_items.map(i=>[i.id,i.notify])]),
+                [1,[['0',['one','two']],['3',['one','two']]]]);
+            await page.click('#fuCancel');
+            await page.waitForSelector('#fuBulk',{hidden:true});
+            await ready();
+            await page.evaluate(()=>window.rejectBatch=true);
+            await page.click('#trBulk');
+            await page.click('#fuAll');
+            await page.click('#fuProceed');
+            await page.click('#fuProceed');
+            await page.waitForSelector('#fuProceed[hidden]');
+            assert.match(await page.$eval('#fuBulk [role=status]',el=>el.textContent),/Could not confirm|تعذر تأكيد/);
+            await page.click('#fuCancel');
+            await page.waitForSelector('#fuBulk',{hidden:true});
+            await ready();
             await page.click('#trExport');
             await page.waitForFunction(()=>downloads.length===2);
             assert.equal(await page.evaluate(()=>downloads.pop().values.length),22);
@@ -331,6 +384,27 @@ async function fixture(page, lang) {
             await page.waitForFunction(()=>!!window.release);
             await page.evaluate(()=>{clearSessionViewState(); window.release();});
             assert.equal(await page.evaluate(()=>downloads.length),2);
+            assert.deepEqual(errors,[]);
+            await page.evaluate(async role=>{
+                currentUser={id:'viewer'};
+                window.pause=false;
+                window.rejectBatch=false;
+                await asRole(role,['tasks']);
+                records=Array.from({length:101},(_,i)=>({...records[0],id:'multi-'+i}));
+                await renderView('task_reports');
+                range();
+            },role);
+            await ready();
+            await page.click('#trBulk');
+            await page.waitForSelector('#fuAll',{visible:true});
+            await page.click('#fuAll');
+            assert.equal(await page.$$eval('.fu-choices input:checked',boxes=>boxes.length),100);
+            assert.equal(await page.$$eval('.fu-choices input:disabled',boxes=>boxes.length),1);
+            await page.click('#fuAll');
+            assert.ok(await page.$('#fuProceed:disabled'));
+            await page.click('#fuCancel');
+            await page.waitForSelector('#fuBulk',{hidden:true});
+            assert.equal(await page.evaluate(()=>batches.length),2);
             assert.deepEqual(errors,[]);
             assert.deepEqual(await page.evaluate(async()=>{
                 const host=document.createElement('div');
