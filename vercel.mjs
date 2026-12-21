@@ -17,9 +17,21 @@ export const config = {
   buildCommand: 'node scripts/build-vercel.mjs',
   outputDirectory: 'www-vercel',
   routes: [
+    // Public task links fall back to the existing authenticated web route.
+    // Only a task UUID may be interpolated into the same-origin redirect.
+    {
+      src: '^/tasks/([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$',
+      headers: { ...securityHeaders, Location: '/?view=tasks&task=$1', 'Cache-Control': 'no-store' },
+      status: 307,
+    },
     {
       src: '/(.*)',
       headers: securityHeaders,
+      continue: true,
+    },
+    {
+      src: '^/\\.well-known/(assetlinks\\.json|apple-app-site-association)$',
+      headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' },
       continue: true,
     },
     {
