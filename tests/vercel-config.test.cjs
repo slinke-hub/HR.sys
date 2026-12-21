@@ -10,7 +10,13 @@ const { pathToFileURL } = require('node:url');
   assert.equal(config.headers, undefined, 'legacy nested headers config must not be emitted');
   for (const [routeIndex, route] of config.routes.entries()) {
     assert.equal(typeof route.src, 'string', `route ${routeIndex} must define src`);
-    assert.equal(route.continue, true, `route ${routeIndex} must continue after applying response headers`);
+    if (route.status === 307) {
+      assert.equal(routeIndex, 0);
+      assert.equal(route.headers.Location, '/?view=tasks&task=$1');
+      assert.equal(route.continue, undefined);
+    } else {
+      assert.equal(route.continue, true, 'Header-only routes must continue');
+    }
     assert.ok(route.headers && !Array.isArray(route.headers), `route ${routeIndex} headers must be a key/value map`);
     for (const [key, value] of Object.entries(route.headers)) {
       assert.equal(typeof key, 'string');

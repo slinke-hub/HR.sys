@@ -4,6 +4,7 @@ import { spawnSync } from 'node:child_process';
 import { buildPayrollWeb } from './build-payroll-web.mjs';
 import { buildExpensesWeb } from './build-expenses-web.mjs';
 import { buildCrmWeb } from './build-crm-web.mjs';
+import { writeAppLinks } from './app-links.mjs';
 
 const projectRoot = resolve(import.meta.dirname, '..');
 const outputRoot = resolve(projectRoot, 'www-vercel');
@@ -134,6 +135,7 @@ try {
   await buildCrmWeb(sourceRoot);
   await buildExpensesWeb(sourceRoot);
   await buildPayrollWeb(sourceRoot);
+  await writeAppLinks(sourceRoot, environment);
   await copySelectedBuild(sourceRoot);
   await verifyOutput(environment);
 } finally {

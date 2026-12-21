@@ -38,6 +38,10 @@ self.addEventListener('fetch', event => {
   const request = event.request;
   const url = new URL(request.url);
   if (request.method !== 'GET' || url.origin !== self.location.origin) return;
+  // Never store association metadata or task redirects as the offline app shell.
+  if (url.pathname === '/.well-known/assetlinks.json' ||
+      url.pathname === '/.well-known/apple-app-site-association' ||
+      url.pathname.startsWith('/tasks/')) return;
 
   if (request.mode === 'navigate') {
     event.respondWith(
