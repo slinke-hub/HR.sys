@@ -41,8 +41,12 @@ async function scenario(page, role, lang, width, title, preview = true) {
         window.appUserPermissions = ['dashboard', 'employees', 'profile', ...(preview ? ['contract_preview'] : [])];
         window.appUserDisabledFeatures = [];
         await updateSidebarVisibility();
-        window.calls = { reads: [], contacts: [], files: [] };
+        window.calls = { reads: [], contacts: [], files: [], emails: [] };
         Object.assign(db, {
+            getUserLoginEmail: async id => {
+                calls.emails.push(id);
+                return id === 'vacant' ? {success:false} : {success:true, data:id+'.very.long.address.for.testing.mobile.layouts@example.test'};
+            },
             fetchDepartments: async () => [{id:'ops', name:'Operations', name_ar:'العمليات'}, {id:'design', name:'Design', name_ar:'التصميم'}],
             fetchEmployeeDirectory: async (id, scope) => { calls.scope = scope; return records; },
             fetchContractPrintRequests: async filters => filters.managerId && role === 'SUPERVISOR'
@@ -101,9 +105,33 @@ async function checkLayout(page, selector, name) {
         await page.click('[data-user-row="vacant"] .primary');
         await checkLayout(page, '.people-preview', 'preview');
         assert.match(await page.$eval('.people-preview', d => d.innerText), /Not assigned/);
+        assert.equal(await page.$eval('.employee-details-email bdi', e=>e.textContent),'Unavailable');
+        assert.deepEqual(await page.evaluate(()=>calls.emails),['vacant']);
         assert.equal(await page.$('saleh'), null);
         await page.keyboard.press('Escape');
         await page.waitForSelector('dialog.people-preview', {hidden:true});
+        await page.evaluate(async () => {
+            currentView = 'users';
+            await showEmployeeDetailsCard('direct');
+        });
+        assert.equal(await page.$eval('.employee-details-email bdi', e=>e.textContent),
+            'direct.very.long.address.for.testing.mobile.layouts@example.test');
+        assert.equal(await page.evaluate(()=>currentAdminUsers.some(u=>u.email)),false);
+        await page.evaluate(async () => {
+            closeEmployeeDetailsCard();
+            const lookup = db.getUserLoginEmail;
+            db.getUserLoginEmail = () => new Promise(resolve=>{ window.finishEmail = resolve; });
+            const pending = showEmployeeDetailsCard('peer');
+            await Promise.resolve();
+            closeEmployeeDetailsCard();
+            await showEmployeeDetailsCard('self');
+            finishEmail({success:true,data:'stale@example.test'});
+            await pending;
+            db.getUserLoginEmail = lookup;
+            currentView = 'employees';
+        });
+        assert.equal(await page.$eval('.employee-details-email bdi', e=>e.textContent),'dana@example.test');
+        await page.evaluate(()=>closeEmployeeDetailsCard());
         await page.select('#employeeOrder','name');
         assert.deepEqual(await rows(), ['direct','self','vacant','peer']);
         await page.select('#employeeDepartment','Design');
@@ -116,6 +144,7 @@ async function checkLayout(page, selector, name) {
         assert.equal(files[0].length, 1);
         assert.equal(files[0][0]['Assigned Manager'], 'Dana Ali');
         assert.equal(files[0][0]['Phone Number'], 'mobile');
+        assert.equal(files[0][0].Email,'');
         await page.type('#employeeSearchInput','no-match');
         assert.deepEqual(await rows(), []);
         assert.ok(await page.$eval('#directoryExport', b => b.disabled));
@@ -129,6 +158,9 @@ async function checkLayout(page, selector, name) {
         assert.deepEqual(await rows(), ['direct']);
         await page.click('[data-user-row="direct"] .primary');
         await checkLayout(page,'.people-preview','preview-ar');
+        assert.equal(await page.$eval('.employee-details-email span', e=>e.textContent),'البريد الإلكتروني');
+        assert.ok(await page.$eval('.employee-details-email bdi', e=>e.dir==='ltr' &&
+            e.textContent.startsWith('direct.') && e.parentElement.scrollWidth<=e.parentElement.clientWidth+1));
         await page.click('.employee-details-close');
         assert.deepEqual(await scenario(page,'MANAGER','ar',768), team);
         await checkLayout(page,'.people-directory','team-ar');
@@ -136,6 +168,11 @@ async function checkLayout(page, selector, name) {
         assert.equal((await page.$$('[data-user-row="direct"] button')).length, 2);
         await page.evaluate(async () => { await showEmployeeDetailsCard('peer'); await downloadUserDirectoryExcel(); });
         assert.equal(await page.$('dialog[open]'), null);
+        await page.evaluate(()=>showEmployeeDetailsCard('direct'));
+        assert.ok(await page.$('dialog.people-preview[open]'));
+        assert.equal(await page.$('.employee-details-email'),null);
+        assert.deepEqual(await page.evaluate(()=>calls.emails),[]);
+        await page.evaluate(()=>closeEmployeeDetailsCard());
         assert.deepEqual(await page.evaluate(() => calls.contacts), []);
         assert.deepEqual(await scenario(page,'SUPERVISOR','en',320,'Lead',false), team);
         assert.deepEqual(await page.$$eval('.contract-print-request-row', rows => rows.map(row => row.dataset.request)), ['allowed']);
@@ -159,6 +196,8 @@ async function checkLayout(page, selector, name) {
             assert.deepEqual(await scenario(page,'EMPLOYEE',lang,width), ['self',['self']]);
             await page.click('[data-user-row="self"] .primary');
             await page.waitForSelector('.people-preview[open]');
+            assert.equal(await page.$eval('.employee-details-email bdi', e=>e.textContent),'dana@example.test');
+            assert.deepEqual(await page.evaluate(()=>calls.emails),[]);
             assert.doesNotMatch(await page.$eval('.people-preview', d => d.innerText), /0000000000|0500000000/);
             assert.deepEqual(await page.evaluate(() => calls.reads), []);
             await page.click('.people-preview .btn');

@@ -12994,6 +12994,9 @@ window.showEmployeeDetailsCard = async function (userId) {
     if (epoch !== viewSessionEpoch || source !== currentView || users !== window.currentAdminUsers) return;
     const name = directoryName(user);
     const unknown = label('Not provided', 'غير متوفر');
+    const viewerId = currentUser.id;
+    const ownCard = userId === viewerId;
+    const showEmail = ownCard || canCurrentUserManageUsers();
     const fields = [
         [t('ui_employee_id'), directoryId(user)],
         [label('Role', 'الدور'), directoryRole(user.role)],
@@ -13014,6 +13017,10 @@ window.showEmployeeDetailsCard = async function (userId) {
         <h2 id="employeeDetailsTitle" dir="auto">${escapeHTML(name)}</h2></div></div>
         <div class="employee-details-grid">
             ${fields.map(([key, value]) => `<div><span>${escapeHTML(key)}</span><strong dir="auto">${escapeHTML(value || unknown)}</strong></div>`).join('')}
+            ${showEmail ? `<div class="employee-details-email">
+                <span>${label('Email', 'البريد الإلكتروني')}</span>
+                <strong aria-live="polite"><bdi dir="ltr" data-no-translate></bdi></strong>
+            </div>` : ''}
         </div>
         ${user.id === currentUser.id && hasExplicitPageGrant('profile') ? `<button type="button" class="btn btn-primary" onclick="renderView('profile')">${t('nav_profile')} <i data-lucide="arrow-up-right"></i></button>` : ''}`;
     dialog.addEventListener('close', () => dialog.remove(), { once: true });
@@ -13025,6 +13032,19 @@ window.showEmployeeDetailsCard = async function (userId) {
     document.body.appendChild(dialog);
     window.lucide?.createIcons({ root: dialog });
     dialog.showModal();
+
+    // Keep login addresses out of the shared directory, cache and exports.
+    const address = dialog.querySelector('.employee-details-email bdi');
+    if (!address) return;
+    if (ownCard) {
+        address.textContent = currentUser.email || unknown;
+        return;
+    }
+    address.textContent = label('Loading…', 'جارٍ التحميل…');
+    const result = await db.getUserLoginEmail(userId);
+    if (!dialog.open || epoch !== viewSessionEpoch || currentUser?.id !== viewerId ||
+        currentView !== source || users !== window.currentAdminUsers || !canCurrentUserManageUsers()) return;
+    address.textContent = result?.success ? result.data || unknown : label('Unavailable', 'غير متاح');
 };
 
 function directoryCount(count, total) {
