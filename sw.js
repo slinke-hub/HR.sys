@@ -1,6 +1,7 @@
-// Bump whenever the shell or versioned scripts change so already-open clients
-// activate a fresh worker and do not keep executing a stale application bundle.
-const CACHE_NAME = 'muqam-hr-mobile-v306';
+// Vercel stamps the finished shell after all web-only bundles are generated.
+const CACHE_NAME = 'muqam-hr-mobile-v307';
+const WEB_RELEASE = '';
+const WEB_ASSETS = {};
 const APP_SHELL = [
   '/', '/index.html', '/manifest.json', '/offline.html',
   '/css/attendance.css', '/js/attendance.js',
@@ -19,20 +20,32 @@ const APP_SHELL = [
 ];
 
 self.addEventListener('install', event => {
-  event.waitUntil(caches.open(CACHE_NAME).then(cache => cache.addAll(APP_SHELL)));
-  self.skipWaiting();
+  event.waitUntil((async () => {
+    const cache = await caches.open(CACHE_NAME);
+    const files = new Set([...APP_SHELL.map(path => WEB_ASSETS[path] || path), ...Object.values(WEB_ASSETS)]);
+    await cache.addAll([...files].map(path => new Request(path, { cache: 'reload' })));
+    if (WEB_RELEASE) {
+      const page = await cache.match('/index.html');
+      if (!page || !(await page.text()).includes('name="hr-release" content="' + WEB_RELEASE + '"')) {
+        throw Error('Deployment changed during installation');
+      }
+    }
+    await self.skipWaiting();
+  })());
 });
 
 self.addEventListener('activate', event => {
   event.waitUntil(
     caches.keys()
-      .then(names => Promise.all(names.filter(name => name !== CACHE_NAME).map(name => caches.delete(name))))
+      .then(names => Promise.all(names.filter(name => name.startsWith('muqam-hr-mobile-v') && name !== CACHE_NAME)
+        .map(name => caches.delete(name))))
       .then(() => self.clients.claim())
   );
 });
 
 self.addEventListener('message', event => {
   if (event.data?.type === 'SKIP_WAITING') self.skipWaiting();
+  if (event.data?.type === 'HR_RELEASE') event.ports[0]?.postMessage(WEB_RELEASE);
 });
 
 self.addEventListener('fetch', event => {
@@ -40,19 +53,17 @@ self.addEventListener('fetch', event => {
   const url = new URL(request.url);
   if (request.method !== 'GET' || url.origin !== self.location.origin) return;
   // Never store association metadata or task redirects as the offline app shell.
-  if (url.pathname === '/.well-known/assetlinks.json' ||
+  if (url.pathname === '/release.json' || url.pathname === '/sw.js' || url.pathname.startsWith('/api/') ||
+      url.pathname === '/.well-known/assetlinks.json' ||
       url.pathname === '/.well-known/apple-app-site-association' ||
       url.pathname.startsWith('/tasks/')) return;
 
   if (request.mode === 'navigate') {
     event.respondWith(
-      fetch(request)
-        .then(response => {
-          const copy = response.clone();
-          caches.open(CACHE_NAME).then(cache => cache.put('/index.html', copy));
-          return response;
-        })
-        .catch(async () => (await caches.match('/index.html')) || caches.match('/offline.html'))
+      fetch(request, { cache: 'no-store' }).catch(async () => {
+        const cache = await caches.open(CACHE_NAME);
+        return (await cache.match('/index.html')) || cache.match('/offline.html');
+      })
     );
     return;
   }
@@ -64,6 +75,9 @@ self.addEventListener('fetch', event => {
     const cache = await caches.open(CACHE_NAME);
     const cached = await cache.match(request);
     if (cached) {
+      // The URL includes the asset's content fingerprint. Never overwrite it
+      // with the bytes from a later deployment at the same underlying path.
+      if (WEB_ASSETS[url.pathname] === url.pathname + url.search) return cached;
       fetch(request, { cache: 'no-store' }).then(response => {
         if (response.ok && response.type !== 'opaque') cache.put(request, response);
       }).catch(() => {});
