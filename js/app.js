@@ -19943,6 +19943,19 @@ function compareEmployeeRequestStatusPriority(leftStatus, rightStatus) {
     return leftIsPending ? -1 : 1;
 }
 
+function canReturnApprovedRequest(request) {
+    const workflow = request?.workflow;
+    if (!currentUser?.id || !['requests','leave_requests'].includes(request?.source_table) ||
+        workflow?.status !== 'APPROVED' || !workflow.completed_at || workflow.archived_at ||
+        request.raw?.is_archived || String(request.raw?.status).toUpperCase() !== 'APPROVED' ||
+        workflow.employee_id !== request.employee_id || !workflow.steps?.length ||
+        !hasExplicitPageGrant('requests') || !canCurrentUserUseFeature('request_approval')) return false;
+    if (isAdminRole(currentUserRole)) return true;
+    // The department list is already scoped by get_request_filter_directory.
+    return currentUserRole === 'MANAGER' && request.employee_id !== currentUser.id &&
+        workflow.steps.some(step => step.approver_id === currentUser.id);
+}
+
 async function renderEmployeeRequestsWithApprovalHistory() {
     const epoch = viewSessionEpoch;
     const normalizedRole = String(currentUserRole || '').toUpperCase();
@@ -20086,10 +20099,10 @@ async function renderEmployeeRequestsWithApprovalHistory() {
         const currentStep = r.workflow?.steps?.find(step => step.step_order === r.workflow.current_step);
         const canApprove = canCurrentUserUseFeature('request_approval') && r.workflow?.status === 'PENDING' &&
             !r.workflow.archived_at && currentStep?.status === 'PENDING' && (isAdmin || currentStep?.approver_id === currentUser?.id);
-        const canReturnToApproval = isAdmin && isLeaveRequest && r.workflow && String(r.workflow.status || r.status).toUpperCase() !== 'PENDING';
+        const canReturnToApproval = canReturnApprovedRequest(r) || (isAdmin && isLeaveRequest && r.workflow?.status === 'REJECTED');
         const ownerCanWithdraw = r.employee_id === currentUser?.id && String(r.status || '').toUpperCase().startsWith('PENDING');
         const returnToApprovalButton = canReturnToApproval
-            ? `<button class="btn btn-secondary request-return-approval-button" type="button" onclick="handleReturnEmployeeRequestToApproval('${r.source_table}', '${r.id}')">${currentLang === 'ar' ? 'إعادة للإعتماد' : 'Return to approval'}</button>`
+            ? `<button class="btn btn-secondary request-return-approval-button" type="button" onclick="handleReturnEmployeeRequestToApproval('${r.source_table}', '${r.id}')">${currentLang === 'ar' ? 'إعادة إلى انتظار الموافقة' : 'Return to awaiting approval'}</button>`
             : '';
 
         let actionsCell = '';
@@ -20255,7 +20268,7 @@ window.openEmployeeRequestEdit = function (sourceTable, requestId) {
     }
     document.getElementById('employeeRequestEditModal')?.remove();
     const isGeneric = sourceTable === 'requests';
-    const isLeave = sourceTable === 'leave_requests' || (isGeneric && /^leave\s*request$/i.test(record.request_type || ''));
+
     const currentType = record.request_type || (sourceTable === 'leave_requests' ? 'Leave Request' : '');
     const requestTypes = ['Leave Request', 'IT Support', 'Loan Request', 'Early Leaving', 'Payslip print'];
     const leaveTypes = ['Annual/Vacation', 'Sick Leave', 'Unpaid Leave', 'Bereavement', 'Maternity/Paternity', 'Short Leave'];
@@ -20268,11 +20281,31 @@ window.openEmployeeRequestEdit = function (sourceTable, requestId) {
     modal.dataset.sourceTable = sourceTable;
     modal.dataset.requestId = requestId;
     modal.innerHTML = `<div class="modal-content fade-in-up" style="max-width:620px"><div class="modal-header"><h2><i data-lucide="pencil"></i> ${currentLang === 'ar' ? 'تعديل طلب الموظف' : 'Edit employee request'}</h2><button type="button" class="icon-btn" data-close-request-edit><i data-lucide="x"></i></button></div><form id="employeeRequestEditForm"><div class="request-edit-fields">
-        ${isGeneric ? `<div class="form-group"><label class="form-label" for="employeeRequestEditType">${currentLang === 'ar' ? 'نوع الطلب' : 'Request type'}</label><select id="employeeRequestEditType" class="form-control">${typeOptions.map(type => `<option value="${escapeHTML(type)}" ${type === currentType ? 'selected' : ''}>${escapeHTML(type)}</option>`).join('')}</select></div><div class="form-group"><label class="form-label" for="employeeRequestEditLeaveType">${currentLang === 'ar' ? 'نوع الإجازة' : 'Leave type'}</label><select id="employeeRequestEditLeaveType" class="form-control">${leaveOptions.map(type => `<option value="${escapeHTML(type)}" ${type === record.leave_type ? 'selected' : ''}>${escapeHTML(type)}</option>`).join('')}</select></div><div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1rem">${field(currentLang === 'ar' ? 'تاريخ البدء' : 'Start date', 'employeeRequestEditStart', record.start_date, 'date')}${field(currentLang === 'ar' ? 'تاريخ الانتهاء' : 'End date', 'employeeRequestEditEnd', record.end_date, 'date')}</div>${field(currentLang === 'ar' ? 'عدد الأيام' : 'Number of days', 'employeeRequestEditDays', record.number_of_days, 'number', 'min="1" step="1" readonly')}${field(currentLang === 'ar' ? 'مبلغ السلفة (ريال)' : 'Loan amount (SAR)', 'employeeRequestEditAmount', record.loan_amount, 'number', 'min="0" step="0.01"')}`
+        ${isGeneric ? `<div class="form-group"><label class="form-label" for="employeeRequestEditType">${currentLang === 'ar' ? 'نوع الطلب' : 'Request type'}</label><select id="employeeRequestEditType" class="form-control">${typeOptions.map(type => `<option value="${escapeHTML(type)}" ${type === currentType ? 'selected' : ''}>${escapeHTML(type)}</option>`).join('')}</select></div>
+            <div data-edit-leave><div class="form-group"><label class="form-label" for="employeeRequestEditLeaveType">${currentLang === 'ar' ? 'نوع الإجازة' : 'Leave type'}</label><select id="employeeRequestEditLeaveType" class="form-control">${leaveOptions.map(type => `<option value="${escapeHTML(type)}" ${type === record.leave_type ? 'selected' : ''}>${escapeHTML(type)}</option>`).join('')}</select></div>
+                <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1rem">${field(currentLang === 'ar' ? 'تاريخ البدء' : 'Start date', 'employeeRequestEditStart', record.start_date, 'date')}${field(currentLang === 'ar' ? 'تاريخ الانتهاء' : 'End date', 'employeeRequestEditEnd', record.end_date, 'date')}</div>${field(currentLang === 'ar' ? 'عدد الأيام' : 'Number of days', 'employeeRequestEditDays', record.number_of_days, 'number', 'min="1" step="1" readonly')}</div>
+            <div data-edit-loan>${field(currentLang === 'ar' ? 'مبلغ السلفة (ريال)' : 'Loan amount (SAR)', 'employeeRequestEditAmount', record.loan_amount, 'number', 'min="0.01" step="0.01"')}</div>`
             : sourceTable === 'leave_requests' ? `<div class="form-group"><label class="form-label" for="employeeRequestEditLeaveType">${currentLang === 'ar' ? 'نوع الإجازة' : 'Leave type'}</label><select id="employeeRequestEditLeaveType" class="form-control">${leaveOptions.map(type => `<option value="${escapeHTML(type)}" ${type === record.leave_type ? 'selected' : ''}>${escapeHTML(type)}</option>`).join('')}</select></div><div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1rem">${field(currentLang === 'ar' ? 'تاريخ البدء' : 'Start date', 'employeeRequestEditStart', record.start_date, 'date')}${field(currentLang === 'ar' ? 'تاريخ الانتهاء' : 'End date', 'employeeRequestEditEnd', record.end_date, 'date')}</div>${field(currentLang === 'ar' ? 'السبب' : 'Reason', 'employeeRequestEditReason', record.reason || '')}`
             : sourceTable === 'document_requests' ? `${field(currentLang === 'ar' ? 'نوع المستند' : 'Document type', 'employeeRequestEditDocType', record.doc_type || '')}${field(currentLang === 'ar' ? 'الغرض' : 'Purpose', 'employeeRequestEditPurpose', record.purpose || '')}`
             : `${field(currentLang === 'ar' ? 'المبلغ' : 'Amount', 'employeeRequestEditAmount', record.amount, 'number', 'min="0" step="0.01"')}${field(currentLang === 'ar' ? 'الوصف' : 'Description', 'employeeRequestEditDescription', record.description || '')}`}
     </div><div class="form-actions" style="margin-top:1.5rem;display:flex;justify-content:flex-end;gap:1rem"><button type="button" class="btn btn-secondary" data-close-request-edit>${t('html_cancel') || 'Cancel'}</button><button type="submit" class="btn btn-primary">${currentLang === 'ar' ? 'حفظ التغييرات' : 'Save changes'}</button></div></form></div>`;
+    if (isGeneric) {
+        const type = modal.querySelector('#employeeRequestEditType');
+        const syncFields = () => {
+            for (const [selector, visible] of [
+                ['[data-edit-leave]', /^leave\s*request$/i.test(type.value)],
+                ['[data-edit-loan]', /^loan(?:\s*request)?$/i.test(type.value)]
+            ]) {
+                const group = modal.querySelector(selector);
+                group.hidden = !visible;
+                group.querySelectorAll('input, select').forEach(control => control.disabled = !visible);
+            }
+            const amount = modal.querySelector('#employeeRequestEditAmount');
+            amount.required = !amount.disabled;
+        };
+        type.addEventListener('change', syncFields);
+        syncFields();
+    }
     document.body.appendChild(modal);
     modal.querySelectorAll('[data-close-request-edit]').forEach(button => button.onclick = () => modal.remove());
     modal.querySelector('#employeeRequestEditForm').onsubmit = window.handleEmployeeRequestEditSubmit;
@@ -20298,15 +20331,18 @@ window.handleEmployeeRequestEditSubmit = async function (event) {
     const patch = {};
     if (sourceTable === 'requests') {
         const requestType = document.getElementById('employeeRequestEditType').value;
-        const startDate = document.getElementById('employeeRequestEditStart').value;
-        const endDate = document.getElementById('employeeRequestEditEnd').value;
-        if (/^leave\s*request$/i.test(requestType) && (!startDate || !endDate || endDate < startDate)) return showToast('Enter a valid leave start and end date.', 'danger');
         patch.request_type = requestType;
-        patch.leave_type = document.getElementById('employeeRequestEditLeaveType').value;
-        patch.start_date = startDate;
-        patch.end_date = endDate;
-        patch.number_of_days = /^leave\s*request$/i.test(requestType) ? leavePlanner.days(startDate,endDate) : null;
-        patch.loan_amount = document.getElementById('employeeRequestEditAmount').value;
+        if (/^leave\s*request$/i.test(requestType)) {
+            const startDate = document.getElementById('employeeRequestEditStart').value;
+            const endDate = document.getElementById('employeeRequestEditEnd').value;
+            if (!startDate || !endDate || endDate < startDate) return showToast('Enter a valid leave start and end date.', 'danger');
+            patch.leave_type = document.getElementById('employeeRequestEditLeaveType').value;
+            patch.start_date = startDate;
+            patch.end_date = endDate;
+            patch.number_of_days = leavePlanner.days(startDate,endDate);
+        } else if (/^loan(?:\s*request)?$/i.test(requestType)) {
+            patch.loan_amount = document.getElementById('employeeRequestEditAmount').value;
+        }
     } else if (sourceTable === 'leave_requests') {
         const startDate = document.getElementById('employeeRequestEditStart').value;
         const endDate = document.getElementById('employeeRequestEditEnd').value;
@@ -20458,19 +20494,41 @@ window.openRequestApprovalHistory = async function (sourceTable, sourceId) {
 };
 
 window.handleReturnEmployeeRequestToApproval = function (sourceTable, sourceId) {
-    const title = currentLang === 'ar' ? 'إعادة الطلب للموافقة' : 'Return request to approval';
-    const message = currentLang === 'ar'
-        ? 'سيتم إعادة الطلب إلى بداية مسار الموافقة، وسيُطلب من مدير القسم مراجعته. سيظل سجل الموافقات السابق محفوظاً.'
-        : 'This will return the request to the first approval stage for the department manager. The previous approval history will be retained.';
+    const view = currentView;
+    const epoch = viewSessionEpoch;
+    const key = sourceTable + ':' + sourceId;
+    const request = window.requestApprovalHistoryRecords?.[key]?.request;
+    const restart = request?.workflow?.status === 'APPROVED' && view === 'requests';
+    const allowed = () => epoch === viewSessionEpoch && currentView === view &&
+        request && window.requestApprovalHistoryRecords?.[key]?.request === request &&
+        (restart ? canReturnApprovedRequest(request) :
+            ['requests','archived'].includes(view) && isAdminRole(currentUserRole) &&
+            (sourceTable === 'leave_requests' || request.type === 'Leave') &&
+            (request.workflow?.status === 'REJECTED' || (view === 'archived' && request.workflow?.status === 'APPROVED')));
+    if (!allowed()) return;
+    const title = peopleLabel('Return to awaiting approval?', 'إعادة الطلب إلى انتظار الموافقة؟');
+    const message = peopleLabel(
+        'Review will restart at the first approval step. Earlier decisions will be saved. This does not reverse payroll entries.',
+        'ستبدأ المراجعة من أول مرحلة للموافقة مع حفظ القرارات السابقة. لن تتغير قيود الرواتب.');
+    const lock = epoch + ':' + key;
     window.showConfirmModal(title, message, async () => {
-        const result = await db.returnEmployeeRequestToApproval(sourceTable, sourceId);
-        if (!result.success) {
-            showToast(result.error?.message || (currentLang === 'ar' ? 'تعذرت إعادة الطلب للموافقة.' : 'Unable to return this request to approval.'), 'danger');
-            return;
+        if (!allowed() || requestsBeingDecided.has(lock)) return;
+        requestsBeingDecided.add(lock);
+        try {
+            const result = restart
+                ? await db.returnApprovedRequest(sourceTable, sourceId, request.workflow.completed_at)
+                : await db.returnEmployeeRequestToApproval(sourceTable, sourceId);
+            if (!allowed()) return;
+            if (!result.success) {
+                showToast(peopleLabel('Could not restart review. Refresh and check the request and approvers.',
+                    'تعذرت إعادة الطلب. حدّث الصفحة وتحقق من الطلب والمعتمدين.'), 'danger');
+                return;
+            }
+            showToast(peopleLabel('Request is awaiting approval.', 'الطلب بانتظار الموافقة.'), 'success');
+            await renderView(view, true);
+        } finally {
+            requestsBeingDecided.delete(lock);
         }
-        showToast(currentLang === 'ar' ? 'أُعيد الطلب إلى انتظار موافقة مدير القسم.' : 'The request is awaiting department manager approval.', 'success');
-        if (currentView === 'archived') await renderView('archived');
-        else if (currentView === 'requests') await renderView('requests');
     });
 };
 
