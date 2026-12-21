@@ -819,6 +819,19 @@ const db = {
         }
     },
 
+    async returnApprovedRequest(sourceTable, sourceId, completedAt) {
+        try {
+            const { data, error } = await supabaseClient.rpc('return_approved_employee_request', {
+                p_source_table: sourceTable,
+                p_source_id: sourceId,
+                p_completed_at: completedAt
+            });
+            return { success: !error && data?.status === 'PENDING', error };
+        } catch (error) {
+            return { success: false, error };
+        }
+    },
+
     async returnEmployeeRequestToApproval(sourceTable, sourceId, reason = null) {
         if (!supabaseClient) return { success: false, error: new Error('Supabase is not initialized') };
         try {
