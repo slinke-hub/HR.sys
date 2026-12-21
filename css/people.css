@@ -108,6 +108,7 @@ dialog.people-preview {
 .people-preview .people-initials { width: 3.25rem; height: 3.25rem; font-size: 1rem; }
 .people-preview h2 { margin: 0; font-size: 1.25rem; }
 .people-preview .employee-details-grid { overflow-wrap: anywhere; }
+.people-preview .employee-details-email { grid-column: 1 / -1; }
 .people-preview .btn { margin-top: 1rem; }
 
 .people-account {
