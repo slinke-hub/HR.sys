@@ -268,3 +268,106 @@
     #taskReports .tr-totals :is(svg,i) { display: none; }
     #taskReports .tr-fields label:nth-child(n+2) { grid-column: 1 / -1; }
 }
+
+/* Tasks Follow-Up */
+#taskReports .tr-results, #fuSummary { display:grid; gap:14px; min-width:0; grid-template-columns:minmax(0,1fr); }
+#taskReports .tr-totals { margin:0; }
+#taskReports :is(.fu-exports,.fu-heading,.fu-chips), .fu-form > div {
+    display:flex; flex-wrap:wrap; align-items:center; gap:8px;
+}
+#taskReports .fu-exports svg { width:17px; height:17px; }
+#taskReports .fu-exports .btn { gap:7px; min-height:40px; }
+#taskReports .fu-heading { justify-content:space-between; }
+#taskReports h2, #fuPanel h3 { margin:0; font-size:1.07rem; line-height:1.4; }
+#taskReports .fu-performance { padding:18px 20px; }
+#taskReports .fu-performance p { font-size:.8rem; line-height:1.5; }
+#taskReports .fu-rate { color:var(--success); font-size:1.15rem; font-weight:650; }
+#taskReports .fu-rate bdi { font-size:1.7rem; font-weight:750; }
+#taskReports .fu-bar { display:flex; gap:2px; height:13px; margin:14px 0 10px; border-radius:8px; overflow:hidden; background:var(--bg-subtle); }
+#taskReports [data-focus] { --tone:var(--text-secondary); }
+#taskReports [data-focus=ontime] { --tone:#28b68b; }
+#taskReports :is([data-focus=overdue],[data-focus=attention]) { --tone:#f26d77; }
+#taskReports :is([data-focus=late],[data-focus=idle]) { --tone:#e5a23b; }
+#taskReports :is([data-focus=upcoming],[data-focus=pending]) { --tone:var(--brand-accent); }
+#taskReports [data-focus=blocked] { --tone:#ae86e7; }
+#taskReports :is(.fu-dot,.fu-bar span) { background:var(--tone); }
+#taskReports .fu-dot { flex:none; width:9px; height:9px; border-radius:50%; }
+#taskReports .fu-chips button {
+    display:flex; align-items:center; gap:7px; padding:7px 10px; border-radius:9px;
+    border:1px solid transparent; color:var(--text-primary); font:inherit; font-size:.83rem;
+    background:var(--bg-subtle); text-align:start;
+}
+#taskReports .fu-chips button:is([aria-pressed=true],:hover) {
+    background:color-mix(in srgb,var(--tone) 12%,var(--bg-surface)); border-color:var(--tone);
+}
+#taskReports .fu-signals button { flex:1 1 180px; min-height:43px; background:var(--bg-surface); border:var(--line); }
+#taskReports .fu-signals b { margin-inline-start:auto; font-size:1rem; }
+#taskReports .fu-signals button { white-space:normal; overflow-wrap:anywhere; }
+@container (max-width:365px) {
+    #taskReports .fu-chips.fu-signals { grid-template-columns:minmax(0,1fr); }
+}
+#taskReports :is(.fu-team,.fu-close) { padding:12px 18px; }
+#taskReports .fu-close { margin-top:10px; background:var(--bg-subtle); border-radius:10px; }
+.fu-team summary,.fu-reply summary { cursor:pointer; font-weight:650; font-size:.92rem; }
+#taskReports .fu-team-grid {
+    display:grid; grid-template-columns:minmax(0,2fr) repeat(5,minmax(0,1fr)); gap:8px;
+    align-items:center; width:100%; padding:12px 6px; text-align:start; color:inherit;
+    background:none; border:none; font:inherit; font-size:.86rem; overflow-wrap:anywhere;
+}
+#taskReports .fu-team button { border-top:var(--line); }
+#taskReports .fu-team button:hover { background:var(--bg-subtle); }
+#taskReports .fu-team small { display:none; }
+#taskReports .fu-labels, #taskReports .fu-team small { color:var(--text-secondary); }
+#taskReports .fu-columns { display:grid; gap:14px; grid-template-columns:minmax(0,1.95fr) minmax(300px,1fr); align-items:start; }
+#taskReports .fu-columns:has(aside[hidden]) { grid-template-columns:minmax(0,1fr); }
+#taskReports #trCount { padding:15px 18px; scroll-margin-top:88px; }
+#taskReports .fu-columns :is(td,th) { padding:13px 12px; }
+#taskReports [data-report-id][aria-current=true] { background:var(--info-soft); box-shadow:inset 3px 0 var(--brand-accent); }
+#taskReports #fuPanel { position:sticky; top:84px; padding:18px; overflow-wrap:anywhere; scroll-margin-top:90px; }
+#fuPanel .fu-caption { font-size:.75rem; text-transform:uppercase; font-weight:750; letter-spacing:.05em; color:var(--info); margin-bottom:8px; }
+#fuPanel .fu-update,.fu-reply { border-radius:12px; background:var(--bg-subtle); color:var(--text-primary); padding:14px; font-size:.86rem; line-height:1.5; margin:12px 0; }
+#fuPanel .fu-update small { color:var(--info); }
+#fuPanel .fu-link { margin-top:14px; border:0; background:none; color:var(--info); font-weight:650; padding:6px 0; }
+.fu-form,.fu-form label { display:grid; gap:6px; min-width:0; }
+.fu-form { gap:12px; margin-top:13px; font-size:.84rem; }
+.fu-form label { font-weight:600; }
+.fu-form :is(input,textarea,select) {
+    width:100%; min-width:0; box-sizing:border-box; padding:9px; min-height:42px;
+    background:var(--input-bg); color:var(--text-primary); border:1px solid var(--border-default);
+    border-radius:9px; resize:vertical; font:inherit; font-weight:400;
+}
+.fu-form .btn { flex:1 1 auto; white-space:normal; min-height:40px; font-size:.82rem; }
+.fu-form small { color:var(--text-secondary); line-height:1.5; }
+.fu-form [role=status]:empty, [data-follow-up]:empty { display:none; }
+@container (max-width:940px) {
+    #taskReports .fu-columns { grid-template-columns:minmax(0,1fr); }
+    #taskReports #fuPanel { position:static; }
+    #taskReports .fu-signals { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); }
+}
+@container (max-width:665px) {
+    #taskReports .fu-team-grid { grid-template-columns:repeat(3,minmax(0,1fr)); }
+    #taskReports .fu-team button span:first-child { grid-column:1/-1; font-weight:650; }
+    #taskReports .fu-team small { display:block; }
+    #taskReports .fu-labels, #taskReports .fu-team span:first-child small { display:none; }
+    #taskReports .fu-columns td { padding:0; }
+    #taskReports .fu-performance, #taskReports #fuPanel { padding:13px; }
+    #taskReports .fu-chips button { font-size:.78rem; padding:7px; }
+    #taskReports .fu-exports { width:100%; }
+    #taskReports .fu-exports .btn { flex:1 1 auto; }
+    #taskReports .tr-options .tr-periods { display:flex; flex-wrap:wrap; }
+    #taskReports .tr-periods button { flex:1 1 90px; }
+}
+@container (min-width:941px) {
+    #taskReports .tr-controls { padding-block:12px; }
+    #taskReports .tr-fields { margin-top:6px; }
+    #taskReports .tr-results, #fuSummary { gap:10px; }
+    #taskReports .tr-toolbar { padding:10px 14px; }
+    #taskReports .fu-performance { padding:12px 16px; }
+    #taskReports .fu-bar { margin:10px 0 6px; }
+    #taskReports .tr-totals { gap:8px; margin:0; }
+    #taskReports .tr-totals button { display:flex; gap:9px; padding:10px 12px; }
+    #taskReports .tr-totals strong { margin-inline-start:auto; font-size:1.08rem; }
+    #taskReports .tr-totals :is(svg,i,.tr-ring) { height:26px; width:26px; padding:4px; flex:none; }
+    #taskReports .tr-totals small { font-size:.72rem; }
+    #taskReports .fu-columns { grid-template-columns:minmax(0,2fr) minmax(310px,1fr); }
+}

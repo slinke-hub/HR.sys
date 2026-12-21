@@ -36,7 +36,16 @@ async function fixture(page, lang) {
             {...task, id:'c', title:'Outside interval', created_at:'2026-07-01T21:00:00Z', due_date:null},
         ];
         db.getCurrentUserProfile = async () => ({user:currentUser, profile:window.fresh || currentUserProfile});
-        window.supabaseClient = {from(table) {
+        window.plans={};
+        window.supabaseClient = {async rpc(name,args) {
+            if (name==='task_follow_up_state') return {data:Object.fromEntries(args.p_ids.map(id=>[id,plans[id]||{}]))};
+            if (name==='save_task_follow_up') {
+                window.followArgs=args;
+                plans[args.p_task]={version:'changed',step:args.p_text,follow:args.p_date,requested:new Date().toISOString()};
+                return {data:'changed'};
+            }
+            throw Error('Unexpected RPC');
+        },from(table) {
             let rows = records;
             const q = {
                 select(columns) { calls.push([table, columns]); return q; },
@@ -57,15 +66,28 @@ async function fixture(page, lang) {
             };
             return q;
         }};
-        XLSX.writeFile = (book,file) => {
-            const bytes = XLSX.write(book,{type:'array', bookType:'xlsx'});
+        const inspect = (bytes,file) => {
             const copy = XLSX.read(bytes,{type:'array',cellNF:true});
             const [sheet,summary] = copy.SheetNames.map(n=>copy.Sheets[n]);
             downloads.push({file, values:XLSX.utils.sheet_to_json(sheet,{header:1,raw:false}),
                 info:XLSX.utils.sheet_to_json(summary,{header:1}), first:sheet.A3, date:sheet.E2});
         };
+        XLSX.writeFile = (book,file) => inspect(XLSX.write(book,{type:'array',bookType:'xlsx'}),file);
+        if (window.TaskReportFiles) {
+            const original = URL.createObjectURL.bind(URL);
+            const blobs = new Map();
+            URL.createObjectURL = blob => {
+                const url=original(blob); blobs.set(url,blob); return url;
+            };
+            HTMLAnchorElement.prototype.click = async function() {
+                const bytes = await blobs.get(this.href).arrayBuffer();
+                if (this.download.endsWith('.pdf')) window.pdfHeader=new TextDecoder().decode(bytes.slice(0,8));
+                else inspect(bytes,this.download);
+            };
+        }
         window.range = (start='2026-07-01', end=start) => {
             const form = document.querySelector('#taskReports form');
+            form.elements.basis.value='created_at';
             form.elements.from.value = start;
             form.elements.to.value = end;
             form.dispatchEvent(new Event('input'));
@@ -102,16 +124,50 @@ async function fixture(page, lang) {
             },role);
             const nav = '#navigationPages [data-view="task_reports"]';
             await page.waitForSelector(nav,{visible:true});
-            assert.equal(await page.$eval(nav + ' span', node=>node.textContent.trim()),lang==='ar'?'تقارير المهام':'Task Reports');
+            assert.equal(await page.$eval(nav + ' span', node=>node.textContent.trim()),lang==='ar'?'متابعة المهام':'Tasks Follow-Up');
             await page.evaluate(()=>Promise.all(document.getAnimations().filter(a=>a.effect.getComputedTiming().iterations!==Infinity).map(a=>a.finished.catch(()=>{}))));
             await page.click(nav);
             await page.waitForSelector('#taskReports form');
+            assert.deepEqual(await page.evaluate(()=>{
+                const f=document.querySelector('#trFields').closest('form').elements;
+                return [f.basis.value,new Date(f.from.value).getUTCDay(),new Date(f.to.value).getUTCDay(),
+                    taskFollowUp.span(f.from.value,f.to.value)];
+            }),['due_date',0,6,6]);
+            assert.deepEqual(await page.evaluate(()=>{
+                const calc=(group,due,finished,day='2026-12-20')=>taskFollowUp.classify({
+                    group,cells:['','','','','2026-12-16',due,finished],state:{}
+                },day);
+                const set=[calc('done','2026-12-16','2026-12-16'),calc('done','2026-12-16','2026-12-17'),
+                    calc('overdue','2026-12-16'),calc('open','2026-12-26'),calc('canceled'),calc('done','2026-12-19')];
+                const m=taskFollowUp.measures(set);
+                return [m.rate,m.completion,m.counts.late,m.counts.unknown,set[2].idle,
+                    calc('open',null,null,'2026-12-19').idle];
+            }),[33,60,1,1,true,false]);
             await page.evaluate(()=>range());
             const ready = () => page.waitForSelector('#trExport:enabled');
             await ready();
             assert.equal(await page.evaluate(()=>document.querySelector('.sidebar-nav [data-view="task_reports"]').style.display),'flex');
             assert.equal(await page.evaluate(()=>document.querySelectorAll('#taskReports tbody tr:not(.tr-detail)').length),2);
             assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth > innerWidth),false);
+            if (process.env.REPORT_BUILD) {
+                await page.click('#trPdf');
+                await page.waitForFunction(()=>window.pdfHeader==='%PDF-1.4');
+                await ready();
+                await page.evaluate(()=>{
+                    const append = document.body.append.bind(document.body);
+                    document.body.append = (...nodes)=>{
+                        append(...nodes);
+                        const frame=nodes.find(node=>node.tagName==='IFRAME');
+                        if (frame) frame.contentWindow.print=()=>{
+                            window.printedPages=frame.contentDocument.images.length;
+                            frame.contentWindow.dispatchEvent(new Event('afterprint'));
+                        };
+                    };
+                });
+                await page.click('#trPrint');
+                await page.waitForFunction(()=>window.printedPages>=2);
+                await ready();
+            }
             if (process.env.REPORT_CAPTURE) {
                 await page.evaluate(()=>Promise.all(document.getAnimations().filter(a=>a.effect.getComputedTiming().iterations!==Infinity).map(a=>a.finished.catch(()=>{}))));
                 await page.screenshot({path:'tmp/tasks-'+lang+'.png',fullPage:true});
@@ -171,6 +227,19 @@ async function fixture(page, lang) {
             await page.click('#trReset');
             await page.click('#taskReports .tr-expand');
             assert.ok(await page.$('#taskReports .tr-detail:not([hidden]) dd'));
+            await page.click('.fu-team summary');
+            await page.click('.fu-team [data-person]');
+            assert.ok(await page.$eval('#trEmployee',s=>s.value));
+            await page.click('#trReset');
+            await page.click('.fu-signals [data-focus="attention"]');
+            assert.equal(await page.$$eval('#taskReports .tr-expand',n=>n.length),1);
+            await page.type('#fuPanel textarea','Review proof');
+            await page.click('#fuPanel [value=request]');
+            await page.waitForSelector('#fuPanel [value=request]:disabled');
+            await ready();
+            assert.deepEqual(await page.evaluate(()=>[followArgs.p_task,followArgs.p_action,followArgs.p_members,
+                followArgs.p_text]),['a','request',['one','two'],'Review proof']);
+            await page.click('#trReset');
             for (const w of [320,375,430,600,768,900,1024,1400,width]) {
                 await page.setViewport({width:w,height:900});
                 await page.evaluate(()=>{
@@ -263,6 +332,22 @@ async function fixture(page, lang) {
             await page.evaluate(()=>{clearSessionViewState(); window.release();});
             assert.equal(await page.evaluate(()=>downloads.length),2);
             assert.deepEqual(errors,[]);
+            assert.deepEqual(await page.evaluate(async()=>{
+                const host=document.createElement('div');
+                document.body.append(host);
+                currentUser={id:'one'};
+                currentUserRole='EMPLOYEE';
+                currentUserProfile={id:'one',role:'EMPLOYEE',is_active:true};
+                currentView='tasks';
+                window.appUserPermissions=['tasks'];
+                window.activeTaskDetail={id:'a',assignee_id:'one',assignee_ids:['one','two'],status:'todo'};
+                await taskFollowUp.assignee(host,activeTaskDetail);
+                const opened=host.querySelector('details').open;
+                host.querySelector('select').value='client';
+                host.querySelector('textarea').value='Awaiting confirmation';
+                host.querySelector('form').requestSubmit();
+                return [opened,followArgs.p_action,followArgs.p_reason,followArgs.p_version,taskReports.allowed()];
+            }),[true,'reply','client','changed',false]);
             await page.close();
         }
         console.log('Task report roles, date boundaries, archive scope, RTL, Excel, pagination and stale exports passed.');

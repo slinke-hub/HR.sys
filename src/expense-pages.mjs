@@ -70,7 +70,7 @@ function paginate(ctx,tables,ar){
   return pages;
 }
 
-function draw(ctx,page,number,count,{ar,t,from,to}) {
+function draw(ctx,page,number,count,{ar,t,from,to,heading,subtitle}) {
   const start=ar?width-pad:pad,end=width-start;
   const align=ar?'right':'left',other=ar?'left':'right';
   const fill=(x,y,w,h,color)=>{ctx.fillStyle=color;ctx.fillRect(x,y,w,h);};
@@ -84,10 +84,10 @@ function draw(ctx,page,number,count,{ar,t,from,to}) {
   }
   fill(0,0,width,height,'#FFFFFF');
   fill(0,0,width,7,'#137F79');
-  label(t('Expenses report','تقرير المصروفات'),start,46,29,'#183453',true);
+  label(heading||t('Expenses report','تقرير المصروفات'),start,46,29,'#183453',true);
   label(from+'  –  '+to,start,78,16,'#47617A',false,align,false);
   label('SYS.HR',end,44,22,'#10716D',true,other,false);
-  label(t('Currency · SAR','العملة · ريال سعودي'),end,76,14,'#47617A',false,other);
+  label(subtitle||t('Currency · SAR','العملة · ريال سعودي'),end,76,14,'#47617A',false,other);
   fill(pad,99,full,1,'#BCCDDC');
   for(const {name,row,y} of page.items) {
     if(name){
@@ -106,7 +106,7 @@ function draw(ctx,page,number,count,{ar,t,from,to}) {
     }
   }
   fill(pad,height-45,full,1,'#BCCDDC');
-  label(t('SYS.HR   /   Expenses','المصروفات   /   SYS.HR'),start,height-24,13,'#47617A');
+  label(heading||t('SYS.HR   /   Expenses','المصروفات   /   SYS.HR'),start,height-24,13,'#47617A');
   label(number+' / '+count,end,height-24,13,'#47617A',true,other,false);
 }
 
@@ -145,10 +145,10 @@ function pdfFile(images){
 
 let disposePrint;
 export function resetPrint() { disposePrint?.(); }
-async function printPages(images,active) {
+async function printPages(images,active,heading) {
   resetPrint();
   const frame=document.createElement('iframe');
-  frame.title='SYS.HR Expenses';
+  frame.title=heading||'SYS.HR Expenses';
   frame.style.cssText='position:fixed;left:-200vw;top:0;width:1123px;height:794px;border:0';
   document.body.append(frame);
   const urls=images.map(i=>URL.createObjectURL(i));
@@ -198,6 +198,6 @@ export async function pageReport(options){
     }
   } finally {canvas.width=canvas.height=0;}
   if(!active()) return;
-  if(format==='print') return printPages(images,active);
+  if(format==='print') return printPages(images,active,options.heading);
   return pdfFile(images);
 }
