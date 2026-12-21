@@ -68,6 +68,38 @@ const { loadShell } = require('./web-shell-fixture.cjs');
                     canJoinTaskDiscussion(archived),canJoinTaskDiscussion({...sample,created_by:'peer'}),
                     canEditTaskRecord({...sample,created_by:'peer'}),canChangeTaskStageRecord({...sample,assignee_id:'peer'})];
             }),[true,true,false,false,false,false]);
+            const deletion = await page.evaluate(async () => {
+                const task = {...sample,assignee_id:'peer',assignee_ids:['peer'],can_open_task:true,
+                    transfer_removal_id:'handoff', task_list_id:null};
+                const calls = [];
+                Object.assign(db,{
+                    fetchTasks:async()=>[task], fetchTaskComments:async()=>[],
+                    resolveStorageReferences:async()=>[], fetchTaskAttachments:async()=>[],
+                    deleteTask:async()=>{throw Error('Unexpected permanent deletion');},
+                    removeTransferredTask:async(...args)=>{calls.push(args);return {success:true};}
+                });
+                window.scheduleTaskWorkspaceRefresh=()=>{};
+                window.showToast=()=>{};
+                window.taskV2Mode='list';
+                document.getElementById('viewContainer').innerHTML=await renderTasksV2();
+                const enabled=!!document.querySelector('.task-v2-row .task-pipeline-delete:enabled');
+                const blocked=[{transfer_removal_id:null},{assignee_id:'other'},{can_open_task:false},
+                    {assignee_ids:['peer','other']},{archived_at:'2026-12-01'},{status:'completed'}]
+                    .every(change=>!canDeleteTaskRecord({...task,...change},null));
+                window.appUserDisabledFeatures=['task_delete'];
+                const disabled=!canDeleteTaskRecord(task,null);
+                window.appUserDisabledFeatures=[];
+                await window.openTaskDetailsModal(task.id);
+                const button=document.querySelector('#taskSidePanel .task-transfer-delete');
+                button.click();
+                const pending=document.getElementById('confirmModal').classList.contains('show') && calls.length===0;
+                window.closeConfirmModal();
+                button.click();
+                await document.getElementById('confirmModalBtn').onclick();
+                return {enabled,blocked,disabled,pending,calls,removed:!window.taskCache.example};
+            });
+            assert.deepEqual(deletion,{enabled:true,blocked:true,disabled:true,pending:true,
+                calls:[['example','handoff']],removed:true});
             await page.close();
         }
         console.log('Task card creator, assignees, refresh and coworker privacy passed in all views and both languages.');

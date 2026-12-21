@@ -498,6 +498,21 @@ const canMarketingManagerEditTask = task => {
     return isMarketingManagedTaskList(list);
 };
 const canEditTaskRecord = task => !!task && (isTaskAdmin() || task.created_by === currentUser?.id || canMarketingManagerEditTask(task)) && task.can_open_task !== false;
+// Only the secure task projection supplies this reference. The server validates
+// the handoff again under lock, including after a stale confirmation dialog.
+function canRemoveTransferredTask(task) {
+    return !!task?.transfer_removal_id && task.can_open_task === true && !task.archived_at &&
+        !isMq20Profile() && canCurrentUserUseFeature('task_delete') &&
+        !!currentUser?.id && task.assignee_id === currentUser.id &&
+        !(task.assignee_ids || []).some(id => id && id !== currentUser.id) &&
+        !['completed', 'approved', 'done', 'cancelled', 'canceled'].includes(String(task.status).trim().toLowerCase());
+}
+
+function canDeleteTaskRecord(task, list) {
+    return !!task && task.can_open_task !== false && !task.archived_at && !isMq20Profile() &&
+        (isTaskAdmin() || task.created_by === currentUser?.id ||
+        (list?.can_delete_users || []).includes(currentUser?.id) || canRemoveTransferredTask(task));
+}
 const canExecuteMq20ContactDiscussionTask = task => !!task
     && isMq20Profile()
     && task.crm_workflow_kind === 'CONTACT_DISCUSSION'
@@ -5352,6 +5367,14 @@ async function prepareTeamworkTaskDetail(task) {
             header.appendChild(actions);
         }
         actions.innerHTML = `${canApproveCompletion ? `<button type="button" class="btn btn-primary" onclick="approveTaskCompletion('${task.id}')"><i data-lucide="check-circle"></i> ${taskDetailText('Approve', 'اعتماد')}</button>` : ''}${canCompleteAndHandOff ? `<button type="button" class="btn btn-primary task-detail-handoff" onclick="window.handleCompleteAndHandOffTask('${task.id}')"><i data-lucide="check-check"></i> ${taskDetailText('Complete & Hand Off', 'إنهاء وتسليم')}</button>` : ''}${canEdit ? `<button type="button" class="btn btn-primary task-detail-edit" onclick="openEditTaskModal(document.getElementById('detailsTaskId').value)"><i data-lucide="pencil"></i> ${taskDetailText('Edit', 'تعديل')}</button>` : ''}<button type="button" class="task-detail-close" aria-label="${taskDetailText('Close task', 'إغلاق المهمة')}" title="${taskDetailText('Close task', 'إغلاق المهمة')}" onclick="window.closeTaskDetailsModal()"><i data-lucide="x" aria-hidden="true"></i></button>`;
+        if (canRemoveTransferredTask(task)) {
+            const remove = document.createElement('button');
+            remove.type = 'button';
+            remove.className = 'btn btn-danger task-transfer-delete';
+            remove.textContent = taskDetailText('Delete', 'حذف');
+            remove.onclick = () => window.handleDeleteTask(task.id);
+            actions.insertBefore(remove, actions.querySelector('.task-detail-close'));
+        }
         header.querySelector('.close-modal')?.remove();
     }
     const grid = panel.querySelector('.task-details-grid');
@@ -9271,8 +9294,7 @@ function renderTaskCard(task) {
     // through the pipeline.
     const canChangeTaskStage = canChangeTaskStageRecord(task);
     const canEditTask = canEditTaskRecord(task) && !isMq20Profile();
-    const canDeleteTask = task.can_open_task !== false && !isMq20Profile() && (isTaskAdmin() || task.created_by === currentUser?.id
-        || (taskList?.can_delete_users || []).includes(currentUser?.id));
+    const canDeleteTask = canDeleteTaskRecord(task, taskList);
     const parentTask = task.parent_task_id ? window.taskCache?.[task.parent_task_id] : null;
     const priorityLabel = task.priority === 'urgent' ? 'Urgent' : `${task.priority || 'medium'}`.replace(/^./, value => value.toUpperCase());
     const { assigned: assigneeLabel, creator: creatorName } = taskCardPeople(task);
@@ -9529,8 +9551,7 @@ async function renderTasksV2() {
             : [task.assignee_id, task.supervisor_id].includes(currentUser?.id))) && task.can_open_task !== false;
         const canEditTask = canEditTaskRecord(task) && !isMq20Profile();
         const taskList = taskListsById.get(String(task.task_list_id));
-        const canDeleteTask = task.can_open_task !== false && !isMq20Profile() && (isTaskAdmin() || task.created_by === currentUser?.id
-            || (taskList?.can_delete_users || []).includes(currentUser?.id));
+        const canDeleteTask = canDeleteTaskRecord(task, taskList);
         const prioColor = task.priority === 'high' || task.priority === 'urgent' ? 'var(--color-warning)' : (task.priority === 'critical' ? 'var(--color-danger)' : 'var(--color-text-secondary)');
         const isCompleted = task.status === 'completed';
         const stageCheckColor = {
@@ -11939,8 +11960,7 @@ window.openEditTaskModal = async function (id) {
         if (editTaskFilesProjectVisible) editTaskFilesProjectVisible.checked = false;
 
         const taskList = (window.taskListsCache || []).find(list => list.id === task.task_list_id);
-        const canDeleteTask = task.can_open_task !== false && !isMq20Profile() && (isTaskAdmin() || task.created_by === currentUser?.id
-            || (taskList?.can_delete_users || []).includes(currentUser?.id));
+        const canDeleteTask = canDeleteTaskRecord(task, taskList);
         const deleteBtn = document.getElementById('editTaskDeleteBtn');
         if (deleteBtn) {
             deleteBtn.style.display = canDeleteTask ? '' : 'none';
@@ -12173,14 +12193,20 @@ window.handleDeleteTask = async function (id) {
     if (!window.requireFeature('task_delete')) return;
     const task = window.taskCache?.[id];
     const taskList = task ? (window.taskListsCache || []).find(list => list.id === task.task_list_id) : null;
-    const canDeleteTask = !!task && !isMq20Profile() && (isTaskAdmin() || task.created_by === currentUser?.id
-        || (taskList?.can_delete_users || []).includes(currentUser?.id));
-    if (!canDeleteTask) {
+    if (!canDeleteTaskRecord(task, taskList)) {
         showToast(window.t('msg_toast_32') || 'Only the task creator or an administrator can delete this task.', 'warning');
         return;
     }
-    window.showConfirmModal("Delete Task", t('confirm_delete') || "Are you sure you want to delete this task?", async () => {
-        const { error } = await db.deleteTask(id);
+    const handoff = canRemoveTransferredTask(task) ? task.transfer_removal_id : null;
+    const epoch = viewSessionEpoch;
+    const message = handoff ? taskDetailText(
+        'Remove this transferred task for everyone? An administrator can recover it. Files and linked deals will be kept.',
+        'هل تريد حذف هذه المهمة المنقولة لدى الجميع؟ يمكن للمسؤول استعادتها. ستبقى الملفات والصفقات المرتبطة محفوظة.'
+    ) : t('confirm_delete') || 'Are you sure you want to delete this task?';
+    window.showConfirmModal(taskDetailText('Delete task', 'حذف المهمة'), message, async () => {
+        if (epoch !== viewSessionEpoch || !window.requireFeature('task_delete')) return;
+        const { error } = handoff ? await db.removeTransferredTask(id, handoff) : await db.deleteTask(id);
+        if (epoch !== viewSessionEpoch) return;
         if (error) {
             showToast(t('toast_failed_to_delete_task'), "danger");
         } else {
@@ -12200,7 +12226,7 @@ window.handleDeleteTask = async function (id) {
             const editFileInput = document.getElementById('editTaskFiles');
             if (editFileInput) editFileInput.value = '';
 
-            db.triggerWebhooks('task_deleted', { task_id: id }).catch(error => console.warn('Task deletion webhook failed:', error));
+            if (!handoff) db.triggerWebhooks('task_deleted', { task_id: id }).catch(error => console.warn('Task deletion webhook failed:', error));
             document.getElementById('editTaskModal')?.classList.remove('active');
             window.syncTaskStageEmptyStates?.();
             window.scheduleTaskWorkspaceRefresh(0);
