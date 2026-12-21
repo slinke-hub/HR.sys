@@ -320,7 +320,39 @@
 #taskReports .fu-labels, #taskReports .fu-team small { color:var(--text-secondary); }
 #taskReports .fu-columns { display:grid; gap:14px; grid-template-columns:minmax(0,1.95fr) minmax(300px,1fr); align-items:start; }
 #taskReports .fu-columns:has(aside[hidden]) { grid-template-columns:minmax(0,1fr); }
-#taskReports #trCount { padding:15px 18px; scroll-margin-top:88px; }
+#taskReports .fu-list-heading, #fuBulk .fu-bulk-actions {
+    display:flex; align-items:center; flex-wrap:wrap; gap:10px;
+}
+#taskReports .fu-list-heading { padding:12px 16px; }
+#taskReports #trCount { margin:0; margin-inline-end:auto; scroll-margin-top:88px; }
+#taskReports #trBulk { min-height:40px; font-size:.84rem; gap:8px; white-space:normal; }
+#taskReports #fuBulk[open] {
+    display:flex; flex-direction:column; gap:12px; box-sizing:border-box; width:min(42rem,94vw);
+    margin:auto; padding:clamp(14px,3vw,24px); max-height:92dvh; overflow:auto;
+    border:1px solid var(--border-default); border-radius:18px;
+    background:var(--bg-surface); color:var(--text-primary); overflow-wrap:anywhere;
+}
+#fuBulk::backdrop { background:rgba(6,14,32,.62); }
+#fuBulk > * { flex:none; margin:0; min-width:0; }
+#fuBulk [role=status] { color:var(--info); font-size:.9rem; font-weight:600; }
+#fuBulk small { color:var(--text-secondary); line-height:1.5; }
+#fuBulk .fu-choices {
+    flex:0 1 auto; min-height:90px; max-height:42dvh; overflow:auto; overscroll-behavior:contain;
+    border:1px solid var(--border-default); border-radius:12px;
+}
+#fuBulk .fu-check { display:flex; gap:12px; align-items:center; cursor:pointer; font-size:.88rem; }
+#fuBulk .fu-check input { flex:none; }
+#fuBulk .fu-check > span { display:grid; gap:4px; min-width:0; }
+#fuBulk .fu-choices .fu-check { padding:12px; }
+#fuBulk .fu-choices .fu-check + .fu-check { border-top:1px solid var(--border-default); }
+#fuBulk .fu-choices .fu-check:has(:checked) { background:var(--info-soft); }
+#fuBulk .fu-bulk-actions { justify-content:flex-end; }
+#fuBulk .btn { min-height:42px; white-space:normal; font-size:.85rem; }
+@media (max-width:520px) {
+    #fuBulk .fu-bulk-actions { gap:5px; }
+    #fuBulk .btn { flex:1 1 auto; padding-inline:8px; }
+    #taskReports #trBulk { flex:1 1 auto; }
+}
 #taskReports .fu-columns :is(td,th) { padding:13px 12px; }
 #taskReports [data-report-id][aria-current=true] { background:var(--info-soft); box-shadow:inset 3px 0 var(--brand-accent); }
 #taskReports #fuPanel { position:sticky; top:84px; padding:18px; overflow-wrap:anywhere; scroll-margin-top:90px; }

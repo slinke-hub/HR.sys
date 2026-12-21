@@ -242,7 +242,12 @@ window.taskReports = (() => {
                         </button>`).join('')}
                 </div>
                 <div class="fu-columns"><div class="tr-panel">
-                    <h2 role="status" id="trCount"></h2>
+                    <div class="fu-list-heading">
+                        <h2 role="status" id="trCount"></h2>
+                        <button class="btn btn-primary" type="button" id="trBulk" aria-haspopup="dialog" hidden>
+                            <i data-lucide="send"></i>${text('Bulk request updates','طلب تحديثات جماعية')}
+                        </button>
+                    </div>
                     <div class="tr-scroll">
                         <table aria-label="${text('Report preview', 'معاينة التقرير')}"><thead><tr>
                             <th scope="col">${headers[0]}</th><th scope="col">${headers[1]}</th>
@@ -265,7 +270,8 @@ window.taskReports = (() => {
         const extra = {attention:text('Needs attention','تحتاج متابعة'),idle:text('Inactive','دون تحديث'),
             blocked:text('Blocked','متعطلة'),pending:text('Awaiting reply','بانتظار الرد'),...follow.outcomes()};
         const exportButtons=[save,el('#trPrint'),el('#trPdf')];
-        const lockExports = locked => exportButtons.forEach(b=>b.disabled=locked);
+        const bulk = el('#trBulk');
+        const lockExports = locked => [...exportButtons,bulk].forEach(b=>b.disabled=locked);
         let revision = 0, rows = [], page = 0, busy = false, status = 'all';
         const selection = () => ({
             field: controls.basis.value, from: controls.from.value, to: controls.to.value,
@@ -326,6 +332,13 @@ window.taskReports = (() => {
             results.hidden = !rows.length;
             const found = searched();
             const list = found.filter(row => matches(row, status));
+            const overdue = list.filter(r=>r.editable && r.group==='overdue' && r.assignees.some(p=>p.id!==id));
+            bulk.hidden = !overdue.length;
+            bulk.onclick = () => {
+                const stamp=revision;
+                const active=()=>current() && revision===stamp && !busy;
+                if (active() && overdue.length) follow.bulk(root,overdue,active,()=>load());
+            };
             lockExports(busy || !list.length);
             el('#trExport span').hidden = !list.length;
             el('#trExport span').textContent = list.length;
@@ -403,6 +416,8 @@ window.taskReports = (() => {
         }
         function clear() {
             revision++;
+            el('#fuBulk')?.remove();
+            bulk.onclick=null;
             rows = [];
             prior = [];
             el('#fuSummary').replaceChildren();

@@ -214,5 +214,145 @@ window.taskFollowUp = (() => {
         }
     }
 
-    return {states,classify,measures,people,peopleHeaders,personCells,percent,summary,match,panel,assignee,span,outcomes,reasons};
+    async function bulk(root,rows,valid,reload) {
+        if (root.querySelector('#fuBulk')) return;
+        const dialog=document.createElement('dialog');
+        dialog.id='fuBulk';
+        dialog.setAttribute('aria-labelledby','fuBulkTitle');
+        dialog.dir=currentLang==='ar'?'rtl':'ltr';
+        dialog.innerHTML=`<h2 id="fuBulkTitle">${L('Overdue tasks','المهام المتأخرة')}</h2>
+            <p role="status">${L('Checking recipients…','جارٍ التحقق من المستلمين…')}</p>
+            <label class="fu-check" hidden><input type="checkbox" id="fuAll">${L('Select all','تحديد الكل')}</label>
+            <div class="fu-choices" hidden></div>
+            <div class="fu-form" hidden>
+                <label>${L('Next step for tasks without a plan','الخطوة التالية للمهام التي لا توجد لها خطة')}
+                    <textarea maxlength="500" required rows="2" dir="auto">${L('Please share your progress and any blockers.','يرجى توضيح ما تم إنجازه وأي عوائق.')}</textarea>
+                </label>
+                <label>${L('Follow up on','تاريخ المتابعة')}<input type="date" required></label>
+            </div>
+            <small hidden></small>
+            <div class="fu-bulk-actions">
+                <button type="button" class="btn btn-secondary" id="fuCancel" autofocus>${L('Cancel','إلغاء')}</button>
+                <button type="button" class="btn btn-secondary" id="fuBack" hidden>${L('Back','رجوع')}</button>
+                <button type="button" class="btn btn-primary" id="fuProceed" hidden></button>
+            </div>`;
+        const get=q=>dialog.querySelector(q);
+        const title=get('h2'), status=get('[role=status]'), all=get('#fuAll'), list=get('.fu-choices');
+        const form=get('.fu-form'), step=get('textarea'), date=get('[type=date]'), hint=get('small');
+        const cancel=get('#fuCancel'), back=get('#fuBack'), next=get('#fuProceed');
+        const today=getRiyadhDateISO(), limit=100;
+        date.min=date.value=today;
+        date.max=new Date(Date.parse(today)+366*86400000).toISOString().slice(0,10);
+        let sending=false, refresh=false;
+        const active=()=>dialog.open && dialog.isConnected && valid();
+        dialog.oncancel=e=>{ if (sending) e.preventDefault(); };
+        dialog.onclose=()=>{ dialog.remove(); if (refresh && valid()) reload(); };
+        cancel.onclick=()=>dialog.close();
+        root.append(dialog);
+        dialog.showModal();
+
+        function finish(message) {
+            sending=false;
+            refresh=true;
+            list.hidden=all.parentElement.hidden=form.hidden=next.hidden=back.hidden=hint.hidden=true;
+            status.textContent=message;
+            cancel.disabled=false;
+            cancel.textContent=L('Close','إغلاق');
+            cancel.focus();
+        }
+        const choices=[];
+        try {
+            for (let start=0;start<rows.length;start+=limit) {
+                const chunk=rows.slice(start,start+limit);
+                const items=chunk.map(r=>({id:r.id,version:r.state.version||null,due:r.cells[5],members:r.assignees.map(p=>p.id)}));
+                const {data,error}=await window.supabaseClient.rpc('bulk_overdue_requests',{p_items:items,p_send:false});
+                if (!active()) return;
+                if (error || !data || typeof data!=='object' || Array.isArray(data)) throw Error();
+                items.forEach((item,i)=>{
+                    if (!Object.hasOwn(data,item.id)) return;
+                    const notify=data[item.id], row=chunk[i];
+                    if (!Array.isArray(notify) || !notify.length || notify.some(id=>!item.members.includes(id))) throw Error();
+                    const names=row.assignees.filter(p=>notify.includes(p.id)).map(p=>`<bdi>${esc(p.name)}</bdi>`);
+                    choices.push({row,item:{...item,notify},names:names.join(' · ')});
+                });
+            }
+        } catch {
+            if (active()) finish(L('Could not verify recipients. Close to refresh.','تعذر التحقق من المستلمين. أغلق للتحديث.'));
+            return;
+        }
+        if (!choices.length) {
+            finish(L('No eligible overdue tasks. Unanswered requests can be repeated after 24 hours.',
+                'لا توجد مهام متأخرة مؤهلة. يمكن تكرار الطلب بعد ٢٤ ساعة إذا لم يصل رد.'));
+            return;
+        }
+        list.innerHTML=choices.map(({row,item,names})=>`<label class="fu-check"><input type="checkbox">
+            <span><strong dir="auto">${esc(row.cells[0])}</strong><span>${names}</span>
+            <small>${L('Due','الاستحقاق')} <bdi>${esc(item.due)}</bdi>${row.state.step?' · '+L('Plan retained','ستُحفظ الخطة الحالية'):''}</small></span></label>`).join('');
+        const boxes=[...list.querySelectorAll('input')];
+        const selection=()=>choices.filter((_,i)=>boxes[i].checked);
+        function render(review) {
+            const selected=selection(), count=selected.length;
+            const recipients=selected.flatMap(c=>c.item.notify);
+            const people=new Set(recipients).size;
+            title.textContent=review?L('Review requests','مراجعة الطلبات'):L('Overdue tasks','المهام المتأخرة');
+            status.textContent=review?
+                L(`${count} ${count===1?'task':'tasks'} · ${people} ${people===1?'employee':'employees'} · ${recipients.length} ${recipients.length===1?'notification':'notifications'}`,
+                    `المهام ${count} · الموظفون ${people} · الإشعارات ${recipients.length}`):
+                L(`${count} of ${choices.length} selected · Up to 100 per batch`,`تم تحديد ${count} من ${choices.length} · حتى ١٠٠ مهمة في الدفعة`);
+            hint.hidden=list.hidden=next.hidden=false;
+            hint.textContent=review?L('Each listed employee gets one in-app notification per task. Existing plans stay unchanged.',
+                'يتلقى كل موظف مذكور إشعارًا داخل التطبيق لكل مهمة. تبقى الخطط الحالية دون تغيير.'):
+                L('All eligible assignees are included on shared tasks. Unanswered requests are excluded for 24 hours.',
+                'تشمل المهام المشتركة جميع المكلفين المؤهلين. تُستبعد الطلبات التي لم يُرد عليها لمدة ٢٤ ساعة.');
+            all.parentElement.hidden=review;
+            all.checked=count===Math.min(choices.length,limit);
+            all.indeterminate=count>0 && !all.checked;
+            all.parentElement.lastChild.textContent=choices.length<=limit?L('Select all','تحديد الكل'):
+                count?L('Clear selection','مسح التحديد'):L('Select the first 100','تحديد أول ١٠٠ مهمة');
+            boxes.forEach(box=>{
+                box.parentElement.hidden=review && !box.checked;
+                box.hidden=review;
+                box.disabled=review || (!box.checked && count>=limit);
+            });
+            form.hidden=!review || selected.every(c=>c.row.state.step && c.row.state.follow);
+            back.hidden=!review;
+            next.disabled=!count || count>limit;
+            next.textContent=review?L('Send requests','إرسال الطلبات'):L('Review','مراجعة');
+        }
+        all.onchange=()=>{
+            const check=choices.length<=limit?all.checked:!selection().length;
+            boxes.forEach((box,i)=>box.checked=check && i<limit);
+            render(false);
+        };
+        list.onchange=()=>render(false);
+        back.onclick=()=>{render(false); next.focus();};
+        next.onclick=async()=>{
+            if (!active() || sending || next.disabled) return;
+            if (back.hidden) {
+                render(true);
+                list.scrollTop=dialog.scrollTop=0;
+                back.focus({preventScroll:true});
+                return;
+            }
+            step.setCustomValidity(step.value.trim()?'':L('Enter a next step.','أدخل الخطوة التالية.'));
+            if (!form.hidden && (!step.reportValidity() || !date.reportValidity())) return;
+            sending=cancel.disabled=back.disabled=next.disabled=step.disabled=date.disabled=true;
+            status.textContent=L('Sending requests…','جارٍ إرسال الطلبات…');
+            const items=selection().map(c=>c.item);
+            try {
+                const {data,error}=await window.supabaseClient.rpc('bulk_overdue_requests',{
+                    p_items:items,p_send:true,p_step:form.hidden?null:step.value.trim(),p_follow:form.hidden?null:date.value
+                });
+                if (!active()) return;
+                if (error || items.some(i=>JSON.stringify(data?.[i.id])!==JSON.stringify(i.notify))) throw Error();
+                finish(L(`Requests sent · Tasks updated ${items.length}`,`تم إرسال الطلبات · عدد المهام ${items.length}`));
+            } catch {
+                if (active()) finish(L('Could not confirm delivery. Close to refresh and check pending requests before retrying.',
+                    'تعذر تأكيد الإرسال. أغلق للتحديث وتحقق من الطلبات المعلقة قبل المحاولة مجددًا.'));
+            }
+        };
+        render(false);
+    }
+
+    return {states,classify,measures,people,peopleHeaders,personCells,percent,summary,match,panel,assignee,span,outcomes,reasons,bulk};
 })();
