@@ -2939,6 +2939,18 @@ const db = {
             return { success: false, error };
         }
     },
+    async removeTransferredTask(taskId, handoffId) {
+        // Never fall back to the permanent delete path.
+        try {
+            const { data, error } = await supabaseClient.rpc('remove_transferred_task', {
+                p_task_id: taskId, p_handoff: handoffId
+            });
+            if (error || data !== true) throw error || new Error('Task no longer eligible');
+            return { success: true };
+        } catch (error) {
+            return { success: false, error };
+        }
+    },
     async deleteTask(taskId) {
         if (!supabaseClient) return { success: false, error: { message: "Not connected" } };
         try {
