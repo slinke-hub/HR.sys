@@ -177,6 +177,13 @@ async function fixture(page, lang) {
                     const toggle = document.querySelector('#trDates');
                     if (toggle.offsetWidth && toggle.getAttribute('aria-expanded')==='false') toggle.click();
                 });
+                const centeredDates = await page.$$eval('#trFields input[type=date]', inputs=>inputs.map(input=>{
+                    const style = getComputedStyle(input);
+                    return input.clientWidth > 0 && input.scrollWidth <= input.clientWidth + 1 &&
+                        getComputedStyle(input.parentElement).textAlign === 'center' &&
+                        style.justifyContent === 'center' && style.alignContent === 'center';
+                }));
+                assert.deepEqual(centeredDates,[true,true],lang+' '+w+' date alignment');
                 const clipped = await page.evaluate(()=>[...document.querySelectorAll('#taskReports, #taskReports :is(.tr-fields,.tr-panel,.tr-scroll,table,td,button,.tr-totals,.tr-toolbar,#trEmployee)')]
                     .filter(e=>e.scrollWidth > e.clientWidth+2 || e.getBoundingClientRect().right > innerWidth+1 || e.getBoundingClientRect().left < -1)
                     .map(e=>[e.className||e.id||e.textContent.slice(0,20),e.scrollWidth,e.clientWidth]));

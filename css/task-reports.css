@@ -61,7 +61,17 @@
     font-family: inherit;
     font-size: .88rem;
 }
-#taskReports input[type=date] { direction: ltr; line-height: normal; }
+#taskReports .tr-fields label:has(input[type=date]) { text-align: center; }
+#taskReports input[type=date] {
+    direction: ltr;
+    line-height: normal;
+    text-align: center;
+    justify-content: center;
+    align-content: center;
+}
+#taskReports input[type=date]::-webkit-date-and-time-value { text-align: center; }
+#taskReports input[type=date]::-webkit-datetime-edit { flex: none; text-align: start; padding: 0; }
+#taskReports input[type=date]::-webkit-calendar-picker-indicator { margin: 0; }
 #taskReports #trDates { display: none; }
 #taskReports .tr-options { font-size: .85rem; color: var(--text-secondary); }
 #taskReports .tr-periods { padding: 3px; background: var(--bg-subtle); border-radius: 12px; gap: 2px; }
