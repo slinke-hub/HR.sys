@@ -37,6 +37,7 @@ declare
   items jsonb; preview jsonb; changed jsonb; state jsonb;
 begin
   if has_function_privilege('anon','public.bulk_overdue_requests(jsonb,boolean,text,date)','execute')
+    or has_function_privilege('anon','public.my_overdue_update_tasks(uuid)','execute')
     then raise exception 'Excess grants'; end if;
   perform set_config('request.jwt.claim.sub',ids[2]::text,true);
   state:=public.task_follow_up_state(array[a,b]);
@@ -95,11 +96,48 @@ declare
   ids uuid[]:=array(select jsonb_array_elements_text(fixture->'people')::uuid);
   a uuid:=(fixture->>'a')::uuid; b uuid:=(fixture->>'b')::uuid; c uuid:=(fixture->>'c')::uuid;
 begin
-  if (select count(*) from public.notifications where task_id in (a,b,c) and event_type='task_follow_up_request')<>3
-     or (select count(distinct (task_id,user_id)) from public.notifications where event_type='task_follow_up_request'
-       and ((task_id=a and user_id=any(ids[3:4])) or (task_id=b and user_id=ids[3]))
-       and actor_id=ids[2] and push_sent_at is not null)<>3
+  if (select count(*) from public.notifications where actor_id=ids[2] and event_type like 'task_follow_up_%')<>2
+     or not exists(select from public.notifications where event_type='task_follow_up_request' and task_id=a
+       and actor_id=ids[2] and user_id=ids[4] and push_sent_at is not null)
+     or not exists(select from public.notifications where event_type='task_follow_up_batch' and task_id is null
+       and actor_id=ids[2] and user_id=ids[3] and push_sent_at is not null and metadata->>'task_count'='2'
+       and not (metadata ? 'task_ids') and action_url='/?view=tasks')
     then raise exception 'Delivery mismatch'; end if;
+  perform set_config('test.note',(select id::text from public.notifications where actor_id=ids[2]
+    and user_id=ids[3] and event_type='task_follow_up_batch'),true);
 end $verify$;
-select 'PASS' as bulk_request_tests;
+set local role authenticated;
+do $inbox$
+declare
+  fixture jsonb:=current_setting('test.batch')::jsonb;
+  ids uuid[]:=array(select jsonb_array_elements_text(fixture->'people')::uuid);
+  a uuid:=(fixture->>'a')::uuid; b uuid:=(fixture->>'b')::uuid;
+  note uuid:=current_setting('test.note')::uuid;
+  tasks jsonb;
+begin
+  perform set_config('request.jwt.claim.sub',ids[4]::text,true);
+  if public.my_overdue_update_tasks(note)<>'[]' then raise exception 'Shared task leaked list'; end if;
+  perform set_config('request.jwt.claim.sub',ids[3]::text,true);
+  tasks:=public.my_overdue_update_tasks(note);
+  if jsonb_array_length(tasks)<>2 or tasks->0->>'id' is distinct from a::text
+    or tasks->1->>'id' is distinct from b::text then raise exception 'Grouped list incomplete'; end if;
+  perform public.save_task_follow_up(a,(tasks->0->>'version')::uuid,ids[3:4],'reply','On track',null,'none');
+  tasks:=public.my_overdue_update_tasks(note);
+  if jsonb_array_length(tasks)<>1 or tasks->0->>'id' is distinct from b::text
+    then raise exception 'Reply affected other tasks'; end if;
+end $inbox$;
+reset role;
+do $reassign$
+declare
+  fixture jsonb:=current_setting('test.batch')::jsonb;
+  ids uuid[]:=array(select jsonb_array_elements_text(fixture->'people')::uuid);
+  b uuid:=(fixture->>'b')::uuid;
+begin
+  perform set_config('request.jwt.claim.sub',ids[1]::text,true);
+  update public.tasks set assignee_id=ids[4],assignee_ids=array[ids[4]] where id=b;
+  perform set_config('request.jwt.claim.sub',ids[3]::text,true);
+  if public.my_overdue_update_tasks(current_setting('test.note')::uuid)<>'[]'
+    then raise exception 'Reassigned task still listed'; end if;
+end $reassign$;
+select 'PASS' as grouped_request_tests;
 rollback;

@@ -2647,6 +2647,7 @@ function localizeNotificationMessage(value) {
     const source = String(value ?? '');
     if (currentLang !== 'ar' || !source.trim()) return source;
     const rules = [
+        [/^Updates requested for (\d+) overdue tasks\.$/, match => `مطلوب تحديث المهام المتأخرة (${match[1]})`],
         [/^Your leave request has been (.+)\.$/i, match => `تم تحديث طلب إجازتك إلى: ${taskDetailValue(match[1], 'status')}.`],
         [/^Your expense request has been (.+)\.$/i, match => `تم تحديث طلب المصروفات إلى: ${taskDetailValue(match[1], 'status')}.`],
         [/^You have been assigned a new task:\s*(.+)$/i, match => `تم تعيين مهمة جديدة لك: ${match[1]}`],
@@ -14766,6 +14767,10 @@ window.openNotificationDestination = async function (notificationId) {
     if (!await inbox.mark(notification) || !valid() || currentView!==previous || !hasExplicitPageGrant(actionView)) return;
     window.toggleNotifications(false);
 
+    if (actionView==='tasks' && notification.event_type==='task_follow_up_batch') {
+        await window.taskFollowUp.openBatch(notification.id,()=>valid() && currentView===previous && hasExplicitPageGrant('tasks'));
+        return;
+    }
     if (notification.event_type === 'crm_design_task_approval_requested') {
         await renderView('approvals');
         if (!valid()||currentView!=='approvals') return;

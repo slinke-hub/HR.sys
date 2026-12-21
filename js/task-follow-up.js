@@ -176,24 +176,31 @@ window.taskFollowUp = (() => {
         };
     }
 
-    async function assignee(host,task) {
-        const ids=[...new Set([task.assignee_id,...(task.assignee_ids||[])].filter(Boolean))];
+    async function assignee(host,task,batch=null) {
+        const ids=batch?task.members:[...new Set([task.assignee_id,...(task.assignee_ids||[])].filter(Boolean))];
         if (!host || !ids.includes(currentUser?.id) || !window.supabaseClient?.rpc ||
             task.archived_at || isMq20Profile() || !hasExplicitPageGrant('tasks') ||
             ['completed','approved','done','canceled','cancelled'].includes(String(task.status).trim().toLowerCase())) return;
         const epoch=viewSessionEpoch, actor=currentUser.id;
-        const active=()=>epoch===viewSessionEpoch && currentUser?.id===actor && host.isConnected && window.activeTaskDetail?.id===task.id;
+        const active=()=>epoch===viewSessionEpoch && currentUser?.id===actor && host.isConnected &&
+            (batch?batch.active():window.activeTaskDetail?.id===task.id);
         try {
-            const s=(await states(window.supabaseClient,[task.id],null,active,true)).get(task.id);
+            const s=batch?task:(await states(window.supabaseClient,[task.id],null,active,true)).get(task.id);
             if (!s || !active()) return;
-            host.innerHTML=`<details class="fu-reply" ${pending(s)?'open':''}><summary>${pending(s)?L('Update requested','مطلوب تحديث'):L('Update progress','تحديث التقدم')}</summary>
+            const caption=batch?`<bdi>${esc(getLocalizedTaskTitle(task)||L('Task','مهمة'))}</bdi>
+                <small>${L('Due','الاستحقاق')} <bdi>${esc(task.due_date||'—')}</bdi></small>`:
+                pending(s)?L('Update requested','مطلوب تحديث'):L('Update progress','تحديث التقدم');
+            host.innerHTML=`<details class="fu-reply" ${!batch && pending(s)?'open':''}><summary>${caption}</summary>
                 <form class="fu-form">
                 ${s.step?`<p dir="auto">${esc(s.step)}</p><small>${L('Follow up on','تاريخ المتابعة')} · ${esc(s.follow)}</small>`:''}
                 <label>${L('Delay reason','سبب التأخير')}<select>${Object.entries(reasons()).map(([k,v])=>`<option value="${k}" ${s.reason===k?'selected':''}>${v}</option>`).join('')}</select></label>
                 <label>${L('Progress update','مستجدات التنفيذ')}<textarea required maxlength="500" rows="2">${esc(s.progress)}</textarea></label>
-                <button type="submit" class="btn btn-primary">${L('Send update','إرسال التحديث')}</button><small role="status"></small>
+                <button type="submit" class="btn btn-primary">${L('Send update','إرسال التحديث')}</button>
+                ${batch?`<button type="button" class="btn btn-secondary">${L('Open task','فتح المهمة')}</button>`:''}
+                <small role="status"></small>
                 </form></details>`;
             const form=host.querySelector('form'),button=form.querySelector('button');
+            if (batch) form.querySelector('[type=button]').onclick=()=>{if (active()) batch.open(task.id);};
             form.onsubmit=async event=>{
                 event.preventDefault();
                 if (!active()||button.disabled) return;
@@ -202,7 +209,8 @@ window.taskFollowUp = (() => {
                     await save(task.id,s.version,ids,'reply',form.querySelector('textarea').value,null,form.querySelector('select').value);
                     if (active()) {
                         showToast(L('Update saved','تم حفظ التحديث'),'success');
-                        await assignee(host,task);
+                        if (batch) batch.done(host);
+                        else await assignee(host,task);
                     }
                 } catch {
                     button.disabled=false;
@@ -211,6 +219,53 @@ window.taskFollowUp = (() => {
             };
         } catch {
             if (active()) host.textContent=L('Progress updates unavailable. Reopen the task to retry.','تعذر تحميل المتابعة. أعد فتح المهمة للمحاولة.');
+        }
+    }
+
+    async function openBatch(noteId,valid) {
+        if (!valid() || isMq20Profile() || document.getElementById('fuInbox')) return;
+        const dialog=document.createElement('dialog');
+        dialog.id='fuInbox';
+        dialog.dir=currentLang==='ar'?'rtl':'ltr';
+        dialog.setAttribute('aria-labelledby','fuInboxTitle');
+        dialog.innerHTML=`<h2 id="fuInboxTitle">${L('Requested updates','التحديثات المطلوبة')}</h2>
+            <p role="status">${L('Checking tasks…','جارٍ التحقق من المهام…')}</p>
+            <div class="fu-inbox-list"></div>
+            <button class="btn btn-secondary" type="button" autofocus>${L('Close','إغلاق')}</button>`;
+        const close=dialog.querySelector('button'),list=dialog.querySelector('.fu-inbox-list'),status=dialog.querySelector('p');
+        close.onclick=()=>dialog.close();
+        dialog.onclose=()=>dialog.remove();
+        document.getElementById('viewContainer').append(dialog);
+        dialog.showModal();
+        const active=()=>dialog.open && dialog.isConnected && valid();
+        const update=()=>{
+            const count=list.childElementCount;
+            status.textContent=count?L(`Pending updates · ${count}. Select a task to reply.`,`التحديثات المعلقة · ${count}. اختر مهمة للرد.`):
+                L('No updates are pending for this request.','لا توجد تحديثات معلقة لهذا الطلب.');
+        };
+        const batch={active,open(id){
+            dialog.close();
+            window.openTaskNotification(id);
+        },done(host){
+            const next=host.nextElementSibling||host.previousElementSibling;
+            host.remove();
+            update();
+            (next?.querySelector('summary')||close).focus();
+        }};
+        try {
+            const {data,error}=await window.supabaseClient.rpc('my_overdue_update_tasks',{p_notification:noteId});
+            if (!active()) return;
+            if (error || !Array.isArray(data)) throw Error();
+            for (const task of data) {
+                if (!task.members?.includes(currentUser.id)) continue;
+                const host=document.createElement('div');
+                list.append(host);
+                assignee(host,task,batch);
+            }
+            update();
+        } catch {
+            if (active()) status.textContent=L('Could not load tasks. Reopen this notification to retry.',
+                'تعذر تحميل المهام. أعد فتح الإشعار للمحاولة مجددًا.');
         }
     }
 
@@ -296,12 +351,12 @@ window.taskFollowUp = (() => {
             const people=new Set(recipients).size;
             title.textContent=review?L('Review requests','مراجعة الطلبات'):L('Overdue tasks','المهام المتأخرة');
             status.textContent=review?
-                L(`${count} ${count===1?'task':'tasks'} · ${people} ${people===1?'employee':'employees'} · ${recipients.length} ${recipients.length===1?'notification':'notifications'}`,
-                    `المهام ${count} · الموظفون ${people} · الإشعارات ${recipients.length}`):
+                L(`${count} ${count===1?'task':'tasks'} · ${people} ${people===1?'employee':'employees'} · ${people} ${people===1?'notification':'notifications'}`,
+                    `المهام ${count} · الموظفون ${people} · الإشعارات ${people}`):
                 L(`${count} of ${choices.length} selected · Up to 100 per batch`,`تم تحديد ${count} من ${choices.length} · حتى ١٠٠ مهمة في الدفعة`);
             hint.hidden=list.hidden=next.hidden=false;
-            hint.textContent=review?L('Each listed employee gets one in-app notification per task. Existing plans stay unchanged.',
-                'يتلقى كل موظف مذكور إشعارًا داخل التطبيق لكل مهمة. تبقى الخطط الحالية دون تغيير.'):
+            hint.textContent=review?L('Each employee gets one notification for all their selected tasks. Existing plans stay unchanged.',
+                'يتلقى كل موظف إشعارًا واحدًا بجميع مهامه المحددة. تبقى الخطط الحالية دون تغيير.'):
                 L('All eligible assignees are included on shared tasks. Unanswered requests are excluded for 24 hours.',
                 'تشمل المهام المشتركة جميع المكلفين المؤهلين. تُستبعد الطلبات التي لم يُرد عليها لمدة ٢٤ ساعة.');
             all.parentElement.hidden=review;
@@ -354,5 +409,5 @@ window.taskFollowUp = (() => {
         render(false);
     }
 
-    return {states,classify,measures,people,peopleHeaders,personCells,percent,summary,match,panel,assignee,span,outcomes,reasons,bulk};
+    return {states,classify,measures,people,peopleHeaders,personCells,percent,summary,match,panel,assignee,span,outcomes,reasons,bulk,openBatch};
 })();
