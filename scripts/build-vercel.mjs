@@ -6,6 +6,7 @@ import { buildExpensesWeb } from './build-expenses-web.mjs';
 import { buildCrmWeb } from './build-crm-web.mjs';
 import { build } from 'esbuild';
 import { writeAppLinks } from './app-links.mjs';
+import { buildWebRelease } from './build-web-release.mjs';
 
 const projectRoot = resolve(import.meta.dirname, '..');
 const outputRoot = resolve(projectRoot, 'www-vercel');
@@ -143,6 +144,7 @@ try {
   const reportPath = resolve(sourceRoot,'js/task-reports.js');
   await writeFile(reportPath,reportBundle.outputFiles[0].text+'\n'+await readFile(reportPath,'utf8'));
   await writeAppLinks(sourceRoot, environment);
+  await buildWebRelease(sourceRoot);
   await copySelectedBuild(sourceRoot);
   await verifyOutput(environment);
 } finally {

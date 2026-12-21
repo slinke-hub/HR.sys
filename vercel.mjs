@@ -40,7 +40,7 @@ export const config = {
       continue: true,
     },
     {
-      src: '/index.html',
+      src: '^/(index\\.html|release\\.json)?$',
       headers: { 'Cache-Control': 'no-cache, no-store, must-revalidate' },
       continue: true,
     },
