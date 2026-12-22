@@ -1,4 +1,10 @@
 const ar = {
+    "Generated automatically on save":"يُنشأ تلقائيًا عند الحفظ",
+    "Leave blank to generate a unique code, or enter an existing barcode.":"اترك الحقل فارغًا لإنشاء رمز فريد تلقائيًا، أو أدخل الباركود الموجود على الصنف.",
+    "Leave SKU cells blank for automatic codes. Importing those rows again creates new items.":"اترك خلايا رمز الصنف فارغة لإنشاء رموز تلقائيًا. إعادة استيراد تلك الصفوف ستنشئ أصنافًا جديدة.",
+    "Automatic SKU":"رمز تلقائي",
+    "Item added":"تمت إضافة الصنف",
+    "View item":"عرض الصنف",
     "Excel template": "قالب إكسل",
     "Import Excel": "استيراد من إكسل",
     "Import items": "استيراد الأصناف",

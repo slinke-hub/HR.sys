@@ -164,3 +164,8 @@
 #warehouseRoot .wh .wh-import input[type=file] {position:absolute;inset:0;opacity:0;cursor:pointer;height:100%}
 #warehouseRoot .wh .wh-preview {max-height:35dvh;overflow:auto}
 #warehouseRoot .wh .wh-preview .wh-row {padding:9px 2px}
+
+#warehouseRoot .wh section.wh-created {padding:12px 16px;border-inline-start:4px solid #31bc93}
+#warehouseRoot .wh .wh-created bdi {font-size:17px;color:var(--wh-blue);user-select:all}
+#warehouseRoot .wh input[name=sku_barcode]:placeholder-shown:dir(ltr) {text-align:start}
+#warehouseRoot .wh[dir=rtl] input[name=sku_barcode]:placeholder-shown {direction:rtl;text-align:right}
