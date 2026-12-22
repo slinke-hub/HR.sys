@@ -1,6 +1,8 @@
 import React,{useState as state,useRef,useEffect,createContext,useContext} from 'react';
 import {createRoot} from 'react-dom/client';
-import {Package,Boxes,Truck,Wrench,RefreshCw,Plus,Printer,Pencil,Trash2,ScanLine,X,ClipboardCheck,TriangleAlert,Clock} from 'lucide-react';
+import {readInventory,maxBytes} from './import.mjs';
+import template from './Warehouse-Inventory.xlsx';
+import {Download,Upload,Package,Boxes,Truck,Wrench,RefreshCw,Plus,Printer,Pencil,Trash2,ScanLine,X,ClipboardCheck,TriangleAlert,Clock} from 'lucide-react';
 import {BrowserMultiFormatReader} from '@zxing/browser';
 import QRCode from 'qrcode';
 import JsBarcode from 'jsbarcode';
@@ -30,7 +32,7 @@ function Modal({title,children,onSave,submit='Save',danger=false}){
         <div className="wh-line"><h2>{t(title)}</h2><Btn text="Close" icon={X} kind="icon" disabled={busy} onClick={close}/></div>
         <form onSubmit={e=>{e.preventDefault();if(!busy)onSave?.(input(e.currentTarget))}}>
             <fieldset disabled={busy}>{children}</fieldset>
-            {err&&<p role="alert">{t(err)}</p>}
+            {err&&<p role="alert">{err.row?t('Row')+' '+err.row+' · ':''}{t(err.key||err)}</p>}
             {onSave&&<footer><Btn text="Cancel" disabled={busy} onClick={close}/><Btn type="submit" disabled={busy} text={busy?'Saving…':submit} kind={danger?'danger':'primary'}/></footer>}
         </form>
     </dialog>;
@@ -92,10 +94,18 @@ function App({client,lang,user,t}){
             }
             delete payload.photo;
             if(!live.current)return;
-            const {data:id,error:e}=await client.rpc('warehouse_command',{action,payload});
+            const importing=action==='import';
+            const {data:id,error:e}=importing
+                ?await client.rpc('warehouse_import',{p_items:payload.rows.map(r=>r.item)})
+                :await client.rpc('warehouse_command',{action,payload});
+            if(importing&&['warehouse_duplicate','warehouse_invalid'].includes(e?.message)){
+                const row=payload.rows[Number(e.details)-1];
+                error({row:row?.number,key:e.message==='warehouse_duplicate'?'SKU in use or archived. No items imported.':'Check this row and refresh inventory. No items imported.'});
+                return;
+            }
             if(e||!id)throw e;
             if(!live.current)return;
-            close();notify('Saved');after?.(id);await load();
+            close();notify(importing?'Items imported':'Saved');after?.(id);await load();
         }catch(e){
             const messages={photo:'Use a JPG, PNG or WebP up to 3 MB. Check photo access.',invalid:'Check the entered values.',stale:'This record changed. Refresh and try again.',
                 in_use:'Still in use. Finish pending work first.',reserved:'Stock is reserved for another order.',empty:'No equipment in this zone.',incomplete:'Complete all lines first.'};
@@ -105,7 +115,7 @@ function App({client,lang,user,t}){
     const ctx={...data,scratch:scratch.current,lang,t,user,name,go,tab,open,close,send,busy,err,error,search,find,zone,filter,condition,limit,selected,select,active,pickOrder,audit,pickCount,pics,notify};
     const View=[Catalog,Catalog,Orders,Counts,Labels][tab];
     const allowed=data?.manage?tabs:tabs.slice(0,4);
-    const Dialog=modal&&({zone:ZoneForm,item:ItemForm,condition:Condition,delete:Remove,order:OrderForm,scan:Scan,return:Return,
+    const Dialog=modal&&({excel:ExcelImport,zone:ZoneForm,item:ItemForm,condition:Condition,delete:Remove,order:OrderForm,scan:Scan,return:Return,
         start:StartCount,confirm:Confirm,detail:Detail})[modal.kind];
     return <Context.Provider value={ctx}><div className="wh" dir={lang==='ar'?'rtl':'ltr'} aria-busy={busy}>
         <div className="wh-line"><h1>{t('Warehouse & Equipment Inventory')}</h1><Btn text="Refresh" icon={RefreshCw} kind="icon" disabled={busy} onClick={()=>{set(null);load()}}/></div>
@@ -160,7 +170,7 @@ function Catalog(){
     return <>
         {!tab&&<Overview/>}
         <div className="wh-line"><h2>{t(tab?'Equipment catalog':'Equipment')} <small>{rows.length}</small></h2>
-            {manage&&<div className="wh-tools"><Btn icon={Printer} text="Print labels" onClick={()=>go(4)}/><Btn kind="primary" icon={Plus} text="Add item" onClick={()=>open({kind:'item'})}/></div>}</div>
+            {manage&&<div className="wh-tools"><DownloadTemplate/><Btn icon={Upload} text="Import Excel" onClick={()=>open({kind:'excel'})}/><Btn icon={Printer} text="Print labels" onClick={()=>go(4)}/><Btn kind="primary" icon={Plus} text="Add item" onClick={()=>open({kind:'item'})}/></div>}</div>
         <div className="wh-filter" onChange={()=>setPage(0)}>
             <input type="search" aria-label={t('Search')} placeholder={t('Name, SKU or location')} value={search} onChange={e=>find(val(e))}/>
             <select aria-label={t('Zone')} value={z?.id||''} onChange={e=>filter(val(e))}><option value="">{t('All zones')}</option>
@@ -455,4 +465,71 @@ function Labels(){
         {!list.length?<Empty text="Select equipment to preview labels"/>:failed?<p role="alert">{t('Could not generate labels.')}</p>:sheet||<small>{t('Loading…')}</small>}
         {sheet&&createPortal(<div id="wh-print">{sheet}</div>,document.body)}
     </>;
+}
+
+function DownloadTemplate(){
+    const {t}=useWH();
+    return <a className="wh-btn" href={'data:application/vnd.openxmlformats-officedocument.spreadsheetml.sheet;base64,'+template}
+        download="Warehouse-Inventory.xlsx"><Download size={17}/>{t('Excel template')}</a>;
+}
+
+function ExcelImport(){
+    const {t,name,zones,items,send,find,filter,limit,error,go}=useWH();
+    const [result,setResult]=state(null),[reading,read]=state(false),[page,setPage]=state(0);
+    const latest=useRef(0);
+    async function check(e){
+        const file=e.target.files[0];
+        if(!file)return;
+        const token=++latest.current;
+        e.target.value='';
+        setResult(null);error('');read(true);setPage(0);
+        try{
+            if(!file.size||file.size>maxBytes||!file.name.toLowerCase().endsWith('.xlsx')){
+                error('Use a standard .xlsx file up to 2 MB.');return;
+            }
+            const report=readInventory(window.XLSX,await file.arrayBuffer(),zones,items);
+            if(token!==latest.current)return;
+            if(report.message)error(report.message);
+            else setResult({...report,file:file.name});
+        }catch{error('Could not read this workbook. Save a fresh .xlsx copy.')}
+        finally{if(token===latest.current)read(false)}
+    }
+    const rows=result?.rows||[],issues=result?.errors||[];
+    const count=issues.length||rows.length;
+    function submit(){
+        send('import',{rows},()=>{
+            find('');filter('');limit('');go(1);
+        });
+    }
+    return <Modal title="Import Excel" submit="Import items" onSave={rows.length&&!issues.length?submit:null}>
+        <div className="wh-import">
+            <small>{t('Add new SKUs only. Existing stock stays unchanged. All imported units start as available.')}</small>
+            <small>{t('Use one row per SKU, up to 500 rows. Leave slots blank for 1 slot per unit.')}</small>
+            <small>{t('Storage zones')} · <bdi>{zones.filter(z=>!special(z.code)).map(z=>z.code).join(', ')||'—'}</bdi></small>
+            <div className="wh-tools"><DownloadTemplate/>
+                <label className="wh-btn"><Upload size={17}/>{t('Choose Excel file')}
+                    <input type="file" accept=".xlsx" disabled={reading} onChange={check}/>
+                </label></div>
+            {reading&&<p role="status">{t('Reading workbook…')}</p>}
+            {result&&<>
+                <small dir="auto">{result.file}</small>
+                {issues.length?<><b role="alert">{t('Correct these cells and choose the file again.')} ({issues.length})</b>
+                    {issues.slice(page*8,page*8+8).map(({address,message},k)=>
+                        <div key={k}><bdi><strong>{address}</strong></bdi> · {t(message)}</div>)}</>:
+                    <><strong>{t('New SKUs')} · {rows.length}　{t('Total quantity')} · {sum(rows,r=>r.item.quantity_total)}</strong>
+                    <div className="wh-preview">{rows.slice(page*8,page*8+8).map(({number,item:i})=>
+                        <div key={number} className="wh-row">
+                            <div><strong>{name(i)}</strong><small><bdi>{i.sku_barcode}</bdi> · {i.category} · {t('Row')} {number}</small></div>
+                            <bdi>{i.location_code}</bdi><span>{t('Quantity')} · {i.quantity_total}</span>
+                            <small>{t('Slots per unit')} · {i.slots_per_unit}</small>
+                        </div>)}</div>
+                    <small>{t('Confirm to import every row in this workbook.')}</small></>}
+                {count>8&&<div className="wh-tools">
+                    <Btn text="Previous" disabled={!page} onClick={()=>setPage(page-1)}/>
+                    <bdi>{page+1} / {Math.ceil(count/8)}</bdi>
+                    <Btn text="Next" disabled={(page+1)*8>=count} onClick={()=>setPage(page+1)}/>
+                </div>}
+            </>}
+        </div>
+    </Modal>;
 }

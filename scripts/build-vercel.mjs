@@ -139,7 +139,7 @@ try {
   await buildPayrollWeb(sourceRoot);
   // Keep the module out of native builds. The release builder fingerprints both URLs.
   await build({
-    entryPoints: [resolve(projectRoot,'src/warehouse/index.jsx')], bundle:true, minify:true,
+    entryPoints: [resolve(projectRoot,'src/warehouse/index.jsx')], loader:{'.xlsx':'base64'}, bundle:true, minify:true,
     format:'esm', outfile:resolve(sourceRoot,'js/warehouse.js')
   });
   await cp(resolve(projectRoot,'src/warehouse/style.css'),resolve(sourceRoot,'css/warehouse.css'));

@@ -154,3 +154,13 @@
 #warehouseRoot .wh .wh-btn.danger {color:white!important}
 #warehouseRoot .wh nav .wh-btn[aria-current] {background:#528bff26!important;border-bottom:3px solid #659eff!important}
 #warehouseRoot .wh .wh-label :is(b,span,strong),#wh-print .wh-label :is(b,span,strong) {color:#000!important}
+
+#warehouseRoot .wh dialog:has(.wh-import) {width:min(720px,94vw)}
+#warehouseRoot .wh .wh-import {display:grid;gap:10px}
+#warehouseRoot .wh .wh-import small {font-size:14px}
+#warehouseRoot .wh a.wh-btn {text-decoration:none}
+#warehouseRoot .wh .wh-import label.wh-btn {position:relative;overflow:hidden}
+#warehouseRoot .wh .wh-import label:focus-within {outline:2px solid var(--wh-blue)}
+#warehouseRoot .wh .wh-import input[type=file] {position:absolute;inset:0;opacity:0;cursor:pointer;height:100%}
+#warehouseRoot .wh .wh-preview {max-height:35dvh;overflow:auto}
+#warehouseRoot .wh .wh-preview .wh-row {padding:9px 2px}
