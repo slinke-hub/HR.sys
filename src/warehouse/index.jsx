@@ -57,19 +57,20 @@ function Actions({row,type,edit,children,remove=true}){
 function App({client,lang,user,t}){
     const [data,set]=state(null),[tab,go]=state(0),[modal,openModal]=state(null),[err,error]=state(''),[busy,wait]=state(false);
     const [search,find]=state(''),[zone,filter]=state(''),[condition,limit]=state(''),[selected,select]=state([]),[pics,photos]=state({});
-    const [added,showAdded]=state(null);
     const scratch=useRef(new Map());
     const [active,pickOrder]=state(null),[audit,pickCount]=state(null),[toast,notify]=state('');
     const lock=useRef(false),live=useRef(true),epoch=useRef(0);
     const name=i=>i?.[lang==='ar'?'name_ar':'name_en']||i?.name_en||i?.name_ar||'—';
     const open=m=>{error('');openModal(m)},close=()=>open(null);
-    async function load(){
+    async function load(receipt){
         const key=++epoch.current;
         try{
             const {data:result,error:e}=await client.rpc('warehouse_snapshot');
             if(e||!result)throw e;
             if(!live.current||epoch.current!==key)return;
-            set(model(result));error('');photos({});
+            const fresh=model(result);
+            set(fresh);error('');photos({});
+            if(receipt&&fresh.manage&&fresh.byId.has(receipt.id))open({...receipt,kind:'detail',row:fresh.byId.get(receipt.id)});
             const files=(result.items||[]).filter(i=>i.image_url);
             if(files.length){
                 const res=await client.storage.from('warehouse-photos').createSignedUrls(files.map(i=>i.image_url),1800);
@@ -96,9 +97,10 @@ function App({client,lang,user,t}){
             delete payload.photo;
             if(!live.current)return;
             const importing=action==='import';
+            const rpc=['category','change_sku'].includes(action)?'warehouse_catalog_command':'warehouse_command';
             const {data:id,error:e}=importing
                 ?await client.rpc('warehouse_import',{p_items:payload.rows.map(r=>r.item)})
-                :await client.rpc('warehouse_command',{action,payload});
+                :await client.rpc(rpc,{action,payload});
             if(importing&&['warehouse_duplicate','warehouse_invalid'].includes(e?.message)){
                 const row=payload.rows[Number(e.details)-1];
                 error({row:row?.number,key:e.message==='warehouse_duplicate'?'SKU in use or archived. No items imported.':'Check this row and refresh inventory. No items imported.'});
@@ -106,19 +108,20 @@ function App({client,lang,user,t}){
             }
             if(e||!id)throw e;
             if(!live.current)return;
-            if(action==='item'&&!payload.id)showAdded(id);
-            if(importing)showAdded(null);
-            close();notify(importing?'Items imported':'Saved');after?.(id);await load();
+            const created=action==='item'&&!payload.id;
+            close();notify(importing?'Items imported':'Saved');after?.(id);
+            await load(created||action==='change_sku'?{id,created}:null);
         }catch(e){
-            const messages={photo:'Use a JPG, PNG or WebP up to 3 MB. Check photo access.',invalid:'Check the entered values.',stale:'This record changed. Refresh and try again.',
+            const messages={duplicate_category:'This category already exists in this zone.',reserved_sku:'This code is in use or retired.',
+                automatic_sku:'Leave the SKU blank. A code is generated on save.',photo:'Use a JPG, PNG or WebP up to 3 MB. Check photo access.',invalid:'Check the entered values.',stale:'This record changed. Refresh and try again.',
                 in_use:'Still in use. Finish pending work first.',reserved:'Stock is reserved for another order.',empty:'No equipment in this zone.',incomplete:'Complete all lines first.'};
             error(messages[e?.message]||({'23505':'Duplicate code or reference.','42501':'Access denied','23514':'Check quantities, dates and codes.','P0002':'This record changed. Refresh and try again.'})[e?.code]||'Could not save. Refresh before retrying.');
         }finally{lock.current=false;wait(false)}
     }
-    const ctx={...data,addedItem:data?.byId.get(added),showAdded,scratch:scratch.current,lang,t,user,name,go,tab,open,close,send,busy,err,error,search,find,zone,filter,condition,limit,selected,select,active,pickOrder,audit,pickCount,pics,notify};
+    const ctx={...data,scratch:scratch.current,lang,t,user,name,go,tab,open,close,send,busy,err,error,search,find,zone,filter,condition,limit,selected,select,active,pickOrder,audit,pickCount,pics,notify};
     const View=[Catalog,Catalog,Orders,Counts,Labels][tab];
     const allowed=data?.manage?tabs:tabs.slice(0,4);
-    const Dialog=modal&&({excel:ExcelImport,zone:ZoneForm,item:ItemForm,condition:Condition,delete:Remove,order:OrderForm,scan:Scan,return:Return,
+    const Dialog=modal&&({categories:CategoryForm,sku:SkuForm,excel:ExcelImport,zone:ZoneForm,item:ItemForm,condition:Condition,delete:Remove,order:OrderForm,scan:Scan,return:Return,
         start:StartCount,confirm:Confirm,detail:Detail})[modal.kind];
     return <Context.Provider value={ctx}><div className="wh" dir={lang==='ar'?'rtl':'ltr'} aria-busy={busy}>
         <div className="wh-line"><h1>{t('Warehouse & Equipment Inventory')}</h1><Btn text="Refresh" icon={RefreshCw} kind="icon" disabled={busy} onClick={()=>{set(null);load()}}/></div>
@@ -135,7 +138,7 @@ export function mount(host,client,lang,user,dictionary){
     return ()=>{root.unmount();delete window.warehouseReset};
 }
 function Overview(){
-    const {t,name,lang,items,zones,orders,filter,go,manage,open,find,limit,qty,inside}=useWH();
+    const {t,name,lang,items,zones,categories,orders,filter,go,manage,open,find,limit,qty,inside}=useWH();
     const inspect=z=>{filter(z.id);find('');limit('');go(1)};
     return <>
         <div className="wh-grid">{[
@@ -155,7 +158,11 @@ function Overview(){
                     <span className="wh-meter"><i style={{width:Math.min(100,pct||0)+'%'}}/><b style={{insetInlineStart:cap+'%'}}/></span>
                     <small>{items.filter(i=>inside(z,i)).length} {t('SKUs')} · {t('Target')} {cap}%</small>
                 </button>
-                {manage&&<div className="wh-line"><Btn kind="link" text={pct===null?'Set capacity':'Edit zone'} onClick={()=>open({kind:'zone',row:z})}/>
+                {manage&&<div className="wh-line">
+                    <Btn kind="link wh-categories" onClick={()=>open({kind:'categories',row:z})}>
+                        {t('Categories')} · {categories.filter(c=>c.zone_id===z.id).length}
+                    </Btn>
+                    <Btn kind="link" text={pct===null?'Set capacity':'Edit zone'} onClick={()=>open({kind:'zone',row:z})}/>
                     <Actions row={z} type="zone" remove={!special(z.code)}/></div>}
             </section>;
         })}
@@ -163,10 +170,13 @@ function Overview(){
     </>;
 }
 function Catalog(){
-    const {t,name,items,tab,manage,addedItem,showAdded,open,go,search,find,zones,zone,filter,condition,limit,inside,selected,select}=useWH();
-    const [page,setPage]=state(0),size=tab?12:5;
+    const {t,name,items,tab,manage,open,go,search,find,zones,zone,filter,condition,limit,inside,selected,select}=useWH();
+    const [category,chooseCategory]=state(''),[page,setPage]=state(0),size=tab?12:5;
     const z=zones.find(z=>z.id===zone);
-    const rows=items.filter(i=>(!z||inside(z,i))&&(!condition||i.states[condition]>0)&&
+    const inZone=items.filter(i=>!z||inside(z,i));
+    const choices=[...new Set(inZone.map(i=>i.category.trim()))].sort();
+    const selectedCategory=choices.includes(category)?category:'';
+    const rows=inZone.filter(i=>(!selectedCategory||selectedCategory===i.category.trim())&&(!condition||i.states[condition]>0)&&
         [i.name_en,i.name_ar,i.sku_barcode,i.location_code,i.category].join(' ').toLowerCase().includes(search.trim().toLowerCase()));
     const last=Math.max(0,Math.ceil(rows.length/size)-1),p=Math.min(last,page);
     const toggle=id=>select(selected.includes(id)?selected.filter(x=>x!==id):[...selected,id]);
@@ -174,21 +184,16 @@ function Catalog(){
         {!tab&&<Overview/>}
         <div className="wh-line"><h2>{t(tab?'Equipment catalog':'Equipment')} <small>{rows.length}</small></h2>
             {manage&&<div className="wh-tools"><DownloadTemplate/><Btn icon={Upload} text="Import Excel" onClick={()=>open({kind:'excel'})}/><Btn icon={Printer} text="Print labels" onClick={()=>go(4)}/><Btn kind="primary" icon={Plus} text="Add item" onClick={()=>open({kind:'item'})}/></div>}</div>
-        {manage&&addedItem&&<section className="wh-line wh-created" role="status">
-            <div><small>{t('Item added')} · {name(addedItem)}</small>
-                <strong>{t('SKU / barcode')}　<bdi dir="ltr">{addedItem.sku_barcode}</bdi></strong></div>
-            <div className="wh-tools">
-                <Btn text="View item" onClick={()=>open({kind:'detail',row:addedItem})}/>
-                <Btn text="Close" icon={X} kind="icon" onClick={()=>showAdded(null)}/>
-            </div>
-        </section>}
         <div className="wh-filter" onChange={()=>setPage(0)}>
             <input type="search" aria-label={t('Search')} placeholder={t('Name, SKU or location')} value={search} onChange={e=>find(val(e))}/>
-            <select aria-label={t('Zone')} value={z?.id||''} onChange={e=>filter(val(e))}><option value="">{t('All zones')}</option>
+            <select aria-label={t('Zone')} value={z?.id||''} onChange={e=>{filter(val(e));chooseCategory('')}}><option value="">{t('All zones')}</option>
                 {zones.map(z=><option key={z.id} value={z.id}>{z.code} · {name(z)}</option>)}</select>
+            <select aria-label={t('Category')} value={selectedCategory} onChange={e=>chooseCategory(val(e))}>
+                <option value="">{t('All categories')}</option>{choices.map(c=><option key={c}>{c}</option>)}
+            </select>
             <select aria-label={t('Condition')} value={condition} onChange={e=>limit(val(e))}><option value="">{t('All conditions')}</option>
                 {['ready','in_use','damaged','under_repair','missing'].map(s=><option key={s} value={s}>{t(s)}</option>)}</select>
-            <Btn icon={ScanLine} text="Scan" onClick={()=>open({kind:'scan',match:sku=>{find(sku);filter('');limit('');setPage(0)}})}/>
+            <Btn icon={ScanLine} text="Scan" onClick={()=>open({kind:'scan',match:sku=>{find(sku);filter('');limit('');chooseCategory('');setPage(0)}})}/>
         </div>
         <section className="wh-list">
             <div className="wh-record wh-head">{['Equipment','Location','Available','Condition','Actions'].map(k=><b key={k}>{t(k)}</b>)}</div>
@@ -208,13 +213,36 @@ function Catalog(){
         {last>0&&<footer><Btn disabled={!p} text="Previous" onClick={()=>setPage(p-1)}/><bdi>{p+1} / {last+1}</bdi><Btn disabled={p===last} text="Next" onClick={()=>setPage(p+1)}/></footer>}
     </>;
 }
-function Detail({row:i}){
-    const {t,pics,name,lang}=useWH();
-    return <Modal title="Equipment"><Item i={i}/>{pics[i.id]&&<img className="wh-image" alt="" src={pics[i.id]}/>}
+function CategoryForm({row:z}){
+    const {t,name,categories,send}=useWH();
+    const list=categories.filter(c=>c.zone_id===z.id);
+    return <Modal title="Categories" submit="Add category" onSave={d=>send('category',{zone_id:z.id,name:d.name.trim()})}>
+        <div className="wh-flex"><Zone zone={z}/><strong>{name(z)}</strong></div>
+        {list.length?<div className="wh-tools">{list.map(c=><Tag key={c.id}><bdi>{c.name}</bdi></Tag>)}</div>:<small>{t('No categories yet')}</small>}
+        {field('name','New category','','text',{dir:'auto',pattern:'.*\\S.*'})}
+    </Modal>;
+}
+function SkuForm({row:i}){
+    const {t,send,admin}=useWH();
+    if(!admin)return <Modal title="Access denied"/>;
+    return <Modal title="Edit SKU" submit="Replace barcode" onSave={d=>send('change_sku',{...versionOf(i),sku_barcode:d.sku_barcode})}>
+        <Item i={i}/>
+        {field('sku_barcode','New SKU','','text',{pattern:'[A-Za-z0-9][A-Za-z0-9._\\/\\-]{0,39}',maxLength:40,dir:'ltr'})}
+        <small>{t('Start with a letter or digit. Use A–Z, 0–9, dot, slash, dash or underscore.')}</small>
+        <p>{t('The current code will be retired permanently. Replace the printed labels after saving.')}</p>
+    </Modal>;
+}
+function Detail({row:i,created}){
+    const {t,pics,name,lang,admin,manage,open,close}=useWH();
+    return <Modal title={created?'Item added':'Equipment'}>
+        {manage&&<SingleLabel item={i}/>}
+        {created?<footer><Btn text="Done" onClick={close}/></footer>:<>
+        {admin&&<Btn text="Edit SKU" icon={Pencil} onClick={()=>open({kind:'sku',row:i})}/>}
+        <Item i={i}/>{pics[i.id]&&<img className="wh-image" alt="" src={pics[i.id]}/>}
         <strong>{i.category} · {name(i.zone)} · <bdi>{i.location_code}</bdi></strong>
         <small>{i.zone['description_'+lang]}</small>
         {Object.entries({Available:i.free,Reserved:i.reserved,Staged:i.staged,'On events':i.out,damaged:i.damaged,under_repair:i.repairing,missing:i.missing}).map(([k,n])=>
-            <div className="wh-line" key={k}>{t(k)} <b>{n}</b></div>)}<p>{i.notes}</p></Modal>;
+            <div className="wh-line" key={k}>{t(k)} <b>{n}</b></div>)}<p>{i.notes}</p></>}</Modal>;
 }
 function Remove({type,row}){
     const {send,t,name,select,selected}=useWH();
@@ -237,21 +265,34 @@ function ZoneForm({row:z={}}){
         {field('description_ar','Description in Arabic',z.description_ar,'text',{required:false,maxLength:500,dir:'rtl'})}
     </Modal>;
 }
+function ItemCategory({home,initial}){
+    const {t,categories}=useWH();
+    const list=categories.filter(c=>c.zone_id===home);
+    const [choice,choose]=state(list.find(c=>c.name.toLowerCase()===initial?.trim().toLowerCase())?.id||'');
+    const current=list.find(c=>c.id===choice);
+    return <>
+        {!!list.length&&<label>{t('Category')}<select value={choice} onChange={e=>choose(val(e))}>
+            <option value="">＋ {t('New category')}</option>
+            {list.map(c=><option key={c.id} value={c.id}>{c.name}</option>)}
+        </select></label>}
+        {current?<input type="hidden" name="category" value={current.name}/>:
+            field('category',list.length?'New category':'Category',initial,'text',{dir:'auto',pattern:'.*\\S.*'})}
+    </>;
+}
 function ItemForm({row:i={}}){
-    const {t,zones,send,name,pics}=useWH(),homes=zones.filter(z=>!special(z.code));
-    const [home,setHome]=state(i.zone_id||homes[0]?.id||'');
+    const {t,zones,send,name,pics,zone}=useWH(),homes=zones.filter(z=>!special(z.code));
+    const [home,setHome]=state(i.zone_id||homes.find(z=>z.id===zone)?.id||homes[0]?.id||'');
     if(!homes.length)return <Modal title="Add item"><Empty text="Add a storage zone first"/></Modal>;
     const [,aisle,bay,level]=i.location_code?.split('-')||['','01','A','1'];
     return <Modal title={i.id?'Edit item':'Add item'} onSave={d=>send('item',{...versionOf(i),...d,
         image_url:d.removePhoto?null:i.image_url,location_code:location(homes.find(z=>z.id===home).code,d.aisle,d.bay,d.level)})}>
         {pics[i.id]&&<><img className="wh-image" src={pics[i.id]} alt=""/><label className="wh-check"><input name="removePhoto" type="checkbox"/>{t('Remove photo')}</label></>}
         <label>{t('Photo · JPG, PNG, WebP · 3 MB')}<input type="file" accept="image/jpeg,image/webp,image/png" name="photo"/></label>
-        {field('sku_barcode','SKU / barcode',i.sku_barcode,'text',{readOnly:!!i.id,required:false,
-            placeholder:i.id?'':t('Generated automatically on save'),pattern:'[A-Za-z0-9][A-Za-z0-9._\\/\\-]{0,39}',maxLength:40,dir:'ltr'})}
-        {!i.id&&<small>{t('Leave blank to generate a unique code, or enter an existing barcode.')}</small>}
+        {field('sku_barcode','SKU / barcode',i.sku_barcode,'text',{readOnly:true,disabled:true,required:false,
+            placeholder:t('Generated automatically on save'),dir:'ltr'})}
         {field('name_en','English name',i.name_en)}{field('name_ar','Arabic name',i.name_ar,'text',{dir:'rtl'})}
-        {field('category','Category',i.category)}
         <label>{t('Storage zone')}<select required name="zone_id" value={home} onChange={e=>setHome(val(e))}>{homes.map(z=><option value={z.id} key={z.id}>{z.code} · {name(z)}</option>)}</select></label>
+        <ItemCategory key={home} home={home} initial={home===i.zone_id?i.category:''}/>
         <div className="wh-triple">{field('aisle','Aisle',aisle,'number',{max:99})}{field('bay','Bay',bay,'text',{pattern:'[A-Za-z]',maxLength:1})}{field('level','Level',level,'number',{max:99})}</div>
         <div className="wh-pair">{field('quantity_total','Total quantity',i.quantity_total??1,'number')}
             {field('slots_per_unit','Slots per unit',i.slots_per_unit??1,'number',{min:1,max:10000})}</div>
@@ -443,6 +484,31 @@ function Audit({c,zone}){
     </form>;
 }
 import {createPortal} from 'react-dom';
+function barcode(code){
+    const canvas=document.createElement('canvas');
+    JsBarcode(canvas,code,{format:'CODE128',displayValue:false,width:3,height:150,margin:32});
+    return canvas.toDataURL();
+}
+function EquipmentLabel({item,image,format}){
+    const {name}=useWH();
+    return <div className={'wh-label '+format}>
+        <img alt={item.sku_barcode} src={image}/><div><strong>{name(item)}</strong>
+            <b dir="ltr">{item.location_code}</b><span dir="ltr">{item.sku_barcode}</span></div>
+    </div>;
+}
+function SingleLabel({item}){
+    const {lang,t}=useWH();
+    const [image]=state(()=>{try{return barcode(item.sku_barcode)}catch{return null}});
+    if(!image)return <p role="alert">{t('Could not generate labels.')} <bdi>{item.sku_barcode}</bdi></p>;
+    const sheet=<div className="wh-sheet" dir={lang==='ar'?'rtl':'ltr'}>
+        <EquipmentLabel item={item} image={image} format="bar"/>
+    </div>;
+    return <div className="wh-single">
+        {sheet}
+        <Btn text="Print label" icon={Printer} kind="primary" onClick={()=>window.print()}/>
+        {createPortal(<div id="wh-print">{sheet}</div>,document.body)}
+    </div>;
+}
 function Labels(){
     const {items,t,selected,select,lang,name}=useWH();
     const [four,repeat]=state(false),[format,change]=state('qr'),[images,ready]=state(null),[failed,fail]=state(false);
@@ -453,16 +519,13 @@ function Labels(){
         Promise.all(list.map(async i=>{
             const code=i.sku_barcode;
             if(format==='qr')return QRCode.toDataURL(code,{width:320,margin:4});
-            const canvas=document.createElement('canvas');
-            JsBarcode(canvas,code,{format:'CODE128',displayValue:false,width:3,height:150,margin:32});
-            return canvas.toDataURL();
+            return barcode(code);
         })).then(x=>{if(!stop)ready(x)}).catch(()=>{if(!stop)fail(true)});
         return ()=>{stop=true};
     },[items,selected,format]);
     const sheet=images&&list.length>0&&<div className="wh-sheet" dir={lang==='ar'?'rtl':'ltr'}>
-        {list.flatMap((i,n)=>Array.from({length:four?4:1},(_,k)=><div className={'wh-label '+format} key={i.id+k}>
-            <img alt={i.sku_barcode} src={images[n]}/><div><strong>{name(i)}</strong><b dir="ltr">{i.location_code}</b><span dir="ltr">{i.sku_barcode}</span></div>
-        </div>))}
+        {list.flatMap((i,n)=>Array.from({length:four?4:1},(_,k)=>
+            <EquipmentLabel item={i} image={images[n]} format={format} key={i.id+k}/>))}
     </div>;
     return <>
         <div className="wh-line"><h2>{t('Equipment labels')}</h2>
@@ -487,7 +550,7 @@ function DownloadTemplate(){
 }
 
 function ExcelImport(){
-    const {t,name,zones,items,send,find,filter,limit,error,go}=useWH();
+    const {t,name,zones,send,find,filter,limit,error,go}=useWH();
     const [result,setResult]=state(null),[reading,read]=state(false),[page,setPage]=state(0);
     const latest=useRef(0);
     async function check(e){
@@ -500,7 +563,7 @@ function ExcelImport(){
             if(!file.size||file.size>maxBytes||!file.name.toLowerCase().endsWith('.xlsx')){
                 error('Use a standard .xlsx file up to 2 MB.');return;
             }
-            const report=readInventory(window.XLSX,await file.arrayBuffer(),zones,items);
+            const report=readInventory(window.XLSX,await file.arrayBuffer(),zones);
             if(token!==latest.current)return;
             if(report.message)error(report.message);
             else setResult({...report,file:file.name});
@@ -533,7 +596,7 @@ function ExcelImport(){
                     <><strong>{t('New SKUs')} · {rows.length}　{t('Total quantity')} · {sum(rows,r=>r.item.quantity_total)}</strong>
                     <div className="wh-preview">{rows.slice(page*8,page*8+8).map(({number,item:i})=>
                         <div key={number} className="wh-row">
-                            <div><strong>{name(i)}</strong><small><bdi>{i.sku_barcode||t('Automatic SKU')}</bdi> · {i.category} · {t('Row')} {number}</small></div>
+                            <div><strong>{name(i)}</strong><small><bdi>{t('Automatic SKU')}</bdi> · {i.category} · {t('Row')} {number}</small></div>
                             <bdi>{i.location_code}</bdi><span>{t('Quantity')} · {i.quantity_total}</span>
                             <small>{t('Slots per unit')} · {i.slots_per_unit}</small>
                         </div>)}</div>

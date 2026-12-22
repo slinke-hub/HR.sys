@@ -33,7 +33,7 @@ function boundedXlsx(bytes){
     return pos===end;
 }
 
-export function readInventory(X,buffer,zones,items){
+export function readInventory(X,buffer,zones){
     const fail=message=>({message,rows:[],errors:[]});
     if(!X)return fail('Excel is unavailable. Reload and try again.');
     if(!boundedXlsx(new Uint8Array(buffer)))return fail('Use a standard .xlsx file up to 2 MB.');
@@ -62,7 +62,6 @@ export function readInventory(X,buffer,zones,items){
     }
     if(rowNumbers.size>500)return fail('Import up to 500 items at a time.');
     if(!rowNumbers.size)return fail('No equipment rows found.');
-    const existing=new Set(items.map(i=>i.sku_barcode)),seen=new Map();
     const homes=new Map(zones.filter(z=>!special(z.code)).map(z=>[z.code,z.id]));
     const rows=[],errors=[];
     for(const number of [...rowNumbers].sort((a,b)=>a-b)){
@@ -73,13 +72,7 @@ export function readInventory(X,buffer,zones,items){
             return String(c?.v??'').trim();
         });
         const [raw,name_en,name_ar,category,place,quantity,slots,notes]=values;
-        const sku_barcode=raw.toUpperCase();
-        if(cells[0]?.t==='n'&&(!Number.isSafeInteger(cells[0].v)||raw.length>15||cells[0].w!==raw))
-            issue(0,'Format the barcode as text and enter it again.');
-        else if(sku_barcode&&!/^[A-Z0-9][A-Z0-9._/-]{0,39}$/.test(sku_barcode))issue(0,'Use a valid SKU of 1 to 40 characters.');
-        else if(existing.has(sku_barcode))issue(0,'SKU already in inventory.');
-        else if(seen.has(sku_barcode))issue(0,'Duplicate SKU in this file.');
-        if(sku_barcode)seen.set(sku_barcode,number);
+        if(raw)issue(0,'Leave the SKU blank. A code is generated on save.');
         for(const i of [1,2,3])if(!values[i]||values[i].length>80)issue(i,'Enter 1 to 80 characters.');
         if(notes.length>1000)issue(7,'Notes can contain up to 1,000 characters.');
         const match=/^([A-Z])-(\d{1,2})-([A-Z])-(\d{1,2})$/.exec(digits(place.toUpperCase()));
@@ -87,7 +80,7 @@ export function readInventory(X,buffer,zones,items){
         const qty=digits(quantity),units=digits(slots||'1');
         if(!/^\d+$/.test(qty)||Number(qty)>1000000)issue(5,'Enter a whole number from 0 to 1,000,000.');
         if(!/^\d+$/.test(units)||Number(units)<1||Number(units)>10000)issue(6,'Enter a whole number from 1 to 10,000.');
-        rows.push({number,item:{sku_barcode,name_en,name_ar,category,zone_id:homes.get(match?.[1]),
+        rows.push({number,item:{name_en,name_ar,category,zone_id:homes.get(match?.[1]),
             location_code:match?location(...match.slice(1)):place,quantity_total:Number(qty),slots_per_unit:Number(units),notes}});
     }
     return {rows,errors};
