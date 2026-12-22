@@ -35,7 +35,7 @@ begin
  zone:=public.warehouse_command('zone','{"code":"Z","name_en":"Fixture","name_ar":"اختبار","capacity_slots":100,"color_hex":"#643333","max_capacity_percent":80}');
  perform set_config('request.jwt.claim.sub',ids[2]::text,true);
  if public.warehouse_access()<>2 then raise exception 'manager'; end if;
- equipment:=public.warehouse_command('item',jsonb_build_object('zone_id',zone,'name_en','Light','name_ar','مصباح','sku_barcode','TEST-ABC',
+ equipment:=public.warehouse_command('item',jsonb_build_object('zone_id',zone,'name_en','Light','name_ar','مصباح',
  'location_code','Z-01-B-1','category','Lighting','slots_per_unit',2,'quantity_total',6));
  args:=jsonb_build_object('assigned_employee_id',ids[3],'dispatch_date',current_date,'return_due_date',current_date+1,'event_name','Test',
  'order_ref','DEMO-1','lines',jsonb_build_array(jsonb_build_object('equipment_id',equipment,'qty_requested',4)));

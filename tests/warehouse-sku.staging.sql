@@ -35,8 +35,8 @@ begin
     begin perform public.warehouse_import(jsonb_build_array(item)); raise exception 'employee import';
     exception when insufficient_privilege then null; end;
     perform set_config('request.jwt.claim.sub',ids[2]::text,true);
-    -- Reserve an archived code before the first automatic save.
-    first_id:=public.warehouse_command('item',item||'{"sku_barcode":"WH-000001"}');
+    -- Archive the first automatically assigned code.
+    first_id:=public.warehouse_command('item',item);
     select value into strict saved from jsonb_array_elements(public.warehouse_snapshot()->'items') where value->>'id'=first_id::text;
     perform public.warehouse_command('delete_item',saved);
     first_id:=public.warehouse_command('item',item);
@@ -52,19 +52,19 @@ begin
         raise exception 'accepted duplicate';
     exception when others then
         get stacked diagnostics msg=pg_exception_detail;
-        if sqlerrm<>'warehouse_duplicate' or msg is distinct from '2' then raise; end if;
+        if sqlerrm<>'warehouse_invalid' or msg is distinct from '2' then raise; end if;
     end;
     perform set_config('request.jwt.claim.sub',ids[1]::text,true);
     n:=public.warehouse_import(jsonb_build_array(item||'{"sku_barcode":"","name_en":"First blank"}',
-        item||'{"sku_barcode":"WH-000003","name_en":"Explicit"}',
-        item||'{"sku_barcode":"   ","name_en":"Second blank"}', item||'{"sku_barcode":"0000123"}'));
+        item||'{"name_en":"Generated"}',
+        item||'{"sku_barcode":"   ","name_en":"Second blank"}', item));
     data:=public.warehouse_snapshot()->'items';
     if n<>4 or not (data @> '[{"sku_barcode":"WH-000002","name_en":"Revised fixture"},
-        {"sku_barcode":"WH-000003","name_en":"Explicit"},{"sku_barcode":"WH-000004","name_en":"First blank"},
-        {"sku_barcode":"WH-000005","name_en":"Second blank"},{"sku_barcode":"0000123"}]') then
+        {"sku_barcode":"WH-000003","name_en":"First blank"},{"sku_barcode":"WH-000004","name_en":"Generated"},
+        {"sku_barcode":"WH-000005","name_en":"Second blank"},{"sku_barcode":"WH-000006"}]') then
         raise exception 'mixed batch'; end if;
     if public.warehouse_import((select jsonb_agg(item) from generate_series(1,500)))<>500 then raise exception 'batch size'; end if;
-    if not (public.warehouse_snapshot()->'items' @> '[{"sku_barcode":"WH-000505"}]') then raise exception 'sequence'; end if;
+    if not (public.warehouse_snapshot()->'items' @> '[{"sku_barcode":"WH-000506"}]') then raise exception 'sequence'; end if;
 end $sku_test$;
 rollback;
 select 'Automatic SKU tests passed and rolled back' as outcome;

@@ -23,7 +23,7 @@ export function model(data) {
     }
     const qty=(z,i)=>z.code==='A'?i.staged:z.code==='QC-HOLD'?i.damaged+i.repairing:z.id===i.zone_id?i.quantity_available:0;
     const inside=(z,i)=>z.id===i.zone_id||qty(z,i)>0;
-    return {zones,items,orders,counts,people,byId,manage:data.manage===true,inside,qty};
+    return {admin:data.admin===true,categories:data.categories||[],zones,items,orders,counts,people,byId,manage:data.manage===true,inside,qty};
 }
 export function route(order,byId){
     const groups={};

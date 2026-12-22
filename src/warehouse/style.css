@@ -50,7 +50,7 @@
     & .wh-meter i {height:100%;background:var(--z);border-radius:8px;display:block}
     & .wh-meter b {position:absolute;top:-3px;height:13px;width:2px;background:var(--wh-text)}
     & .wh-filter,& .wh-record,& .wh-split,& .wh-entry,& .wh-pair,& .wh-triple {display:grid;gap:12px;align-items:center}
-    & .wh-filter {grid-template-columns:2fr 1fr 1fr auto}
+    & .wh-filter {grid-template-columns:minmax(140px,2fr) repeat(3,minmax(0,1fr)) auto}
     & .wh-record {grid-template-columns:2fr 1.3fr 1fr 1.3fr 126px;padding:14px 16px;border-bottom:1px solid var(--wh-edge)}
     & .wh-record:last-child {border:none}
     & .wh-head {background:#7ea3dd10;font-size:12px;color:var(--wh-muted)}
@@ -134,6 +134,7 @@
 @media print {
     body:has(#wh-print) {display:block!important;height:auto!important;overflow:visible!important;margin:0!important;background:white!important}
     body:has(#wh-print)>:not(#wh-print) {display:none!important}
+    body:has(#wh-print) #warehouseRoot dialog,body:has(#wh-print) #warehouseRoot dialog::backdrop {display:none!important}
     #wh-print {display:block!important}
     #wh-print .wh-sheet {display:block;font-size:0}
     #wh-print .wh-label {display:inline-flex;vertical-align:top;width:47%;box-sizing:border-box;min-height:49mm;padding:2mm;break-inside:avoid}
@@ -165,7 +166,9 @@
 #warehouseRoot .wh .wh-preview {max-height:35dvh;overflow:auto}
 #warehouseRoot .wh .wh-preview .wh-row {padding:9px 2px}
 
-#warehouseRoot .wh section.wh-created {padding:12px 16px;border-inline-start:4px solid #31bc93}
-#warehouseRoot .wh .wh-created bdi {font-size:17px;color:var(--wh-blue);user-select:all}
+#warehouseRoot .wh .wh-single {display:grid;gap:14px;grid-template-columns:minmax(0,1fr)}
+#warehouseRoot .wh .wh-single .wh-label {border-radius:12px;padding:16px}
+#warehouseRoot .wh .wh-single span {user-select:all;letter-spacing:.08em}
+#warehouseRoot .wh input[name=sku_barcode]:disabled {opacity:1;color:var(--wh-muted);cursor:default}
 #warehouseRoot .wh input[name=sku_barcode]:placeholder-shown:dir(ltr) {text-align:start}
 #warehouseRoot .wh[dir=rtl] input[name=sku_barcode]:placeholder-shown {direction:rtl;text-align:right}
