@@ -57,6 +57,7 @@ function Actions({row,type,edit,children,remove=true}){
 function App({client,lang,user,t}){
     const [data,set]=state(null),[tab,go]=state(0),[modal,openModal]=state(null),[err,error]=state(''),[busy,wait]=state(false);
     const [search,find]=state(''),[zone,filter]=state(''),[condition,limit]=state(''),[selected,select]=state([]),[pics,photos]=state({});
+    const [added,showAdded]=state(null);
     const scratch=useRef(new Map());
     const [active,pickOrder]=state(null),[audit,pickCount]=state(null),[toast,notify]=state('');
     const lock=useRef(false),live=useRef(true),epoch=useRef(0);
@@ -105,6 +106,8 @@ function App({client,lang,user,t}){
             }
             if(e||!id)throw e;
             if(!live.current)return;
+            if(action==='item'&&!payload.id)showAdded(id);
+            if(importing)showAdded(null);
             close();notify(importing?'Items imported':'Saved');after?.(id);await load();
         }catch(e){
             const messages={photo:'Use a JPG, PNG or WebP up to 3 MB. Check photo access.',invalid:'Check the entered values.',stale:'This record changed. Refresh and try again.',
@@ -112,7 +115,7 @@ function App({client,lang,user,t}){
             error(messages[e?.message]||({'23505':'Duplicate code or reference.','42501':'Access denied','23514':'Check quantities, dates and codes.','P0002':'This record changed. Refresh and try again.'})[e?.code]||'Could not save. Refresh before retrying.');
         }finally{lock.current=false;wait(false)}
     }
-    const ctx={...data,scratch:scratch.current,lang,t,user,name,go,tab,open,close,send,busy,err,error,search,find,zone,filter,condition,limit,selected,select,active,pickOrder,audit,pickCount,pics,notify};
+    const ctx={...data,addedItem:data?.byId.get(added),showAdded,scratch:scratch.current,lang,t,user,name,go,tab,open,close,send,busy,err,error,search,find,zone,filter,condition,limit,selected,select,active,pickOrder,audit,pickCount,pics,notify};
     const View=[Catalog,Catalog,Orders,Counts,Labels][tab];
     const allowed=data?.manage?tabs:tabs.slice(0,4);
     const Dialog=modal&&({excel:ExcelImport,zone:ZoneForm,item:ItemForm,condition:Condition,delete:Remove,order:OrderForm,scan:Scan,return:Return,
@@ -160,7 +163,7 @@ function Overview(){
     </>;
 }
 function Catalog(){
-    const {t,name,items,tab,manage,open,go,search,find,zones,zone,filter,condition,limit,inside,selected,select}=useWH();
+    const {t,name,items,tab,manage,addedItem,showAdded,open,go,search,find,zones,zone,filter,condition,limit,inside,selected,select}=useWH();
     const [page,setPage]=state(0),size=tab?12:5;
     const z=zones.find(z=>z.id===zone);
     const rows=items.filter(i=>(!z||inside(z,i))&&(!condition||i.states[condition]>0)&&
@@ -171,6 +174,14 @@ function Catalog(){
         {!tab&&<Overview/>}
         <div className="wh-line"><h2>{t(tab?'Equipment catalog':'Equipment')} <small>{rows.length}</small></h2>
             {manage&&<div className="wh-tools"><DownloadTemplate/><Btn icon={Upload} text="Import Excel" onClick={()=>open({kind:'excel'})}/><Btn icon={Printer} text="Print labels" onClick={()=>go(4)}/><Btn kind="primary" icon={Plus} text="Add item" onClick={()=>open({kind:'item'})}/></div>}</div>
+        {manage&&addedItem&&<section className="wh-line wh-created" role="status">
+            <div><small>{t('Item added')} · {name(addedItem)}</small>
+                <strong>{t('SKU / barcode')}　<bdi dir="ltr">{addedItem.sku_barcode}</bdi></strong></div>
+            <div className="wh-tools">
+                <Btn text="View item" onClick={()=>open({kind:'detail',row:addedItem})}/>
+                <Btn text="Close" icon={X} kind="icon" onClick={()=>showAdded(null)}/>
+            </div>
+        </section>}
         <div className="wh-filter" onChange={()=>setPage(0)}>
             <input type="search" aria-label={t('Search')} placeholder={t('Name, SKU or location')} value={search} onChange={e=>find(val(e))}/>
             <select aria-label={t('Zone')} value={z?.id||''} onChange={e=>filter(val(e))}><option value="">{t('All zones')}</option>
@@ -235,7 +246,9 @@ function ItemForm({row:i={}}){
         image_url:d.removePhoto?null:i.image_url,location_code:location(homes.find(z=>z.id===home).code,d.aisle,d.bay,d.level)})}>
         {pics[i.id]&&<><img className="wh-image" src={pics[i.id]} alt=""/><label className="wh-check"><input name="removePhoto" type="checkbox"/>{t('Remove photo')}</label></>}
         <label>{t('Photo · JPG, PNG, WebP · 3 MB')}<input type="file" accept="image/jpeg,image/webp,image/png" name="photo"/></label>
-        {field('sku_barcode','SKU / barcode',i.sku_barcode,'text',{readOnly:!!i.id,pattern:'[A-Za-z0-9][A-Za-z0-9._\\/\\-]{0,39}',maxLength:40,dir:'ltr'})}
+        {field('sku_barcode','SKU / barcode',i.sku_barcode,'text',{readOnly:!!i.id,required:false,
+            placeholder:i.id?'':t('Generated automatically on save'),pattern:'[A-Za-z0-9][A-Za-z0-9._\\/\\-]{0,39}',maxLength:40,dir:'ltr'})}
+        {!i.id&&<small>{t('Leave blank to generate a unique code, or enter an existing barcode.')}</small>}
         {field('name_en','English name',i.name_en)}{field('name_ar','Arabic name',i.name_ar,'text',{dir:'rtl'})}
         {field('category','Category',i.category)}
         <label>{t('Storage zone')}<select required name="zone_id" value={home} onChange={e=>setHome(val(e))}>{homes.map(z=><option value={z.id} key={z.id}>{z.code} · {name(z)}</option>)}</select></label>
@@ -505,6 +518,7 @@ function ExcelImport(){
         <div className="wh-import">
             <small>{t('Add new SKUs only. Existing stock stays unchanged. All imported units start as available.')}</small>
             <small>{t('Use one row per SKU, up to 500 rows. Leave slots blank for 1 slot per unit.')}</small>
+            <small>{t('Leave SKU cells blank for automatic codes. Importing those rows again creates new items.')}</small>
             <small>{t('Storage zones')} · <bdi>{zones.filter(z=>!special(z.code)).map(z=>z.code).join(', ')||'—'}</bdi></small>
             <div className="wh-tools"><DownloadTemplate/>
                 <label className="wh-btn"><Upload size={17}/>{t('Choose Excel file')}
@@ -519,7 +533,7 @@ function ExcelImport(){
                     <><strong>{t('New SKUs')} · {rows.length}　{t('Total quantity')} · {sum(rows,r=>r.item.quantity_total)}</strong>
                     <div className="wh-preview">{rows.slice(page*8,page*8+8).map(({number,item:i})=>
                         <div key={number} className="wh-row">
-                            <div><strong>{name(i)}</strong><small><bdi>{i.sku_barcode}</bdi> · {i.category} · {t('Row')} {number}</small></div>
+                            <div><strong>{name(i)}</strong><small><bdi>{i.sku_barcode||t('Automatic SKU')}</bdi> · {i.category} · {t('Row')} {number}</small></div>
                             <bdi>{i.location_code}</bdi><span>{t('Quantity')} · {i.quantity_total}</span>
                             <small>{t('Slots per unit')} · {i.slots_per_unit}</small>
                         </div>)}</div>

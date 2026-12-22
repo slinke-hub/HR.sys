@@ -39,7 +39,14 @@ const {root,loadShell}=require('./web-shell-fixture.cjs');
             window.commands=[];
             window.supabaseClient={rpc:async(fn,args)=>{
                 if(fn==='warehouse_snapshot')return {data:{manage,zones,items,orders,counts,people:[{id:'crew',name_en:'Fixture',name_ar:'موظف تجريبي'}]}};
-                commands.push(args);return {data:'ok'};
+                commands.push(args);
+                if(fn==='warehouse_command'&&args.action==='item'&&!args.payload.id){
+                    const i={...items[0],...args.payload,id:'auto',sku_barcode:args.payload.sku_barcode||'WH-000042',
+                        quantity_total:1,quantity_available:1,damaged:0};
+                    items.push(i);
+                    return {data:i.id};
+                }
+                return {data:'ok'};
             }};
             await renderView('warehouse',true);
             return grants;
@@ -75,6 +82,9 @@ const {root,loadShell}=require('./web-shell-fixture.cjs');
                     await page.waitForSelector('.wh dialog [role=alert]',{timeout:2500});
                     assert.match(await page.$eval('.wh dialog',el=>el.innerText),/B7/);
                     assert.equal(await page.$('.wh dialog [type=submit]'),null);
+                    await upload('');
+                    await page.waitForSelector('.wh-preview',{timeout:2500});
+                    assert.match(await page.$eval('.wh-preview',n=>n.innerText),ar?/رمز تلقائي/:/Automatic SKU/);
                     await upload('001234');
                     await page.waitForSelector('.wh-preview',{timeout:2500});
                     assert.ok(await page.$eval('.wh dialog',d=>d.scrollWidth<=d.clientWidth+1));
@@ -87,11 +97,24 @@ const {root,loadShell}=require('./web-shell-fixture.cjs');
                 }
 
                 if(manage){
-                    await click('.wh-record input');
+
                     await click('.wh-tools button.primary');
                     await page.waitForSelector('dialog[open]');
                     assert.ok(await page.$eval('.wh dialog',d=>d.scrollWidth<=d.clientWidth+1));
+                    const sku='.wh dialog input[name=sku_barcode]';
+                    assert.ok(await page.$eval(sku,input=>!input.required&&!input.readOnly&&!!input.placeholder));
+                    await page.type('.wh dialog input[name=name_en]','Stand');
+                    await page.type('.wh dialog input[name=name_ar]','حامل');
+                    await page.type('.wh dialog input[name=category]','Rigging');
+                    await click('dialog button[type=submit]');
+                    await page.waitForSelector('.wh-created',{timeout:2500});
+                    assert.equal(await page.evaluate(()=>commands.pop().payload.sku_barcode),'');
+                    assert.equal(await page.$eval('.wh-created bdi',node=>node.textContent),'WH-000042');
+                    await click('.wh-record:last-child .wh-tools button:nth-child(2)');
+                    await page.waitForSelector(sku,{timeout:2500});
+                    assert.ok(await page.$eval(sku,input=>input.readOnly&&input.value==='WH-000042'));
                     await click('dialog button');
+                    await click('.wh-record input[aria-label="WH-000042"]');
                 }else assert.equal(await page.$('.wh-record input'),null);
                 await page.type('.wh-filter input','كشاف');
                 assert.equal(await page.$$eval('.wh-record:not(.wh-head)',r=>r.length),3);
@@ -123,6 +146,7 @@ const {root,loadShell}=require('./web-shell-fixture.cjs');
             }
             if(n===4){
                 await page.waitForSelector('#wh-print img');
+                assert.equal(await page.$eval('#wh-print img',img=>img.alt),'WH-000042');
                 await click('.wh-check input');
                 assert.equal(await page.$$eval('#wh-print img',r=>r.length),4);
                 await page.select('.wh-pair label:last-child select','bar');

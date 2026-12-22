@@ -17,6 +17,11 @@ assert.deepEqual(result.rows[0],{number:7,item:{sku_barcode:'0000123',name_en:'S
 assert.equal(result.rows[1].item.quantity_total,0);
 assert.equal(result.rows[1].number,9);
 assert.equal(read([]).rows.length,0);
+const mixed=read([[null,...row.slice(1)],row,['  ',...row.slice(1)]]);
+assert.deepEqual(mixed.errors,[]);
+assert.deepEqual(mixed.rows.map(r=>r.item.sku_barcode),['','0000123','']);
+assert.ok(read([['',...row.slice(1)]],s=>{s.B7={t:'s',v:'',f:'""'}}).errors.some(x=>x.address==='B7'));
+assert.ok(read([['bad sku',...row.slice(1)]]).errors.some(x=>x.address==='B7'));
 assert.ok(read([row],(s,b)=>X.utils.book_append_sheet(b,X.utils.aoa_to_sheet([['extra']]),'Other')).message);
 assert.ok(read([row],s=>{s.B6.v='other'}).message);
 assert.ok(read([row],s=>{s.G7.f='1+2'}).errors.some(x=>x.address==='G7'));
