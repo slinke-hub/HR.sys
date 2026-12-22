@@ -10,9 +10,9 @@ const {root,loadShell}=require('./web-shell-fixture.cjs');
     page.on('pageerror',e=>errors.push(e.message));
     await loadShell(page,path.join(root,'www-vercel'));
     const click=selector=>page.evaluate(selector=>document.querySelector('#warehouseRoot '+selector).click(),selector);
-    for(const [width,ar,manage] of [[1440,false,true],[390,true,true],[360,false,false],[768,true,false]]){
+    for(const [width,ar,manage,admin=false] of [[1440,false,true,true],[375,true,true,true],[390,true,true],[360,false,false],[768,true,false]]){
         await page.setViewport({width,height:920});
-        const grants=await page.evaluate(async({ar,manage})=>{
+        const grants=await page.evaluate(async({ar,manage,admin})=>{
             currentUser={id:'crew'};
             currentUserRole='EMPLOYEE';
             currentUserProfile={id:'crew',is_active:true,role:'EMPLOYEE',full_name:'Fixture',emp_index:999};
@@ -30,9 +30,9 @@ const {root,loadShell}=require('./web-shell-fixture.cjs');
             window.appUserDisabledPages=['warehouse'];
             grants.push(hasExplicitPageGrant('warehouse'));
             window.appUserDisabledPages=[];
-            const admin=manage&&!ar;
             if(manage)currentUserRole=currentUserProfile.role=admin?'ADMIN':'MANAGER';
-            const categories=[{zone_id:'C',id:'lights',name:'Lights'}];
+            const categories=[{zone_id:'C',id:'lights',name:'Lights'},{zone_id:'C',id:'empty',name:'Unused'},
+                {zone_id:'C',id:'led',name:'إضاءة'},{zone_id:'D',id:'stands',name:'Stands'}];
             window.print=()=>window.printed=document.querySelector('#wh-print img').alt;
             const zones=['A','B','C','D','E','F','QC-HOLD'].map(code=>({code,id:code,name_en:'Lighting & Electronics',name_ar:'الإضاءة والإلكترونيات',color_hex:'#3B82F6',capacity_slots:100,max_capacity_percent:80}));
             const items=['D','C','B'].map(code=>({id:code,category:code==='C'?'Lights':'Stands',sku_barcode:'LIGHT-'+code,quantity_available:4,quantity_total:5,damaged:1,repairing:0,missing:0,zone_id:code,location_code:code+'-01-A-1',slots_per_unit:2,name_en:'Event spotlight',name_ar:'كشاف إضاءة الفعاليات'}));
@@ -43,6 +43,14 @@ const {root,loadShell}=require('./web-shell-fixture.cjs');
             window.supabaseClient={rpc:async(fn,args)=>{
                 if(fn==='warehouse_snapshot')return {data:{manage,admin,categories,zones,items,orders,counts,people:[{id:'crew',name_en:'Fixture',name_ar:'موظف تجريبي'}]}};
                 commands.push(args);
+                if(fn==='warehouse_manage_category'){
+                    const d=args.payload,c=categories.find(c=>c.id===d.id);
+                    const next=d.name||d.destination_name;
+                    for(const item of items)if(item.zone_id===c.zone_id&&item.category===c.name)item.category=next;
+                    if(args.action==='rename_category')c.name=next;
+                    else categories.splice(categories.indexOf(c),1);
+                    return {data:c.id};
+                }
                 if(fn==='warehouse_catalog_command'){
                     if(args.action==='category')categories.push({id:'new',...args.payload});
                     if(args.action==='change_sku')items.find(i=>i.id===args.payload.id).sku_barcode=args.payload.sku_barcode;
@@ -58,7 +66,7 @@ const {root,loadShell}=require('./web-shell-fixture.cjs');
             }};
             await renderView('warehouse',true);
             return grants;
-        },{ar,manage});
+        },{ar,manage,admin});
         assert.deepEqual(grants,[false,true,false]);
         await page.waitForSelector('.wh-cap',{timeout:4000}).catch(async e=>{throw Error(errors+' '+await page.evaluate(()=>document.querySelector('#warehouseRoot')?.innerText))});
         const count=await page.$$eval('.wh nav button',x=>x.length);
@@ -73,6 +81,48 @@ const {root,loadShell}=require('./web-shell-fixture.cjs');
             if(n===0){
                 assert.equal(!!await page.$('.wh-categories'),manage);
                 if(manage){
+                    await click('.wh-cap:nth-child(3) .wh-categories');
+                    const first='.wh-category:first-child',submit='.wh dialog [type=submit]';
+                    const totals=selector=>page.$$eval(selector+' .wh-category-summary b',xs=>xs.map(x=>Number(x.innerText)));
+                    assert.deepEqual(await totals(first),[1,5]);
+                    assert.deepEqual(await totals('.wh-category:nth-child(2)'),[0,0]);
+                    assert.equal(!!await page.$(first+' button'),admin);
+                    assert.ok(await page.$eval('dialog',d=>d.scrollWidth<=d.clientWidth+1));
+                    if(process.env.WH_CAPTURE)await page.screenshot({path:path.join(process.env.TEMP,'wh'+width+'-categories.png')});
+                    if(admin){
+                        await click(first+' button');
+                        await page.waitForSelector('dialog input[name=name]');
+                        await page.$eval('dialog input[name=name]',el=>el.select());
+                        await page.type('dialog input[name=name]','LED');
+                        await click(submit);
+                        await page.waitForSelector(first);
+                        assert.deepEqual(await page.evaluate(()=>commands.pop()),{action:'rename_category',payload:{
+                            zone_id:'C',id:'lights',previous:'Lights',item_count:1,total_units:5,name:'LED'}});
+                        await click('.wh-category:nth-child(2) button.red');
+                        assert.equal(await page.$('dialog select'),null);
+                        await click(submit);
+                        await page.waitForSelector(first);
+                        assert.equal(await page.evaluate(()=>commands.pop().payload.id),'empty');
+                        await click(first+' button.red');
+                        const destination='dialog select[name=destination]';
+                        await page.waitForSelector(destination);
+                        assert.deepEqual(await page.$$eval(destination+' option',xs=>xs.map(x=>x.value)),['','led']);
+                        await click(submit);
+                        assert.equal(await page.evaluate(()=>commands.length),0);
+                        await page.select(destination,'led');
+                        if(process.env.WH_CAPTURE)await page.screenshot({path:path.join(process.env.TEMP,'wh'+width+'-move.png')});
+                        await click(submit);
+                        await page.waitForSelector(first);
+                        assert.deepEqual(await page.evaluate(()=>commands.pop()),{action:'delete_category',payload:{
+                            zone_id:'C',id:'lights',previous:'LED',item_count:1,total_units:5,destination_id:'led',destination_name:'إضاءة'}});
+                        assert.deepEqual(await totals(first),[1,5]);
+                        await click(first+' button.red');
+                        await page.waitForSelector('.wh dialog fieldset > button');
+                        assert.equal(await page.$(submit),null,await page.$eval('.wh dialog',d=>d.innerText));
+                        await click('dialog fieldset > button');
+                        await page.waitForSelector(first);
+                    }
+                    await click('dialog button');
                     await click('.wh-cap:nth-child(2) .wh-categories');
                     await page.type('dialog input[name=name]','Rigging');
                     await click('dialog [type=submit]');
@@ -82,13 +132,13 @@ const {root,loadShell}=require('./web-shell-fixture.cjs');
             }
             if(n===1){
                 const category='.wh-filter select:nth-of-type(2)';
-                await page.select(category,'Lights');
+                await page.select(category,admin?'إضاءة':'Lights');
                 assert.equal(await page.$$eval('.wh-record:not(.wh-head)',r=>r.length),1);
                 await page.select(category,'');
                 await click('.wh-record .wh-bare');
                 await page.waitForSelector('.wh dialog[open]');
                 assert.equal(!!await page.$('.wh dialog .wh-single'),manage);
-                assert.equal(!!await page.$('.wh dialog .wh-single + button'),manage&&!ar);
+                assert.equal(!!await page.$('.wh dialog .wh-single + button'),admin);
                 await click('dialog button');
                 assert.equal(!!await page.$('.wh a[download]'),manage);
                 if(manage){
@@ -156,7 +206,7 @@ const {root,loadShell}=require('./web-shell-fixture.cjs');
                     assert.ok(await page.$eval(sku,input=>input.readOnly&&input.value==='WH-000042'));
                     await click('dialog button');
                     await click('.wh-record input[aria-label="WH-000042"]');
-                    if(!ar){
+                    if(admin){
                         await click('.wh-record:last-child .wh-bare');
                         await page.waitForSelector('dialog .wh-single + button');
                         await click('dialog .wh-single + button');
@@ -197,7 +247,7 @@ const {root,loadShell}=require('./web-shell-fixture.cjs');
             }
             if(n===4){
                 await page.waitForSelector('#wh-print img');
-                assert.equal(await page.$eval('#wh-print img',img=>img.alt),ar?'WH-000042':'LABEL-123');
+                assert.equal(await page.$eval('#wh-print img',img=>img.alt),admin?'LABEL-123':'WH-000042');
                 await click('.wh-check input');
                 assert.equal(await page.$$eval('#wh-print img',r=>r.length),4);
                 await page.select('.wh-pair label:last-child select','bar');
@@ -209,7 +259,7 @@ const {root,loadShell}=require('./web-shell-fixture.cjs');
         }
         await page.evaluate(()=>window.warehouseReset());
         assert.equal(await page.$('#wh-print'),null);
-        console.log('Passed',width,ar?'Arabic':'English',manage?'management':'employee');
+        console.log('Passed',width,ar?'Arabic':'English',admin?'admin':manage?'management':'employee');
     }
     assert.deepEqual(errors,[]);
  }finally{await browser.close()}
