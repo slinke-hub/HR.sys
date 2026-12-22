@@ -137,6 +137,18 @@ try {
   await buildCrmWeb(sourceRoot);
   await buildExpensesWeb(sourceRoot);
   await buildPayrollWeb(sourceRoot);
+  // Keep the module out of native builds. The release builder fingerprints both URLs.
+  await build({
+    entryPoints: [resolve(projectRoot,'src/warehouse/index.jsx')], bundle:true, minify:true,
+    format:'esm', outfile:resolve(sourceRoot,'js/warehouse.js')
+  });
+  await cp(resolve(projectRoot,'src/warehouse/style.css'),resolve(sourceRoot,'css/warehouse.css'));
+  const indexPath=resolve(sourceRoot,'index.html');
+  const index=(await readFile(indexPath,'utf8'))
+    .replace('</head>', '<link rel="stylesheet" href="css/warehouse.css"><link id="warehouseModule" rel="prefetch" as="script" href="js/warehouse.js"></head>')
+    .replace('<a href="#" class="nav-item" data-view="expenses_beta"', '<a href="#" class="nav-item" data-view="warehouse"><i data-lucide="warehouse"></i><span data-i18n="nav_warehouse">Warehouse</span></a>\n                $&');
+  if (!index.includes('data-view="warehouse"')) throw Error('Warehouse route missing');
+  await writeFile(indexPath,index);
   const reportBundle = await build({
     entryPoints: [resolve(projectRoot,'src/task-report-files.mjs')], bundle:true,
     format:'iife',globalName:'TaskReportFiles',minify:true,write:false

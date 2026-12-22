@@ -34,6 +34,7 @@ function clearSessionViewState() {
     window.resetAttendanceSession?.();
     window.resetLeaveSession?.();
     window.resetPayrollSession?.();
+    window.warehouseReset?.();
     window.ExpensesV2?.reset();
     window.resetDocumentsSession?.();
     window.resetPerformanceSession?.();
@@ -1644,7 +1645,7 @@ window.openMobileNavigation = async function (opener = null, focusSearch = false
     const groups = [
         { key: 'workspace', label: localized('Workspace', 'مساحة العمل'), views: new Set(['dashboard', 'my-day', 'tasks', 'projects', 'notifications', 'archived_tasks', 'task_reports']) },
         { key: 'people-hr', label: localized('People & HR', 'الأفراد والموارد البشرية'), views: new Set(['time', 'requests', 'departments', 'leave', 'leave_calculator']) },
-        { key: 'business', label: localized('Business', 'الأعمال'), views: new Set(['employees', 'clients', 'crm', 'documents', 'approvals', 'schedule', 'whatsapp_inbox', 'ats_beta', 'lms_beta', 'appraisals_beta', 'surveys_beta', 'shifts_beta', 'expenses_beta', 'payroll', 'performance', 'custody_handover', 'archived']) },
+        { key: 'business', label: localized('Business', 'الأعمال'), views: new Set(['warehouse', 'employees', 'clients', 'crm', 'documents', 'approvals', 'schedule', 'whatsapp_inbox', 'ats_beta', 'lms_beta', 'appraisals_beta', 'surveys_beta', 'shifts_beta', 'expenses_beta', 'payroll', 'performance', 'custody_handover', 'archived']) },
         { key: 'administration', label: localized('Administration', 'الإدارة'), views: new Set(['admin', 'admin_page_access', 'users', 'translations', 'templates', 'integrations', 'hr_suite_beta']) },
     ];
     const groupForView = view => groups.find(group => group.views.has(view))?.key || 'other';
@@ -3116,6 +3117,17 @@ function canCurrentUserUseFeature(featureId) {
     return !((permission?.disabled_features || []).includes(featureId));
 }
 function hasExplicitPageGrant(viewId) {
+    if (viewId === 'warehouse') {
+        const p = currentUserProfile;
+        if (!document.getElementById('warehouseModule') || !currentUser?.id || p?.id !== currentUser.id ||
+            p.is_active !== true || isMq20Profile(p)) return false;
+        if (isAdminRole(p.role)) return true;
+        const grants = [{allowed_pages: window.appUserPermissions, disabled_pages: window.appUserDisabledPages},
+            ...(window.appRolePermissionsCache || []).filter(r => r.role === p.role ||
+                (p.department_id && r.role === 'DEPT_' + p.department_id))];
+        return grants.some(g => g.allowed_pages?.includes('warehouse')) &&
+            !grants.some(g => g.disabled_pages?.includes('warehouse'));
+    }
     if (viewId === 'task_reports') return window.taskReports?.allowed() === true;
     if (window.ExpensesV2 && (viewId === 'expenses' || viewId === 'expenses_beta')) {
         return !!currentUser?.id && expensePageUserId === currentUser.id;
@@ -6734,6 +6746,7 @@ async function renderAdminPageAccess() {
         { id: 'archived', label: localize('Archived Records', 'السجلات المؤرشفة'), icon: 'archive', group: 'records' }
     ];
     const additionalViews = [
+        ...(document.getElementById('warehouseModule') ? [['warehouse','Warehouse','المستودع','warehouse','business']] : []),
         ['my-day', 'My Day', 'يومي', 'sun', 'core'], ['admin', 'Admin Hub', 'مركز الإدارة', 'shield-check', 'core'],
         ['admin_page_access', 'Page & feature access', 'صلاحيات الصفحات والميزات', 'shield', 'core'], ['users', 'User Management', 'إدارة المستخدمين', 'user-cog', 'core'],
         ['departments', 'Departments', 'الأقسام', 'building-2', 'workforce'], ['schedule', 'Schedule', 'الجدول', 'calendar-clock', 'workforce'],
@@ -14140,6 +14153,7 @@ window.renderView = async function (viewId, isBack = false) {
     if (viewId === 'community') viewId = 'dashboard';
     window.stopEmployeesRadar();
     if (viewId !== 'dashboard') stopDashboardNewsCarousel();
+    window.warehouseReset?.();
     if (currentView === 'expenses_beta' || viewId === 'expenses_beta') window.ExpensesV2?.reset();
     if (viewId !== 'crm') window.MogamCrmDashboard?.unmount?.();
     document.body.classList.remove('crm-dashboard-active');
@@ -14291,6 +14305,7 @@ window.renderView = async function (viewId, isBack = false) {
                 }
                 break;
             case 'archived_tasks': content = await renderArchivedTasks(); break;
+            case 'warehouse': content = '<div id="warehouseRoot" data-no-translate></div>'; break;
             case 'task_reports': content = '<section id="taskReports"></section>'; break;
             case 'departments': content = await renderDepartments(); break;
             case 'translations': content = await renderTranslationsPage(); break;
@@ -14342,6 +14357,18 @@ window.renderView = async function (viewId, isBack = false) {
         viewContainer.innerHTML = content;
         applyFeatureAccessControls(viewContainer);
         translateArabicInterface(viewContainer);
+        if (viewId === 'warehouse') {
+            const host = viewContainer.querySelector('#warehouseRoot');
+            const alive = () => host?.isConnected && currentView === 'warehouse' && hasExplicitPageGrant('warehouse');
+            if (alive()) {
+                host.textContent = t('nav_warehouse') + '…';
+                import(document.getElementById('warehouseModule').href).then(module => {
+                    if (alive()) window.warehouseReset = module.mount(host,window.supabaseClient,currentLang,currentUser.id,i18n);
+                }).catch(() => {
+                    if (alive()) host.textContent = peopleLabel('Warehouse unavailable. Please reopen the page.', 'المستودع غير متاح. أعد فتح الصفحة.');
+                });
+            }
+        }
         if (viewId === 'task_reports') window.taskReports.mount(viewContainer.querySelector('#taskReports'));
         if (viewId === 'expenses_beta') window.ExpensesV2?.mount(viewContainer.querySelector('#expenseInvoices'), window.supabaseClient, currentLang, currentUser.id);
         if (viewId === 'time') attendanceLog.apply('restore');
@@ -19678,7 +19705,7 @@ async function initApp() {
         if (restoreEpoch !== viewSessionEpoch) return;
 
         const restorableViews = new Set([
-            'task_reports',
+            'warehouse', 'task_reports',
             'dashboard', 'time', 'leave', 'requests', 'archived',
             'payroll', 'expenses', 'analytics', 'admin', 'users', 'employees',
             'archived_contracts', 'messages', 'notifications', 'performance',
