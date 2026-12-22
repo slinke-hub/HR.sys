@@ -56,11 +56,41 @@ const {root,loadShell}=require('./web-shell-fixture.cjs');
             assert.equal(ui[3],ar?'المستودع ومخزون المعدات':'Warehouse & Equipment Inventory');
             if(process.env.WH_CAPTURE&&manage)await page.screenshot({path:path.join(process.env.TEMP,'wh'+width+'-'+n+'.png')});
             if(n===1){
+                assert.equal(!!await page.$('.wh a[download]'),manage);
+                if(manage){
+                    const download=await page.$eval('.wh a[download]',el=>el.href.split(',')[1]);
+                    assert.ok(Buffer.from(download,'base64').equals(require('node:fs').readFileSync(path.join(root,'src/warehouse/Warehouse-Inventory.xlsx'))));
+                    await click('a[download]+button');
+                    await page.waitForSelector('dialog .wh-import');
+                    const upload=sku=>page.evaluate(sku=>{
+                        const b=XLSX.read(document.querySelector('.wh a[download]').href.split(',')[1],{type:'base64'});
+                        XLSX.utils.sheet_add_aoa(b.Sheets.Inventory,[[sku,'Light','مصباح','Fixture','B-02-C-1',2]],{origin:'B7'});
+                        const dt=new DataTransfer();
+                        dt.items.add(new File([XLSX.write(b,{bookType:'xlsx',type:'array'})],'inventory.xlsx'));
+                        const input=document.querySelector('.wh-import input');
+                        input.files=dt.files;
+                        input.dispatchEvent(new Event('change',{bubbles:true}));
+                    },sku);
+                    await upload('light-b');
+                    await page.waitForSelector('.wh dialog [role=alert]',{timeout:2500});
+                    assert.match(await page.$eval('.wh dialog',el=>el.innerText),/B7/);
+                    assert.equal(await page.$('.wh dialog [type=submit]'),null);
+                    await upload('001234');
+                    await page.waitForSelector('.wh-preview',{timeout:2500});
+                    assert.ok(await page.$eval('.wh dialog',d=>d.scrollWidth<=d.clientWidth+1));
+                    if(process.env.WH_CAPTURE)await page.screenshot({path:path.join(process.env.TEMP,'wh'+width+'-import.png')});
+                    assert.equal(await page.evaluate(()=>commands.length),0);
+                    await click('dialog [type=submit]');
+                    await page.waitForFunction(()=>commands.length===1,{timeout:2500});
+                    assert.equal(await page.evaluate(()=>commands.pop().p_items[0].sku_barcode),'001234');
+                    await page.waitForSelector('.wh dialog',{hidden:true});
+                }
+
                 if(manage){
                     await click('.wh-record input');
                     await click('.wh-tools button.primary');
                     await page.waitForSelector('dialog[open]');
-                    assert.ok(await page.$eval('dialog',d=>d.scrollWidth<=d.clientWidth+1));
+                    assert.ok(await page.$eval('.wh dialog',d=>d.scrollWidth<=d.clientWidth+1));
                     await click('dialog button');
                 }else assert.equal(await page.$('.wh-record input'),null);
                 await page.type('.wh-filter input','كشاف');
