@@ -24,7 +24,7 @@ function Btn({icon:Icon,text,children,kind='',...props}){
     return <button type="button" className={'wh-btn '+kind} {...props} aria-label={text?t(text):props['aria-label']}
         title={text?t(text):undefined}>{Icon&&<Icon size={17}/>}{children??(text&&!kind.includes('icon')?t(text):null)}</button>;
 }
-function Modal({title,children,onSave,submit='Save',danger=false}){
+function Modal({title,children,onSave,submit='Save',danger=false,onBack}){
     const {t,close,busy,err}=useWH();
     const ref=useRef();
     useEffect(()=>{const node=ref.current;node.showModal();return ()=>node.close()},[]);
@@ -33,7 +33,7 @@ function Modal({title,children,onSave,submit='Save',danger=false}){
         <form onSubmit={e=>{e.preventDefault();if(!busy)onSave?.(input(e.currentTarget))}}>
             <fieldset disabled={busy}>{children}</fieldset>
             {err&&<p role="alert">{err.row?t('Row')+' '+err.row+' · ':''}{t(err.key||err)}</p>}
-            {onSave&&<footer><Btn text="Cancel" disabled={busy} onClick={close}/><Btn type="submit" disabled={busy} text={busy?'Saving…':submit} kind={danger?'danger':'primary'}/></footer>}
+            {onSave&&<footer><Btn text="Cancel" disabled={busy} onClick={onBack||close}/><Btn type="submit" disabled={busy} text={busy?'Saving…':submit} kind={danger?'danger':'primary'}/></footer>}
         </form>
     </dialog>;
 }
@@ -70,7 +70,10 @@ function App({client,lang,user,t}){
             if(!live.current||epoch.current!==key)return;
             const fresh=model(result);
             set(fresh);error('');photos({});
-            if(receipt&&fresh.manage&&fresh.byId.has(receipt.id))open({...receipt,kind:'detail',row:fresh.byId.get(receipt.id)});
+            if(receipt?.zoneId&&fresh.manage){
+                const row=fresh.zones.find(z=>z.id===receipt.zoneId);
+                if(row)open({kind:'categories',row});
+            }else if(receipt&&fresh.manage&&fresh.byId.has(receipt.id))open({...receipt,kind:'detail',row:fresh.byId.get(receipt.id)});
             const files=(result.items||[]).filter(i=>i.image_url);
             if(files.length){
                 const res=await client.storage.from('warehouse-photos').createSignedUrls(files.map(i=>i.image_url),1800);
@@ -97,7 +100,9 @@ function App({client,lang,user,t}){
             delete payload.photo;
             if(!live.current)return;
             const importing=action==='import';
-            const rpc=['category','change_sku'].includes(action)?'warehouse_catalog_command':'warehouse_command';
+            const changingCategory=action==='rename_category'||action==='delete_category';
+            const rpc=changingCategory?'warehouse_manage_category':
+                ['category','change_sku'].includes(action)?'warehouse_catalog_command':'warehouse_command';
             const {data:id,error:e}=importing
                 ?await client.rpc('warehouse_import',{p_items:payload.rows.map(r=>r.item)})
                 :await client.rpc(rpc,{action,payload});
@@ -110,9 +115,10 @@ function App({client,lang,user,t}){
             if(!live.current)return;
             const created=action==='item'&&!payload.id;
             close();notify(importing?'Items imported':'Saved');after?.(id);
-            await load(created||action==='change_sku'?{id,created}:null);
+            await load(changingCategory?{zoneId:payload.zone_id}:created||action==='change_sku'?{id,created}:null);
         }catch(e){
-            const messages={duplicate_category:'This category already exists in this zone.',reserved_sku:'This code is in use or retired.',
+            const messages={category_destination:'Choose a different category in this zone. Refresh if it has changed.',
+                duplicate_category:'This category already exists in this zone.',reserved_sku:'This code is in use or retired.',
                 automatic_sku:'Leave the SKU blank. A code is generated on save.',photo:'Use a JPG, PNG or WebP up to 3 MB. Check photo access.',invalid:'Check the entered values.',stale:'This record changed. Refresh and try again.',
                 in_use:'Still in use. Finish pending work first.',reserved:'Stock is reserved for another order.',empty:'No equipment in this zone.',incomplete:'Complete all lines first.'};
             error(messages[e?.message]||({'23505':'Duplicate code or reference.','42501':'Access denied','23514':'Check quantities, dates and codes.','P0002':'This record changed. Refresh and try again.'})[e?.code]||'Could not save. Refresh before retrying.');
@@ -121,7 +127,7 @@ function App({client,lang,user,t}){
     const ctx={...data,scratch:scratch.current,lang,t,user,name,go,tab,open,close,send,busy,err,error,search,find,zone,filter,condition,limit,selected,select,active,pickOrder,audit,pickCount,pics,notify};
     const View=[Catalog,Catalog,Orders,Counts,Labels][tab];
     const allowed=data?.manage?tabs:tabs.slice(0,4);
-    const Dialog=modal&&({categories:CategoryForm,sku:SkuForm,excel:ExcelImport,zone:ZoneForm,item:ItemForm,condition:Condition,delete:Remove,order:OrderForm,scan:Scan,return:Return,
+    const Dialog=modal&&({categories:CategoryForm,categoryEdit:CategoryEdit,sku:SkuForm,excel:ExcelImport,zone:ZoneForm,item:ItemForm,condition:Condition,delete:Remove,order:OrderForm,scan:Scan,return:Return,
         start:StartCount,confirm:Confirm,detail:Detail})[modal.kind];
     return <Context.Provider value={ctx}><div className="wh" dir={lang==='ar'?'rtl':'ltr'} aria-busy={busy}>
         <div className="wh-line"><h1>{t('Warehouse & Equipment Inventory')}</h1><Btn text="Refresh" icon={RefreshCw} kind="icon" disabled={busy} onClick={()=>{set(null);load()}}/></div>
@@ -174,7 +180,12 @@ function Catalog(){
     const [category,chooseCategory]=state(''),[page,setPage]=state(0),size=tab?12:5;
     const z=zones.find(z=>z.id===zone);
     const inZone=items.filter(i=>!z||inside(z,i));
-    const choices=[...new Set(inZone.map(i=>i.category.trim()))].sort();
+    const counts=new Map();
+    for(const i of inZone){
+        const key=i.category.trim();
+        counts.set(key,(counts.get(key)||0)+1);
+    }
+    const choices=[...counts.keys()].sort();
     const selectedCategory=choices.includes(category)?category:'';
     const rows=inZone.filter(i=>(!selectedCategory||selectedCategory===i.category.trim())&&(!condition||i.states[condition]>0)&&
         [i.name_en,i.name_ar,i.sku_barcode,i.location_code,i.category].join(' ').toLowerCase().includes(search.trim().toLowerCase()));
@@ -189,7 +200,7 @@ function Catalog(){
             <select aria-label={t('Zone')} value={z?.id||''} onChange={e=>{filter(val(e));chooseCategory('')}}><option value="">{t('All zones')}</option>
                 {zones.map(z=><option key={z.id} value={z.id}>{z.code} · {name(z)}</option>)}</select>
             <select aria-label={t('Category')} value={selectedCategory} onChange={e=>chooseCategory(val(e))}>
-                <option value="">{t('All categories')}</option>{choices.map(c=><option key={c}>{c}</option>)}
+                <option value="">{t('All categories')}</option>{choices.map(c=><option key={c} value={c}>{c} ({counts.get(c)})</option>)}
             </select>
             <select aria-label={t('Condition')} value={condition} onChange={e=>limit(val(e))}><option value="">{t('All conditions')}</option>
                 {['ready','in_use','damaged','under_repair','missing'].map(s=><option key={s} value={s}>{t(s)}</option>)}</select>
@@ -213,13 +224,64 @@ function Catalog(){
         {last>0&&<footer><Btn disabled={!p} text="Previous" onClick={()=>setPage(p-1)}/><bdi>{p+1} / {last+1}</bdi><Btn disabled={p===last} text="Next" onClick={()=>setPage(p+1)}/></footer>}
     </>;
 }
+function CategorySummary({category:c}){
+    const {t}=useWH();
+    return <div className="wh-category-summary">
+        <strong><bdi>{c.name}</bdi></strong>
+        <small>{t('Items')} <b>{c.itemCount}</b> · {t('Total units')} <b>{c.unitCount}</b></small>
+    </div>;
+}
 function CategoryForm({row:z}){
-    const {t,name,categories,send}=useWH();
+    const {t,name,categories,send,admin,open}=useWH();
     const list=categories.filter(c=>c.zone_id===z.id);
     return <Modal title="Categories" submit="Add category" onSave={d=>send('category',{zone_id:z.id,name:d.name.trim()})}>
         <div className="wh-flex"><Zone zone={z}/><strong>{name(z)}</strong></div>
-        {list.length?<div className="wh-tools">{list.map(c=><Tag key={c.id}><bdi>{c.name}</bdi></Tag>)}</div>:<small>{t('No categories yet')}</small>}
+        {list.length?<div className="wh-category-list">{list.map(c=>
+            <div className="wh-category" key={c.id}>
+                <CategorySummary category={c}/>
+                {admin&&<div className="wh-tools">
+                    <Btn icon={Pencil} kind="icon" aria-label={t('Edit category')+' '+c.name} title={t('Edit category')}
+                        onClick={()=>open({kind:'categoryEdit',row:z,category:c})}/>
+                    <Btn icon={Trash2} kind="icon red" aria-label={t('Delete category')+' '+c.name} title={t('Delete category')}
+                        onClick={()=>open({kind:'categoryEdit',row:z,category:c,remove:true})}/>
+                </div>}
+            </div>
+        )}</div>:<small>{t('No categories yet')}</small>}
         {field('name','New category','','text',{dir:'auto',pattern:'.*\\S.*'})}
+    </Modal>;
+}
+function CategoryEdit({row:z,category:c,remove=false}){
+    const {t,name,categories,admin,send,open}=useWH();
+    if(!admin)return <Modal title="Access denied"/>;
+    const destinations=categories.filter(other=>other.zone_id===z.id&&other.id!==c.id);
+    const moving=remove&&c.itemCount>0;
+    const blocked=moving&&!destinations.length;
+    const back=()=>open({kind:'categories',row:z});
+    function save(d){
+        const payload={id:c.id,zone_id:z.id,previous:c.name,item_count:c.itemCount,total_units:c.unitCount};
+        if(!remove)return send('rename_category',{...payload,name:d.name.trim()});
+        if(moving){
+            const to=destinations.find(other=>other.id===d.destination);
+            if(!to)return;
+            payload.destination_id=to.id;
+            payload.destination_name=to.name;
+        }
+        return send('delete_category',payload);
+    }
+    return <Modal title={remove?'Delete category':'Edit category'} danger={remove} onBack={back}
+        onSave={blocked?null:save} submit={moving?'Move items and delete category':remove?'Delete category':'Save'}>
+        <div className="wh-flex"><Zone zone={z}/><strong>{name(z)}</strong></div>
+        <CategorySummary category={c}/>
+        {!remove?<>{field('name','Category name',c.name,'text',{dir:'auto',pattern:'.*\\S.*'})}
+            <small>{t('Renaming updates all items in this category.')}</small></>:
+        blocked?<><p>{t('Create another category in this zone before moving these items.')}</p>
+            <Btn text="Back to categories" onClick={back}/></>:
+        moving?<><p>{t('All items will move to the selected category. Only the original category will be deleted.')}</p>
+            <label>{t('Move items to')}<select name="destination" required defaultValue="">
+                <option value="" disabled>{t('Choose a category')}</option>
+                {destinations.map(to=><option key={to.id} value={to.id}>{to.name}</option>)}
+            </select></label></>:
+        <p>{t('Delete this empty category?')}</p>}
     </Modal>;
 }
 function SkuForm({row:i}){
