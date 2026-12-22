@@ -1,0 +1,156 @@
+#warehouseRoot {
+    container-type:inline-size;
+    min-width:0;
+    --wh-bg:var(--bg-surface,#202939);
+    --wh-edge:var(--border-default,#394559);
+    --wh-muted:var(--text-secondary,#adbcd3);
+    --wh-text:var(--text-primary,#edf3ff);
+    --wh-blue:#86b2ff;
+}
+#warehouseRoot .wh {
+    color:var(--wh-text); font-size:14px; line-height:1.45; display:grid;
+    grid-template-columns:minmax(0,1fr); gap:18px; padding-block-end:60px;
+    & * { box-sizing:border-box; min-width:0; overflow-wrap:anywhere; }
+    & :is(h1,h2,h3,p,fieldset,footer,nav,section,label,small) {margin:0; padding:0; line-height:1.45; color:inherit}
+    & h1 {font-size:clamp(20px,3cqi,29px);letter-spacing:normal}
+    & h2 {font-size:18px}
+    & h3 {font-size:16px}
+    & small {color:var(--wh-muted);display:block;font-size:12px}
+    & :is(.wh-line,.wh-tools,.wh-flex,footer,.wh-item,.wh-row,.wh-check) {display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+    & :is(.wh-line,.wh-row) {justify-content:space-between}
+    & .wh-tools {gap:6px}
+    & :is(.wh-flex,.wh-item) {flex-wrap:nowrap}
+    & svg {flex:none}
+    & button {background:none;color:inherit;border:none;margin:0;padding:0;cursor:pointer;font:inherit;text-align:start;white-space:normal}
+    & button:disabled {opacity:.48;cursor:default}
+    & .wh-btn {border:1px solid var(--wh-edge);border-radius:10px;min-height:39px;justify-content:center;align-items:center;display:inline-flex;gap:7px;
+        font-weight:650;color:var(--wh-blue);padding:8px 13px;background:var(--wh-bg);max-width:100%}
+    & button.icon {padding:8px;min-width:36px}
+    & button.primary {background:#85afff;color:#0d1d36;border-color:transparent}
+    & button.danger {background:#b42239;color:white}
+    & button.red {color:#fa8795}
+    & button.link {padding:3px;border:0;background:transparent}
+    & button:enabled:hover {box-shadow:inset 0 0 0 1000px #75a8fa1c}
+    & :focus-visible {outline:2px solid #6ba7ff;outline-offset:1px}
+    & nav {display:flex;flex-wrap:wrap;gap:5px;border-bottom:1px solid var(--wh-edge);position:static;width:auto;height:auto;background:none}
+    & nav button {background:none;border:none;border-bottom:3px solid transparent;color:var(--wh-muted);border-radius:0;padding:12px 15px}
+    & nav button[aria-current] {border-color:#639bfe;color:var(--wh-blue);background:#649aff12}
+    & section, & .wh-card, & dialog {border:1px solid var(--wh-edge);background:var(--wh-bg);border-radius:16px}
+    & .wh-card, & .wh-count, & fieldset {display:grid;grid-template-columns:minmax(0,1fr);gap:14px;padding:18px;align-content:start}
+    & .wh-grid {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
+    & .wh-stat {display:flex;align-items:center;gap:14px;padding:18px;color:var(--wh-muted);font-size:13px}
+    & .wh-stat strong {display:block;color:var(--wh-text);font-size:26px;font-variant-numeric:tabular-nums}
+    & .wh-count {background:linear-gradient(128deg,#2668ed36,#76aaff08);color:var(--wh-blue);align-content:center;gap:5px;justify-items:start}
+    & .wh-cap {padding:14px;border-top:3px solid var(--z);display:flex;flex-direction:column;justify-content:space-between;gap:8px}
+    & .wh-cap>button {display:grid;width:100%;gap:10px}
+    & .wh-cap .wh-flex {min-height:42px}
+    & .wh-zone {padding:5px 8px;min-width:31px;text-align:center;border-radius:8px;background:color-mix(in srgb,var(--z) 18%,transparent);
+        color:color-mix(in srgb,var(--z) 65%,white);flex:none;font-size:13px}
+    & .wh-meter {height:7px;position:relative;border-radius:8px;background:#8ea4cc33}
+    & .wh-meter i {height:100%;background:var(--z);border-radius:8px;display:block}
+    & .wh-meter b {position:absolute;top:-3px;height:13px;width:2px;background:var(--wh-text)}
+    & .wh-filter,& .wh-record,& .wh-split,& .wh-entry,& .wh-pair,& .wh-triple {display:grid;gap:12px;align-items:center}
+    & .wh-filter {grid-template-columns:2fr 1fr 1fr auto}
+    & .wh-record {grid-template-columns:2fr 1.3fr 1fr 1.3fr 126px;padding:14px 16px;border-bottom:1px solid var(--wh-edge)}
+    & .wh-record:last-child {border:none}
+    & .wh-head {background:#7ea3dd10;font-size:12px;color:var(--wh-muted)}
+    & .wh-narrow {display:none}
+    & .wh-item>span {display:grid;place-items:center;width:42px;height:42px;flex:none;background:#8196bc24;color:var(--wh-blue);border-radius:10px;overflow:hidden}
+    & .wh-item img {width:42px;height:42px;object-fit:cover}
+    & .wh-tag {display:inline-block;border-radius:12px;font-size:12px;font-weight:bold;background:#7ca4fc22;color:var(--wh-blue);padding:4px 10px;margin:2px}
+    & :is(.ready,.completed,.adjusted) {background:#38d89821;color:#51d9ad}
+    & :is(.damaged,.missing) {background:#fb728822;color:#ff92a5}
+    & :is(.draft,.picking,.under_repair,.returned_partial) {background:#ffad3620;color:#ffbc5f}
+    & .wh-empty,& .wh-loading {min-height:134px;display:grid;justify-items:center;align-content:center;gap:9px;color:var(--wh-muted)}
+    & .wh-loading {border-radius:12px;background:linear-gradient(100deg,#8294b31a,#8294b33a,#8294b31a);background-size:200%;animation:wh-slide 1.5s infinite}
+    & .wh-split {grid-template-columns: minmax(210px,26%) 1fr;align-items:start}
+    & .wh-side {max-height:70vh;overflow:auto;padding:6px}
+    & .wh-side button {padding:12px;display:grid;gap:5px;width:100%;justify-items:start;border-radius:10px}
+    & .wh-side button[aria-pressed=true] {background:#568bff25;box-shadow:inset 0 0 0 1px #76a9ff88}
+    & .wh-row {padding-block:13px;border-bottom:1px solid var(--wh-edge)}
+    & .wh-row>div:first-child {flex:1 1 180px}
+    & .wh-audit>label {flex:0 1 120px}
+    & .wh-audit>input {flex:1 1 140px}
+    & progress {accent-color:#5794ff;width:100%}
+    & .wh-entry {grid-template-columns:1fr 80px auto}
+    & .wh-pair {grid-template-columns:1fr 1fr;align-items:end}
+    & .wh-triple {grid-template-columns:repeat(3,1fr);align-items:end}
+    & label {display:grid;gap:6px;font-weight:600}
+    & :is(input,select) {padding:8px 10px;min-height:43px;font:inherit;background:var(--bg-subtle,#151d2d);border:1px solid var(--wh-edge);border-radius:9px;
+        width:100%;max-width:100%;color:inherit;margin:0}
+    & input[type=checkbox] {min-height:19px;height:19px;width:19px;flex:none;accent-color:#649aff;cursor:pointer}
+    & input[readonly] {opacity:.8}
+    & input[type=date] {appearance:none;text-align:center}
+    & footer {position:static;justify-content:flex-end;background:transparent}
+    & dialog {margin:auto;color:var(--wh-text);padding:20px;max-height:88dvh;width:min(540px,94vw);max-width:94vw;overflow:auto}
+    & dialog::backdrop {background:#020712a8}
+    & fieldset {border:0;padding:18px 0}
+    & :is(.wh-image,video) {max-height:280px;width:100%;object-fit:contain;border-radius:12px}
+    & [role=alert] {background:#ac334433;padding:12px;border-radius:10px;margin-bottom:8px}
+    & .wh-toast {position:fixed;inset-block-end:100px;inset-inline:0;margin:auto;width:fit-content;max-width:90%;z-index:1001;border-radius:12px;background:#2e4a77;color:white;padding:12px 22px}
+}
+@keyframes wh-slide { to {background-position:200% 0} }
+#wh-print {display:none}
+.wh-sheet {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(320px,100%),1fr));gap:8px}
+.wh-sheet .wh-label {display:flex;align-items:center;justify-content:center;gap:8px;background:white;color:black;border:1px dashed #888;text-align:center;
+    padding:10px;break-inside:avoid;overflow-wrap:anywhere}
+.wh-sheet .wh-label img {width:35%;flex:none}
+.wh-sheet .wh-label.bar {flex-direction:column;gap:0}
+.wh-sheet .wh-label.bar img {width:98%;height:62px}
+.wh-sheet .wh-label :is(b,span,strong) {display:block;color:black;line-height:1.3;font-size:15px}
+.wh-sheet .wh-label b {font-size:20px}
+@container (max-width: 990px) {
+    #warehouseRoot .wh .wh-grid {grid-template-columns:1fr 1fr}
+    #warehouseRoot .wh .wh-record {grid-template-columns:1fr 1fr}
+    #warehouseRoot .wh .wh-record>div:first-child {grid-column:1/-1}
+    #warehouseRoot .wh .wh-head {display:none}
+    #warehouseRoot .wh .wh-narrow {display:block}
+}
+@container (max-width: 760px) {
+    #warehouseRoot .wh {
+        & nav button {padding:8px 9px;flex:auto}
+        & .wh-split {grid-template-columns:minmax(0,1fr)}
+        & .wh-side {display:flex;overflow-x:auto;scroll-snap-type:x proximity}
+        & .wh-side button {flex:0 0 200px;scroll-snap-align:start}
+        & .wh-filter {grid-template-columns:1fr 1fr}
+        & :is(input,select) {font-size:16px}
+        & .wh-btn {min-height:44px}
+        & .wh-stat {padding:12px;gap:6px}
+        & .wh-stat strong {font-size:22px}
+        & .wh-card {padding:12px}
+        & .wh-grid {gap:8px}
+    }
+}
+@container (max-width: 490px) {
+    #warehouseRoot .wh {
+        & .wh-grid:has(.wh-cap), & .wh-record, & .wh-pair, & .wh-filter {grid-template-columns:1fr}
+        & .wh-stat {align-items:start;flex-direction:column}
+        & .wh-cap>button {gap:6px}
+        & .wh-cap .wh-flex {min-height:auto}
+        & dialog {padding:14px}
+        & .wh-audit>label {flex:auto}
+    }
+}
+@media print {
+    body:has(#wh-print) {display:block!important;height:auto!important;overflow:visible!important;margin:0!important;background:white!important}
+    body:has(#wh-print)>:not(#wh-print) {display:none!important}
+    #wh-print {display:block!important}
+    #wh-print .wh-sheet {display:block;font-size:0}
+    #wh-print .wh-label {display:inline-flex;vertical-align:top;width:47%;box-sizing:border-box;min-height:49mm;padding:2mm;break-inside:avoid}
+    #wh-print .wh-label.bar img {height:15mm}
+    #wh-print .wh-label :is(strong,b,span){font-size:11pt}
+}
+
+:root:not([data-theme=dark]) #warehouseRoot .wh {
+    --wh-blue:#214f9b;
+    & .wh-zone {color:color-mix(in srgb,var(--z) 55%,black)}
+    & :is(.ready,.completed,.adjusted) {color:#07614a}
+    & :is(.damaged,.missing,button.red) {color:#9c163b}
+    & :is(.draft,.picking,.under_repair,.returned_partial) {color:#804900}
+}
+
+/* Maintain contrast against the shell's global action and text rules. */
+#warehouseRoot .wh .wh-btn.primary {color:#0d1d36!important}
+#warehouseRoot .wh .wh-btn.danger {color:white!important}
+#warehouseRoot .wh nav .wh-btn[aria-current] {background:#528bff26!important;border-bottom:3px solid #659eff!important}
+#warehouseRoot .wh .wh-label :is(b,span,strong),#wh-print .wh-label :is(b,span,strong) {color:#000!important}
