@@ -51,7 +51,8 @@ assert.equal(book.Sheets.Zones.C13.v,'مصابيح');
 assert.equal(book.Sheets.Zones.C14.v,'=Literal, <test>');
 assert.equal(book.Sheets.Zones.C14.f,undefined);
 assert.deepEqual(names(book),{WH_Storage:'Zones!$B$7:$B$8',WH_Cat_None:'Zones!$B$4:$B$4',
-    WH_Cat_B:'Zones!$C$4:$C$4',WH_Cat_C:'Zones!$C$13:$C$14'});
+    WH_Cat_B:'Zones!$C$4:$C$4',WH_Cat_C:'Zones!$C$13:$C$14',
+    WH_Map_B:'Zones!$C$4:$F$4',WH_Map_C:'Zones!$C$13:$F$14'});
 const zip=X.CFB.read(bytes,{type:'array'});
 const xml=new TextDecoder().decode(X.CFB.find(zip,'/xl/worksheets/sheet1.xml').content);
 assert.ok(xml.includes('sqref="E7:E506"><formula1>WH_Storage</formula1>'));
@@ -75,6 +76,44 @@ for(const code of ['','A','QC-HOLD','H','Z']){
     assert.ok(importLive({3:code},b=>{b.Sheets.Zones.B7.v=code}).errors.some(e=>e.address==='E7'));
 }
 assert.ok(importLive({},b=>X.utils.book_append_sheet(b,X.utils.aoa_to_sheet([['extra']]),'Other')).message);
+const {locationPlan,locationFormula}=require('../src/warehouse/locations.mjs');
+assert.equal(book.Sheets.Inventory.G7.f,locationFormula(7));
+assert.equal(book.Sheets.Inventory.G506.f,locationFormula(506));
+assert.equal(book.Sheets.Zones.F13.v,'C-01-A-1');
+assert.equal(book.Sheets.Zones.F14.v,'C-01-B-1');
+const gear=(category,location_code)=>({category,zone_id:'C',location_code});
+const equipment=[gear('مصابيح','C-03-B-1'),gear('مصابيح','C-03-B-1'),gear('مصابيح','C-01-A-1'),
+    {...gear('Removed','C-01-B-1'),deleted_at:'2030-01-01'}];
+const plan=locationPlan(zones,categories,equipment);
+assert.equal(plan('C','مصابيح'),'C-03-B-1');
+assert.equal(plan('C','=literal, <TEST>'),'C-01-B-1');
+assert.equal(plan('B','مصابيح'),'B-01-A-1');
+assert.equal(plan('C',' New '),'C-01-C-1');
+assert.equal(plan('C','new'),'C-01-C-1');
+assert.equal(plan('C','Another'),'C-01-D-1');
+assert.equal(plan('A','New'),'');
+assert.equal(plan('QC-HOLD','New'),'');
+assert.equal(plan('H','New'),'');
+assert.equal(plan('C',''),'');
+const next=locationPlan(zones,Array.from({length:26},(_,i)=>({zone_id:'C',name:String(i)})));
+assert.equal(next('C','extra'),'C-02-A-1');
+const anchored=warehouseTemplate(X,template.toString('base64'),zones,categories,equipment);
+assert.equal(X.read(anchored,{type:'array'}).Sheets.Zones.F13.v,'C-03-B-1');
+function filled(change){
+    const wb=X.read(bytes,{type:'array'}),sheet=wb.Sheets.Inventory;
+    X.utils.sheet_add_aoa(sheet,[['','Lamp','مصباح','C','مصابيح']],{origin:'B7'});
+    sheet.H7={t:'n',v:1};
+    change?.(sheet,wb);
+    return readInventory(X,X.write(wb,{type:'buffer',bookType:'xlsx'}),zones,categories,equipment);
+}
+const automatic=filled((s,b)=>{s.G7.v='C-88-F-5';b.Sheets.Zones.F13.v='C-88-F-5'});
+assert.deepEqual(automatic.errors,[]);
+assert.equal(automatic.rows.length,1);
+assert.equal(automatic.rows[0].item.location_code,'C-03-B-1');
+assert.equal(filled(s=>{delete s.G7}).rows[0].item.location_code,'C-03-B-1');
+assert.equal(filled(s=>{s.G7={t:'s',v:'C-77-F-1'}}).rows[0].item.location_code,'C-77-F-1');
+assert.ok(filled(s=>{s.G7.f='1+2'}).errors.some(e=>e.address==='G7'));
+assert.ok(filled(s=>{s.J7={t:'s',v:'',f:locationFormula(7)}}).errors.some(e=>e.address==='J7'));
 zones.push(zone('G','New zone'));
 zones[1].name_en='Updated';
 categories.splice(0,1,{zone_id:'G',name:'New category'});

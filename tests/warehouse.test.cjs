@@ -34,7 +34,7 @@ const {root,loadShell}=require('./web-shell-fixture.cjs');
             const categories=[{zone_id:'C',id:'lights',name:'Lights'},{zone_id:'C',id:'empty',name:'Unused'},
                 {zone_id:'C',id:'led',name:'إضاءة'},{zone_id:'D',id:'stands',name:'Stands'}];
             window.print=()=>window.printed=document.querySelector('#wh-print img').alt;
-            const zones=['A','B','C','D','E','F','QC-HOLD'].map(code=>({code,id:code,name_en:'Lighting & Electronics',name_ar:'الإضاءة والإلكترونيات',color_hex:'#3B82F6',capacity_slots:100,max_capacity_percent:80}));
+            const zones=['A','B','C','D','E','F','QC-HOLD'].map(code=>({code,id:code,name_en:'Lighting & Electronics',name_ar:'الإضاءة والإلكترونيات',color_hex:'#3B82F6',capacity_slots:code==='B'?null:100,max_capacity_percent:80}));
             const items=['D','C','B'].map(code=>({id:code,category:code==='C'?'Lights':'Stands',sku_barcode:'LIGHT-'+code,quantity_available:4,quantity_total:5,damaged:1,repairing:0,missing:0,zone_id:code,location_code:code+'-01-A-1',slots_per_unit:2,name_en:'Event spotlight',name_ar:'كشاف إضاءة الفعاليات'}));
             const lines=items.map(i=>({equipment_id:i.id,id:i.id,qty_requested:2,qty_scanned_out:0,qty_scanned_in:0,qty_missing:0,qty_damaged:0}));
             const orders=[{id:1,order_ref:'DEMO',event_name:'Fixture',assigned_employee_id:'crew',status:'picking',lines}];
@@ -97,6 +97,15 @@ const {root,loadShell}=require('./web-shell-fixture.cjs');
             if(process.env.WH_CAPTURE&&manage)await page.screenshot({path:path.join(process.env.TEMP,'wh'+width+'-'+n+'.png')});
             if(n===0){
                 assert.equal(!!await page.$('.wh-categories'),manage);
+                const edits=await page.$$eval('.wh-cap .wh-edit-zone',buttons=>buttons.map(b=>b.innerText));
+                assert.deepEqual(edits,manage?Array(7).fill(ar?'تعديل المنطقة':'Edit zone'):[]);
+                if(manage){
+                    await click('.wh-cap:nth-child(2) .wh-edit-zone');
+                    await page.waitForSelector('dialog input[name=code]');
+                    assert.ok(await page.$eval('dialog input[name=code]',i=>i.readOnly&&i.value==='B'));
+                    assert.ok(await page.$eval('dialog input[name=name_en]',i=>!i.readOnly&&!i.disabled));
+                    await click('dialog button');
+                }
                 if(manage){
                     await click('.wh-cap:nth-child(3) .wh-categories');
                     const first='.wh-category:first-child',submit='.wh dialog [type=submit]';
@@ -188,7 +197,8 @@ const {root,loadShell}=require('./web-shell-fixture.cjs');
                     assert.ok(second.values.includes('Tripods')&&!second.values.includes('Stands'));
                     const upload=sku=>page.evaluate(async sku=>{
                         const b=XLSX.read(await downloaded.arrayBuffer(),{type:'array'});
-                        XLSX.utils.sheet_add_aoa(b.Sheets.Inventory,[[sku,'Light','مصباح','B','Fixture','02-C-1',2]],{origin:'B7'});
+                        XLSX.utils.sheet_add_aoa(b.Sheets.Inventory,[[sku,'Light','مصباح','B','Fixture']],{origin:'B7'});
+                        b.Sheets.Inventory.H7={t:'n',v:2};
                         const dt=new DataTransfer();
                         dt.items.add(new File([XLSX.write(b,{bookType:'xlsx',type:'array'})],'inventory.xlsx'));
                         const input=document.querySelector('.wh-import input');
@@ -210,7 +220,9 @@ const {root,loadShell}=require('./web-shell-fixture.cjs');
                     await click('dialog .wh-new-categories input[type=checkbox]');
                     await click('dialog [type=submit]');
                     await page.waitForFunction(()=>commands.length===1,{timeout:2500});
-                    assert.equal(await page.evaluate(()=>commands.pop().p_items[0].sku_barcode),undefined);
+                    const imported=await page.evaluate(()=>commands.pop().p_items[0]);
+                    assert.equal(imported.sku_barcode,undefined);
+                    assert.equal(imported.location_code,'B-01-C-1');
                     await page.waitForSelector('.wh dialog',{hidden:true});
                 }
 
@@ -226,14 +238,30 @@ const {root,loadShell}=require('./web-shell-fixture.cjs');
                     const zone='.wh dialog select[name=zone_id]',list='.wh dialog select:not([name])';
                     await page.select(list,'new');
                     assert.equal(await page.$eval('dialog input[name=category]',n=>n.value),'Rigging');
+                    const location='dialog input[name=location_code]';
+                    const code=()=>page.$eval(location,i=>i.value);
+                    assert.equal(await code(),'B-01-B-1');
                     await page.select(zone,'C');
+                    assert.equal(await code(),'');
                     assert.equal(await page.$eval(list,n=>n.value),'');
                     assert.ok(!(await page.$eval(list,n=>n.innerText)).includes('Rigging'));
+                    await page.select(list,admin?'led':'lights');
+                    assert.equal(await code(),'C-01-A-1');
                     await page.select(zone,'B');
                     await page.type('.wh dialog input[name=category]','Hardware');
+                    assert.equal(await code(),'B-01-C-1');
+                    await page.click(location,{clickCount:3});
+                    await page.keyboard.press('Home');
+                    await page.keyboard.down('Shift');
+                    await page.keyboard.press('End');
+                    await page.keyboard.up('Shift');
+                    await page.keyboard.type('b-09-d-2');
+                    assert.equal(await code(),'B-09-D-2');
                     await click('dialog button[type=submit]');
                     await page.waitForSelector('.wh-single img',{timeout:2500});
-                    assert.equal(await page.evaluate(()=>commands.pop().payload.sku_barcode),undefined);
+                    const created=await page.evaluate(()=>commands.pop().payload);
+                    assert.equal(created.sku_barcode,undefined);
+                    assert.equal(created.location_code,'B-09-D-2');
                     await page.waitForFunction(()=>document.querySelector('.wh-single img')?.naturalWidth>100);
                     assert.ok(await page.$eval('.wh dialog',d=>d.scrollWidth<=d.clientWidth+1));
                     if(process.env.WH_CAPTURE)await page.screenshot({path:path.join(process.env.TEMP,'wh'+width+'-barcode.png')});
@@ -247,6 +275,7 @@ const {root,loadShell}=require('./web-shell-fixture.cjs');
                     await click('.wh-record:last-child .wh-tools button:nth-child(2)');
                     await page.waitForSelector(sku,{timeout:2500});
                     assert.ok(await page.$eval(sku,input=>input.readOnly&&input.value==='WH-000042'));
+                    assert.equal(await code(),'B-09-D-2');
                     await click('dialog button');
                     await click('.wh-record input[aria-label="WH-000042"]');
                     if(admin){

@@ -1,3 +1,4 @@
+import {locationPlan,locationFormula} from './locations.mjs';
 import {special} from './model.js';
 import {headers,maxBytes} from './import.mjs';
 
@@ -33,7 +34,8 @@ function inventory(){
     for(let n=7;n<=506;n++){
         const offset=n===7?0:n===506?2:1;
         rows+=row(n,[22,22,31,22,22,22,28,28,22].map((style,i)=>
-            cell(String.fromCharCode(66+i)+n,null,style+offset)).join(''),14);
+            i===5?'<c r="G'+n+'" s="'+(style+offset)+'" t="str"><f>'+xml(locationFormula(n))+'</f><v/></c>':
+                cell(String.fromCharCode(66+i)+n,null,style+offset)).join(''),14);
     }
     // Workbook names avoid Excel's inline list length limit and preserve commas in names.
     // The category list suggests saved values. A new name is reviewed before import.
@@ -44,19 +46,20 @@ function inventory(){
         '<dataValidation type="whole" operator="between" showErrorMessage="1" sqref="H7:H506"><formula1>0</formula1><formula2>1000000</formula2></dataValidation>'+
         '<dataValidation type="whole" operator="between" allowBlank="1" showErrorMessage="1" sqref="I7:I506"><formula1>1</formula1><formula2>10000</formula2></dataValidation></dataValidations>';
     return sheet([19,29,29,14,31,21,14,22,34],'Warehouse inventory | مخزون المستودع','Inventory',
-        'Leave SKU blank. Choose a zone, then a category. Enter a location like 02-B-1.',
-        'اترك رمز الصنف فارغًا. اختر المنطقة ثم الفئة وأدخل الموقع مثل ‎02-B-1‎.',rows,validations);
+        'Leave SKU blank. Choose zone and category. You can replace the suggested location.',
+        'اترك رمز الصنف فارغًا. اختر المنطقة والفئة. يمكنك تغيير الموقع المقترح.',rows,validations);
 }
 const wrapped=34;
-function directory(zones,categories){
+function directory(zones,categories,items){
+    const suggest=locationPlan(zones,categories,items);
     const active=zones.filter(z=>!z.deleted_at).sort((a,b)=>
         Number(special(a.code))-Number(special(b.code))||a.code.localeCompare(b.code));
     const storage=active.filter(z=>!special(z.code));
     const groups=new Map(active.map(z=>[z.id,[]]));
     for(const c of categories)if(!c.deleted_at)groups.get(c.zone_id)?.push(c.name);
     const names=[];
-    function define(name,col,first,last=first){
-        names.push('<x:definedName name="'+name+'">Zones!$'+col+'$'+first+':$'+col+'$'+last+'</x:definedName>');
+    function define(name,col,first,last=first,endCol=col){
+        names.push('<x:definedName name="'+name+'">Zones!$'+col+'$'+first+':$'+endCol+'$'+last+'</x:definedName>');
     }
     define('WH_Cat_None','B',4);
     define('WH_Storage','B',storage.length?7:4,storage.length?6+storage.length:4);
@@ -73,24 +76,29 @@ function directory(zones,categories){
         n++;
     }
     n++;
-    data+=heading(n++,['Zone\nالمنطقة','Category\nالفئة','English name\nالاسم بالإنجليزية','Arabic name\nالاسم بالعربية']);
+    data+=heading(n++,['Zone\nالمنطقة','Category\nالفئة','English name\nالاسم بالإنجليزية','Arabic name\nالاسم بالعربية','Location\nالموقع']);
     for(const z of active){
         const list=groups.get(z.id);
         const first=n;
         for(const category of list){
             const lines=Math.ceil(Math.max(category.length,z.name_en.length,z.name_ar.length)/25);
-            data+=row(n,cell('B'+n,z.code,3)+cell('C'+n,category,wrapped)+cell('D'+n,z.name_en,wrapped)+cell('E'+n,z.name_ar,wrapped),18*lines);
+            data+=row(n,cell('B'+n,z.code,3)+cell('C'+n,category,wrapped)+cell('D'+n,z.name_en,wrapped)+cell('E'+n,z.name_ar,wrapped)+
+                cell('F'+n,suggest(z.id,category)),18*lines);
             n++;
         }
-        if(!special(z.code))define('WH_Cat_'+z.code,'C',list.length?first:4,list.length?n-1:4);
+        if(!special(z.code)){
+            const start=list.length?first:4,end=list.length?n-1:4;
+            define('WH_Cat_'+z.code,'C',start,end);
+            define('WH_Map_'+z.code,'C',start,end,'F');
+        }
     }
     return {names:names.join(''),body:sheet([14,40,40,38,17,14,16,48,48,16],'Zones and categories | المناطق والفئات','Zones',
         'Select a storage zone on Inventory. Its categories are listed below.',
         'اختر منطقة تخزين في ورقة المخزون. الفئات مدرجة أدناه.',data)};
 }
 
-export function warehouseTemplate(X,base64,zones,categories){
-    const {names,body}=directory(zones,categories);
+export function warehouseTemplate(X,base64,zones,categories,items=[]){
+    const {names,body}=directory(zones,categories,items);
     const zip=X.CFB.read(base64,{type:'base64'});
     const enc=new TextEncoder(),dec=new TextDecoder();
     const replace=(path,fn)=>{
@@ -106,7 +114,8 @@ export function warehouseTemplate(X,base64,zones,categories){
             '<x:alignment wrapText="1" vertical="center"/></x:xf></x:cellXfs>'));
     replace('xl/worksheets/sheet1.xml',inventory);
     X.CFB.utils.cfb_add(zip,'xl/worksheets/sheet2.xml',enc.encode(body));
-    replace('xl/workbook.xml',s=>s.replace(/<x:definedName name="_xlnm.Print_Area"[^>]*>[^<]*<\/x:definedName>/,'')
+    replace('xl/workbook.xml',s=>s.replace('<x:calcPr ','<x:calcPr fullCalcOnLoad="1" ')
+        .replace(/<x:definedName name="_xlnm.Print_Area"[^>]*>[^<]*<\/x:definedName>/,'')
         .replace('</x:sheets>',
         '<x:sheet xmlns:r="'+rel+'" name="Zones" sheetId="2" r:id="rWarehouseZones"/></x:sheets>')
         .replace('</x:definedNames>',()=>names+'</x:definedNames>'));
