@@ -1,3 +1,4 @@
+import {locationPlan,locationFormula} from './locations.mjs';
 import {location,special} from './model.js';
 
 const legacyHeaders=[
@@ -34,7 +35,7 @@ function boundedXlsx(bytes){
     return pos===end;
 }
 
-export function readInventory(X,buffer,zones){
+export function readInventory(X,buffer,zones,categories=[],items=[]){
     const fail=message=>({message,rows:[],errors:[]});
     if(!X)return fail('Excel is unavailable. Reload and try again.');
     if(!boundedXlsx(new Uint8Array(buffer)))return fail('Use a standard .xlsx file up to 2 MB.');
@@ -56,22 +57,26 @@ export function readInventory(X,buffer,zones){
     if(!fields)return fail('Keep the inventory headers in their original order.');
     const full=matches(fields,6,1),first=full?7:2,start=full?1:0;
     const hasZone=fields===headers;
+    const automatic=(c,n)=>hasZone&&full&&n>=first&&!!c?.f&&c.f===locationFormula(n);
     const rowNumbers=new Set();
     for(const key of Object.keys(sheet)){
         if(key.startsWith('!')||!nonempty(sheet[key]))continue;
         const {r,c}=X.utils.decode_cell(key);
         if(r+1<first-1)continue;
+        if(c===start+5&&automatic(sheet[key],r+1))continue;
         if(c<start||c>=start+fields.length)return fail('Remove data outside the inventory columns.');
         if(r+1>=first)rowNumbers.add(r+1);
     }
     if(rowNumbers.size>500)return fail('Import up to 500 items at a time.');
     if(!rowNumbers.size)return fail('No equipment rows found.');
     const homes=new Map(zones.filter(z=>!z.deleted_at&&!special(z.code)).map(z=>[z.code,z.id]));
+    const suggest=locationPlan(zones,categories,items);
     const rows=[],errors=[];
     for(const number of [...rowNumbers].sort((a,b)=>a-b)){
         const issue=(i,message)=>errors.push({address:X.utils.encode_col(start+i)+number,message});
         const cells=fields.map((_,i)=>cell(number,start+i));
         const values=cells.map((c,i)=>{
+            if(i===5&&automatic(c,number))return '';
             if(badType(c))issue(i,'Use plain values without formulas, dates or Excel errors.');
             return String(c?.v??'').trim();
         });
@@ -83,7 +88,7 @@ export function readInventory(X,buffer,zones){
         for(const i of [1,2,categoryColumn])if(!values[i]||values[i].length>80)issue(i,'Enter 1 to 80 characters.');
         if(notes.length>1000)issue(categoryColumn+4,'Notes can contain up to 1,000 characters.');
         if(hasZone&&!homes.has(zone))issue(3,'Choose an active storage zone.');
-        const code=digits(place.toUpperCase());
+        const code=hasZone&&!place?suggest(homes.get(zone),category):digits(place.toUpperCase());
         const address=hasZone&&/^\d/.test(code)?zone+'-'+code:code;
         const match=/^([A-Z])-(\d{1,2})-([A-Z])-(\d{1,2})$/.exec(address);
         if(!match||!homes.has(match[1]))issue(categoryColumn+1,'Use an active storage location such as C-02-B-1.');

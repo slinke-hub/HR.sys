@@ -1,13 +1,14 @@
 import React,{useState as state,useRef,useEffect,createContext,useContext} from 'react';
 import {createRoot} from 'react-dom/client';
 import {readInventory,maxBytes} from './import.mjs';
+import {locationPlan} from './locations.mjs';
 import {warehouseTemplate} from './template.mjs';
 import template from './Warehouse-Inventory.xlsx';
 import {Download,Upload,Package,Boxes,Truck,Wrench,RefreshCw,Plus,Printer,Pencil,Trash2,ScanLine,X,ClipboardCheck,TriangleAlert,Clock} from 'lucide-react';
 import {BrowserMultiFormatReader} from '@zxing/browser';
 import QRCode from 'qrcode';
 import JsBarcode from 'jsbarcode';
-import {tabs,model,special,remaining,versionOf,sum,today,route,location} from './model.js';
+import {tabs,model,special,remaining,versionOf,sum,today,route} from './model.js';
 import {translator} from './words.js';
 
 const Context=createContext(null);
@@ -129,7 +130,7 @@ function App({client,lang,user,t}){
         const {data:catalog,error:e}=await client.rpc('warehouse_snapshot');
         if(e||!catalog)throw e||Error('catalog');
         if(!live.current||catalog.manage!==true)throw {code:'42501'};
-        return {zones:catalog.zones||[],categories:catalog.categories||[]};
+        return {zones:catalog.zones||[],categories:catalog.categories||[],items:catalog.items||[]};
     }
     const ctx={...data,currentCatalog,scratch:scratch.current,lang,t,user,name,go,tab,open,close,send,busy,err,error,search,find,zone,filter,condition,limit,selected,select,active,pickOrder,audit,pickCount,pics,notify};
     const View=[Catalog,Catalog,Orders,Counts,Labels][tab];
@@ -175,7 +176,7 @@ function Overview(){
                     <Btn kind="link wh-categories" onClick={()=>open({kind:'categories',row:z})}>
                         {t('Categories')} · {categories.filter(c=>c.zone_id===z.id).length}
                     </Btn>
-                    <Btn kind="link" text={pct===null?'Set capacity':'Edit zone'} onClick={()=>open({kind:'zone',row:z})}/>
+                    <Btn kind="link wh-edit-zone" text="Edit zone" onClick={()=>open({kind:'zone',row:z})}/>
                     <Actions row={z} type="zone" remove={!special(z.code)}/></div>}
             </section>;
         })}
@@ -334,35 +335,55 @@ function ZoneForm({row:z={}}){
         {field('description_ar','Description in Arabic',z.description_ar,'text',{required:false,maxLength:500,dir:'rtl'})}
     </Modal>;
 }
-function ItemCategory({home,initial}){
-    const {t,categories}=useWH();
-    const list=categories.filter(c=>c.zone_id===home);
-    const [choice,choose]=state(list.find(c=>c.name.toLowerCase()===initial?.trim().toLowerCase())?.id||'');
+function ItemCategory({zone,original}){
+    const {t,categories,zones,items}=useWH();
+    const list=categories.filter(c=>c.zone_id===zone.id);
+    const initial=original?.category||'';
+    const [choice,choose]=state(list.find(c=>c.name.toLowerCase()===initial.trim().toLowerCase())?.id||'');
+    const [typed,type]=state(choice?'':initial);
+    const [override,change]=state(null);
     const current=list.find(c=>c.id===choice);
+    const category=(current?.name??typed).trim();
+    // Editing unrelated fields must never relocate existing equipment.
+    const suggest=React.useMemo(()=>locationPlan(zones,categories,items),[zones,categories,items]);
+    const suggested=suggest(zone.id,category,false);
+    const saved=category.toLowerCase()===initial.trim().toLowerCase()?original?.location_code:null;
+    const code=override??saved??suggested;
     return <>
-        {!!list.length&&<label>{t('Category')}<select value={choice} onChange={e=>choose(val(e))}>
+        {!!list.length&&<label>{t('Category')}<select value={choice} onChange={e=>{choose(val(e));change(null)}}>
             <option value="">＋ {t('New category')}</option>
             {list.map(c=><option key={c.id} value={c.id}>{c.name}</option>)}
         </select></label>}
         {current?<input type="hidden" name="category" value={current.name}/>:
-            field('category',list.length?'New category':'Category',initial,'text',{dir:'auto',pattern:'.*\\S.*'})}
+            field('category',list.length?'New category':'Category',typed,'text',{dir:'auto',pattern:'.*\\S.*',
+                onChange:e=>{type(val(e));change(null)}})}
+        <label>{t('Location code')}
+            <input dir="ltr" name="location_code" required value={code} readOnly={!category}
+                placeholder={t('Choose a category first')} maxLength={9}
+                pattern={zone.code+'-[0-9]{2}-[A-Z]-[0-9]{1,2}'} title={zone.code+'-01-A-1'}
+                onChange={e=>change(val(e).toUpperCase().replace(/[٠-٩۰-۹]/g,d=>String(d.charCodeAt(0)&15)))}/>
+        </label>
+        {category&&<div className="wh-line">
+            <small>{t('You can edit the location to match the shelf.')}</small>
+            {suggested&&code!==suggested&&<Btn kind="link" onClick={()=>change(suggested)}>
+                {t('Use suggestion')} · <bdi>{suggested}</bdi>
+            </Btn>}
+        </div>}
     </>;
 }
 function ItemForm({row:i={}}){
     const {t,zones,send,name,pics,zone}=useWH(),homes=zones.filter(z=>!special(z.code));
     const [home,setHome]=state(i.zone_id||homes.find(z=>z.id===zone)?.id||homes[0]?.id||'');
     if(!homes.length)return <Modal title="Add item"><Empty text="Add a storage zone first"/></Modal>;
-    const [,aisle,bay,level]=i.location_code?.split('-')||['','01','A','1'];
     return <Modal title={i.id?'Edit item':'Add item'} onSave={d=>send('item',{...versionOf(i),...d,
-        image_url:d.removePhoto?null:i.image_url,location_code:location(homes.find(z=>z.id===home).code,d.aisle,d.bay,d.level)})}>
+        image_url:d.removePhoto?null:i.image_url})}>
         {pics[i.id]&&<><img className="wh-image" src={pics[i.id]} alt=""/><label className="wh-check"><input name="removePhoto" type="checkbox"/>{t('Remove photo')}</label></>}
         <label>{t('Photo · JPG, PNG, WebP · 3 MB')}<input type="file" accept="image/jpeg,image/webp,image/png" name="photo"/></label>
         {field('sku_barcode','SKU / barcode',i.sku_barcode,'text',{readOnly:true,disabled:true,required:false,
             placeholder:t('Generated automatically on save'),dir:'ltr'})}
         {field('name_en','English name',i.name_en)}{field('name_ar','Arabic name',i.name_ar,'text',{dir:'rtl'})}
         <label>{t('Storage zone')}<select required name="zone_id" value={home} onChange={e=>setHome(val(e))}>{homes.map(z=><option value={z.id} key={z.id}>{z.code} · {name(z)}</option>)}</select></label>
-        <ItemCategory key={home} home={home} initial={home===i.zone_id?i.category:''}/>
-        <div className="wh-triple">{field('aisle','Aisle',aisle,'number',{max:99})}{field('bay','Bay',bay,'text',{pattern:'[A-Za-z]',maxLength:1})}{field('level','Level',level,'number',{max:99})}</div>
+        <ItemCategory key={home} zone={homes.find(z=>z.id===home)} original={home===i.zone_id?i:null}/>
         <div className="wh-pair">{field('quantity_total','Total quantity',i.quantity_total??1,'number')}
             {field('slots_per_unit','Slots per unit',i.slots_per_unit??1,'number',{min:1,max:10000})}</div>
         {field('notes','Notes',i.notes,'text',{required:false,maxLength:1000})}
@@ -621,10 +642,10 @@ function DownloadTemplate(){
         if(pending||busy)return;
         setPending(true);report('');
         try{
-            const {zones,categories}=await currentCatalog();
+            const {zones,categories,items}=await currentCatalog();
             if(!alive.current)return;
             if(!window.XLSX?.CFB){report('Excel is unavailable. Reload and try again.');return}
-            const bytes=warehouseTemplate(window.XLSX,template,zones,categories);
+            const bytes=warehouseTemplate(window.XLSX,template,zones,categories,items);
             const file=new Blob([bytes],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'});
             const link=document.createElement('a');
             link.download='Warehouse-Inventory.xlsx';
@@ -660,7 +681,7 @@ function ExcelImport(){
                 if(token===latest.current)error(e?.code==='42501'?'Access denied':'Could not load inventory. Retry.');
             });
             if(!live||token!==latest.current)return;
-            const report=readInventory(window.XLSX,await file.arrayBuffer(),live.zones);
+            const report=readInventory(window.XLSX,await file.arrayBuffer(),live.zones,live.categories,live.items);
             if(token!==latest.current)return;
             if(report.message)error(report.message);
             else {
@@ -689,6 +710,7 @@ function ExcelImport(){
             <small>{t('Use one row per SKU, up to 500 rows. Leave slots blank for 1 slot per unit.')}</small>
             <small>{t('Leave SKU cells blank for automatic codes. Importing those rows again creates new items.')}</small>
             <small>{t('Choose a zone first to see its categories. The Zones sheet is for reference only.')}</small>
+            <small>{t('Locations are suggested again at import. Type a location over the formula to keep a specific shelf.')}</small>
             <div className="wh-tools"><DownloadTemplate/>
                 <label className="wh-btn"><Upload size={17}/>{t('Choose Excel file')}
                     <input type="file" accept=".xlsx" disabled={reading} onChange={check}/>
