@@ -165,7 +165,8 @@
 #warehouseRoot .wh dialog:has(.wh-import) {width:min(720px,94vw)}
 #warehouseRoot .wh .wh-import {display:grid;gap:10px}
 #warehouseRoot .wh .wh-import small {font-size:14px}
-#warehouseRoot .wh a.wh-btn {text-decoration:none}
+#warehouseRoot .wh .wh-new-categories {border:1px solid var(--wh-edge);border-radius:10px;padding:12px;display:grid;gap:10px}
+#warehouseRoot .wh .wh-new-categories .wh-tools {max-height:18dvh;overflow:auto}
 #warehouseRoot .wh .wh-import label.wh-btn {position:relative;overflow:hidden}
 #warehouseRoot .wh .wh-import label:focus-within {outline:2px solid var(--wh-blue)}
 #warehouseRoot .wh .wh-import input[type=file] {position:absolute;inset:0;opacity:0;cursor:pointer;height:100%}
