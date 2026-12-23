@@ -1,6 +1,7 @@
 import React,{useState as state,useRef,useEffect,createContext,useContext} from 'react';
 import {createRoot} from 'react-dom/client';
 import {readInventory,maxBytes} from './import.mjs';
+import {warehouseTemplate} from './template.mjs';
 import template from './Warehouse-Inventory.xlsx';
 import {Download,Upload,Package,Boxes,Truck,Wrench,RefreshCw,Plus,Printer,Pencil,Trash2,ScanLine,X,ClipboardCheck,TriangleAlert,Clock} from 'lucide-react';
 import {BrowserMultiFormatReader} from '@zxing/browser';
@@ -124,7 +125,13 @@ function App({client,lang,user,t}){
             error(messages[e?.message]||({'23505':'Duplicate code or reference.','42501':'Access denied','23514':'Check quantities, dates and codes.','P0002':'This record changed. Refresh and try again.'})[e?.code]||'Could not save. Refresh before retrying.');
         }finally{lock.current=false;wait(false)}
     }
-    const ctx={...data,scratch:scratch.current,lang,t,user,name,go,tab,open,close,send,busy,err,error,search,find,zone,filter,condition,limit,selected,select,active,pickOrder,audit,pickCount,pics,notify};
+    async function currentCatalog(){
+        const {data:catalog,error:e}=await client.rpc('warehouse_snapshot');
+        if(e||!catalog)throw e||Error('catalog');
+        if(!live.current||catalog.manage!==true)throw {code:'42501'};
+        return {zones:catalog.zones||[],categories:catalog.categories||[]};
+    }
+    const ctx={...data,currentCatalog,scratch:scratch.current,lang,t,user,name,go,tab,open,close,send,busy,err,error,search,find,zone,filter,condition,limit,selected,select,active,pickOrder,audit,pickCount,pics,notify};
     const View=[Catalog,Catalog,Orders,Counts,Labels][tab];
     const allowed=data?.manage?tabs:tabs.slice(0,4);
     const Dialog=modal&&({categories:CategoryForm,categoryEdit:CategoryEdit,sku:SkuForm,excel:ExcelImport,zone:ZoneForm,item:ItemForm,condition:Condition,delete:Remove,order:OrderForm,scan:Scan,return:Return,
@@ -606,15 +613,39 @@ function Labels(){
 }
 
 function DownloadTemplate(){
-    const {t}=useWH();
-    return <a className="wh-btn" href={'data:application/vnd.openxmlformats-officedocument.spreadsheetml.sheet;base64,'+template}
-        download="Warehouse-Inventory.xlsx"><Download size={17}/>{t('Excel template')}</a>;
+    const {t,busy,currentCatalog}=useWH();
+    const [pending,setPending]=state(false),[problem,report]=state('');
+    const alive=useRef(true);
+    useEffect(()=>()=>{alive.current=false},[]);
+    async function download(){
+        if(pending||busy)return;
+        setPending(true);report('');
+        try{
+            const {zones,categories}=await currentCatalog();
+            if(!alive.current)return;
+            if(!window.XLSX?.CFB){report('Excel is unavailable. Reload and try again.');return}
+            const bytes=warehouseTemplate(window.XLSX,template,zones,categories);
+            const file=new Blob([bytes],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'});
+            const link=document.createElement('a');
+            link.download='Warehouse-Inventory.xlsx';
+            link.href=URL.createObjectURL(file);
+            document.body.appendChild(link);
+            try{link.click()}finally{link.remove();setTimeout(()=>URL.revokeObjectURL(link.href),60000)}
+        }catch(e){
+            if(alive.current)report(e?.code==='42501'?'Access denied':'Could not prepare the latest template. Try again.');
+        }finally{if(alive.current)setPending(false)}
+    }
+    return <>
+        <Btn icon={Download} kind="wh-template" text={pending?'Preparing template…':'Excel template'} disabled={pending||busy} onClick={download}/>
+        {problem&&<small role="alert">{t(problem)}</small>}
+    </>;
 }
 
 function ExcelImport(){
-    const {t,name,zones,send,find,filter,limit,error,go}=useWH();
+    const {t,name,currentCatalog,send,find,filter,limit,error,go}=useWH();
     const [result,setResult]=state(null),[reading,read]=state(false),[page,setPage]=state(0);
     const latest=useRef(0);
+    useEffect(()=>()=>{latest.current++},[]);
     async function check(e){
         const file=e.target.files[0];
         if(!file)return;
@@ -625,11 +656,24 @@ function ExcelImport(){
             if(!file.size||file.size>maxBytes||!file.name.toLowerCase().endsWith('.xlsx')){
                 error('Use a standard .xlsx file up to 2 MB.');return;
             }
-            const report=readInventory(window.XLSX,await file.arrayBuffer(),zones);
+            const live=await currentCatalog().catch(e=>{
+                if(token===latest.current)error(e?.code==='42501'?'Access denied':'Could not load inventory. Retry.');
+            });
+            if(!live||token!==latest.current)return;
+            const report=readInventory(window.XLSX,await file.arrayBuffer(),live.zones);
             if(token!==latest.current)return;
             if(report.message)error(report.message);
-            else setResult({...report,file:file.name});
-        }catch{error('Could not read this workbook. Save a fresh .xlsx copy.')}
+            else {
+                const key=(zone,category)=>zone+':'+category.trim().toLowerCase();
+                const saved=new Set(live.categories.map(c=>key(c.zone_id,c.name)));
+                const additions=new Map();
+                for(const {item} of report.rows){
+                    const id=key(item.zone_id,item.category);
+                    if(!saved.has(id))additions.set(id,item.location_code[0]+' · '+item.category);
+                }
+                setResult({...report,file:file.name,additions:[...additions.values()]});
+            }
+        }catch{if(token===latest.current)error('Could not read this workbook. Save a fresh .xlsx copy.')}
         finally{if(token===latest.current)read(false)}
     }
     const rows=result?.rows||[],issues=result?.errors||[];
@@ -644,7 +688,7 @@ function ExcelImport(){
             <small>{t('Add new SKUs only. Existing stock stays unchanged. All imported units start as available.')}</small>
             <small>{t('Use one row per SKU, up to 500 rows. Leave slots blank for 1 slot per unit.')}</small>
             <small>{t('Leave SKU cells blank for automatic codes. Importing those rows again creates new items.')}</small>
-            <small>{t('Storage zones')} · <bdi>{zones.filter(z=>!special(z.code)).map(z=>z.code).join(', ')||'—'}</bdi></small>
+            <small>{t('Choose a zone first to see its categories. The Zones sheet is for reference only.')}</small>
             <div className="wh-tools"><DownloadTemplate/>
                 <label className="wh-btn"><Upload size={17}/>{t('Choose Excel file')}
                     <input type="file" accept=".xlsx" disabled={reading} onChange={check}/>
@@ -662,6 +706,11 @@ function ExcelImport(){
                             <bdi>{i.location_code}</bdi><span>{t('Quantity')} · {i.quantity_total}</span>
                             <small>{t('Slots per unit')} · {i.slots_per_unit}</small>
                         </div>)}</div>
+                    {!!result.additions.length&&<div className="wh-new-categories">
+                        <strong>{t('New categories')} ({result.additions.length})</strong>
+                        <div className="wh-tools">{result.additions.map(label=><Tag key={label}><bdi>{label}</bdi></Tag>)}</div>
+                        <label className="wh-check"><input type="checkbox" required/>{t('Create these categories during import')}</label>
+                    </div>}
                     <small>{t('Confirm to import every row in this workbook.')}</small></>}
                 {count>8&&<div className="wh-tools">
                     <Btn text="Previous" disabled={!page} onClick={()=>setPage(page-1)}/>

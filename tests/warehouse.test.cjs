@@ -40,8 +40,25 @@ const {root,loadShell}=require('./web-shell-fixture.cjs');
             const orders=[{id:1,order_ref:'DEMO',event_name:'Fixture',assigned_employee_id:'crew',status:'picking',lines}];
             const counts=[{status:'draft',id:1,version:'a',audit_date:'2030-01-01',zone_id:'B',created_at:new Date().toISOString(),lines:[{equipment_id:'B',expected:4}]}];
             window.commands=[];
+            window.latestCatalog={zones,categories};
+            window.downloaded=null;
+            window.catalogAccess=true;
+            if(!window.captureWarehouse){
+                window.captureWarehouse=true;
+                const create=URL.createObjectURL.bind(URL);
+                URL.createObjectURL=blob=>{
+                    if(blob.type?.includes('spreadsheetml'))window.templateBlob=blob;
+                    return create(blob);
+                };
+                document.addEventListener('click',event=>{
+                    if(event.target.download==='Warehouse-Inventory.xlsx'){
+                        event.preventDefault();
+                        window.downloaded=window.templateBlob;
+                    }
+                },true);
+            }
             window.supabaseClient={rpc:async(fn,args)=>{
-                if(fn==='warehouse_snapshot')return {data:{manage,admin,categories,zones,items,orders,counts,people:[{id:'crew',name_en:'Fixture',name_ar:'موظف تجريبي'}]}};
+                if(fn==='warehouse_snapshot')return {data:{manage:manage&&window.catalogAccess,admin,categories,zones,items,orders,counts,people:[{id:'crew',name_en:'Fixture',name_ar:'موظف تجريبي'}]}};
                 commands.push(args);
                 if(fn==='warehouse_manage_category'){
                     const d=args.payload,c=categories.find(c=>c.id===d.id);
@@ -140,15 +157,38 @@ const {root,loadShell}=require('./web-shell-fixture.cjs');
                 assert.equal(!!await page.$('.wh dialog .wh-single'),manage);
                 assert.equal(!!await page.$('.wh dialog .wh-single + button'),admin);
                 await click('dialog button');
-                assert.equal(!!await page.$('.wh a[download]'),manage);
+                assert.equal(!!await page.$('.wh button.wh-template'),manage);
                 if(manage){
-                    const download=await page.$eval('.wh a[download]',el=>el.href.split(',')[1]);
-                    assert.ok(Buffer.from(download,'base64').equals(require('node:fs').readFileSync(path.join(root,'src/warehouse/Warehouse-Inventory.xlsx'))));
-                    await click('a[download]+button');
+                    const inspectTemplate=async selector=>{
+                        await click(selector);
+                        await page.waitForFunction(()=>window.downloaded,{timeout:3500});
+                        return page.evaluate(async()=>{
+                            const b=XLSX.read(await downloaded.arrayBuffer(),{type:'array'});
+                            return {sheets:b.SheetNames,values:Object.values(b.Sheets.Zones).map(c=>c.v)};
+                        });
+                    };
+                    const first=await inspectTemplate('button.wh-template');
+                    assert.deepEqual(first.sheets,['Inventory','Zones']);
+                    assert.ok(first.values.includes('Stands'));
+                    await click('button.wh-template+button');
                     await page.waitForSelector('dialog .wh-import');
-                    const upload=sku=>page.evaluate(sku=>{
-                        const b=XLSX.read(document.querySelector('.wh a[download]').href.split(',')[1],{type:'base64'});
-                        XLSX.utils.sheet_add_aoa(b.Sheets.Inventory,[[sku,'Light','مصباح','Fixture','B-02-C-1',2]],{origin:'B7'});
+                    await page.evaluate(()=>{
+                        window.downloaded=null;
+                        latestCatalog.zones.push({id:'G',code:'G',name_en:'Portable',name_ar:'محمول'});
+                        latestCatalog.categories.push({id:'demoG',name:'New rigs',zone_id:'G'});
+                        latestCatalog.categories.find(c=>c.id==='stands').name='Tripods';
+                        window.catalogAccess=false;
+                    });
+                    await click('dialog .wh-template');
+                    await page.waitForSelector('dialog .wh-tools [role=alert]',{timeout:2500});
+                    assert.equal(await page.evaluate(()=>window.downloaded),null);
+                    await page.evaluate(()=>window.catalogAccess=true);
+                    const second=await inspectTemplate('dialog .wh-template');
+                    assert.ok(second.values.includes('Portable')&&second.values.includes('New rigs'));
+                    assert.ok(second.values.includes('Tripods')&&!second.values.includes('Stands'));
+                    const upload=sku=>page.evaluate(async sku=>{
+                        const b=XLSX.read(await downloaded.arrayBuffer(),{type:'array'});
+                        XLSX.utils.sheet_add_aoa(b.Sheets.Inventory,[[sku,'Light','مصباح','B','Fixture','02-C-1',2]],{origin:'B7'});
                         const dt=new DataTransfer();
                         dt.items.add(new File([XLSX.write(b,{bookType:'xlsx',type:'array'})],'inventory.xlsx'));
                         const input=document.querySelector('.wh-import input');
@@ -165,6 +205,9 @@ const {root,loadShell}=require('./web-shell-fixture.cjs');
                     assert.ok(await page.$eval('.wh dialog',d=>d.scrollWidth<=d.clientWidth+1));
                     if(process.env.WH_CAPTURE)await page.screenshot({path:path.join(process.env.TEMP,'wh'+width+'-import.png')});
                     assert.equal(await page.evaluate(()=>commands.length),0);
+                    await click('dialog [type=submit]');
+                    assert.equal(await page.evaluate(()=>commands.length),0);
+                    await click('dialog .wh-new-categories input[type=checkbox]');
                     await click('dialog [type=submit]');
                     await page.waitForFunction(()=>commands.length===1,{timeout:2500});
                     assert.equal(await page.evaluate(()=>commands.pop().p_items[0].sku_barcode),undefined);
