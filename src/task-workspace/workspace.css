@@ -132,4 +132,34 @@ dialog #toast:not(:empty){position:sticky;inset:auto;bottom:0;transform:none}
 @media(max-width:780px){.list-filter{order:10;max-width:100%}.task-tools button{min-height:44px}}
 .card-people{display:block;color:var(--muted);font-size:.84em;line-height:1.55;overflow-wrap:anywhere}
 .card-people bdi{font-weight:600;color:var(--fg)}
+.tools.embedded-tools{gap:clamp(.4rem,.75vw,.9rem);padding-inline:1rem}
+.embedded-tools .task-view select{color:var(--aqua);background:#49dced12;border-color:#55ccd88c}
+.embedded-tools .task-view option{background:var(--bar);color:var(--fg)}
+.embedded-tools .select:not(.task-view){width:clamp(9rem,15vw,17rem)}
+.embedded-tools .task-view{width:8.8rem}
+@media(min-width:1001px){
+ .embedded-tools .search{flex:1 1 9rem;max-width:22vw}
+}
+@media(max-width:1000px){
+ .tools.embedded-tools{padding-inline:.6rem;gap:.4rem}
+ .tools.embedded-tools .select:not(.task-view),.tools.embedded-tools .search{width:auto;flex:1 1 43%;margin:0;min-width:0}
+ .embedded-tools .select.task-view{flex:1 1 7.5rem;min-width:0}
+ .embedded-tools .task-view select{padding-inline:.55rem 1.8rem}
+ .tools.embedded-tools .grow{display:none}
+ .tools.embedded-tools .primary,.tools.embedded-tools .outline{flex:none;white-space:nowrap}
+}
+@media(min-width:561px) and (max-width:710px){
+ .tools.embedded-tools .filter{font-size:0;gap:0;padding-inline:.5rem}
+ .tools.embedded-tools .outline{display:none}
+}
+@media(max-width:560px){
+ .tools.embedded-tools{gap:.3rem;padding-inline:.5rem}
+ .embedded-tools .select.task-view{flex:1 1 5rem}
+ .tools.embedded-tools .filter,.tools.embedded-tools button.solo,.tools.embedded-tools button.primary{min-width:2.4rem;min-height:2.85rem;padding-inline:.3rem}
+}
+@media(max-width:370px){
+ .tools.embedded-tools .search{flex-basis:100%}
+ .tools.embedded-tools .select.task-view{flex-basis:43%}
+ .tools.embedded-tools button.primary{flex:1}
+}
 @media(max-width:560px){.tools button.primary{font-size:0;gap:0;min-width:2.52rem;padding:.38rem}.tools button.primary svg{width:1.45rem;height:1.45rem}.tools .layout{gap:.12rem}.tools button.solo,.tools button.filter{padding-inline:.28rem;min-width:2.38rem}.tools{gap:.28rem;padding-inline:.5rem}}
