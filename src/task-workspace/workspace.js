@@ -436,7 +436,7 @@ async function click(el){
  else {let key=act==='theme'?'light':'ar';prefs[key]=!prefs[key];ar=!!prefs.ar;light=!!prefs.light}
  await savePrefs();return modal.close()
  }
- if(act==='nav'){if(id==='dashboard')return location.replace('/index.html');return navigate(id)}
+ if(act==='nav'){if(id==='dashboard')return location.replace('/?view=dashboard');return navigate(id)}
  if(act==='new'&&S.create)return editor({},null,'create',id||'todo');
  if(act==='subtask')return editor({},t);
  if(act==='schedule')return schedule(t);
