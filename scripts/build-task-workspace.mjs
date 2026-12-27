@@ -10,8 +10,80 @@ export async function buildTaskWorkspace(root) {
  const v1=await readFile(app,'utf8');
  const anchor='<div class="task-v2-toolbar-right">';
  if(v1.split(anchor).length!==2)throw Error('Task toolbar changed');
- const link='<a class="btn btn-secondary" href="/tm2/index.html"><i data-lucide="panels-top-left"></i> ${taskDetailText("Task Manager V2","مدير المهام ٢")}</a>';
- await writeFile(app,v1.replace(anchor,()=>anchor+'\n                        '+link));
+ const link='<a class="btn btn-secondary" href="/?view=tasks&amp;workspace=2"><i data-lucide="panels-top-left"></i> ${taskDetailText("Task Manager V2","مدير المهام ٢")}</a>';
+ // Mount only when the employee chooses V2. Keep the standalone URL valid
+ // for bookmarks and isolate all board CSS and delegated form events.
+ const [adapter,workspace,style,host]=await Promise.all([
+  ...['adapter.js','workspace.js','workspace.css'].map(file=>readFile(resolve(target,file),'utf8')),
+  readFile(resolve(import.meta.dirname,'task-workspace-host.js'),'utf8')
+ ]);
+ const css=style.replace(/\bbody(?=[.{])/g,'.workspace-body').replaceAll(':root','.workspace-body')
+  + '\n:host{display:block;min-width:0;max-width:100%;isolation:isolate}.workspace-body{border-radius:12px;overflow:hidden}#app{height:var(--workspace-height,80dvh)}'
+  + '\nheader,.tools{flex-wrap:wrap;height:auto;min-height:3.6rem;padding-block:.45rem}nav{overflow-x:auto;max-width:100%}.tools .search{min-width:9rem}.tools .select{max-width:100%}.tools button{flex-shrink:0}';
+ const embedded=adapter+'\n'+workspace+'\n'+`
+export function mount(host,bridge){
+ const root=host.attachShadow({mode:'open'});
+ const style=document.createElement('style');
+ style.textContent=${JSON.stringify(css)};
+ root.innerHTML='<div class="workspace-body"><div id="app" aria-live="polite"></div><dialog id="popup"></dialog><div id="toast" role="status" hidden></div>';
+ root.prepend(style);
+ const size=()=>host.style.setProperty('--workspace-height',Math.max(430,window.innerHeight-Math.max(0,host.getBoundingClientRect().top)-(window.innerWidth<=780?92:24))+'px');
+ size();
+ window.addEventListener('resize',size);
+ const guard=new MutationObserver(()=>host.setAttribute('aria-busy',String(!!root.querySelector('dialog[open],[aria-busy=true]'))));
+ guard.observe(root,{attributes:true,subtree:true,attributeFilter:['open','aria-busy']});
+ const board=mountTaskWorkspace(root,bridge);
+ return {...board,destroy(){guard.disconnect();window.removeEventListener('resize',size);board.destroy()}};
+}`;
+ await writeFile(resolve(target,'embedded.mjs'),embedded);
+ const digest=createHash('sha256').update(embedded).digest('hex').slice(0,16);
+ let bundle=v1.replaceAll('\r\n','\n');
+ function patch(needle,replacement){
+   if(bundle.split(needle).length!==2)throw Error('Task integration anchor changed: '+needle.slice(0,54));
+   bundle=bundle.replace(needle,()=>replacement);
+ }
+ function after(needle,extra){patch(needle,needle+'\n'+extra)}
+ after(anchor,'                        '+link);
+ after('function clearSessionViewState() {','    taskWorkspaceHost.dispose();');
+ after('const renderSessionEpoch = viewSessionEpoch;',`
+    if (!viewId) return;
+    taskWorkspaceHost.dispose();
+    if ((viewId === 'tasks' || viewId === 'tasks_v2') &&
+        (taskWorkspaceHost.selected() || window.viewHTMLCache.tasks?.includes('id="hrTaskWorkspace"'))) delete window.viewHTMLCache.tasks;`);
+ // Keep the existing permission-scoped context and dialogs. Skip V1 board markup.
+ const start='    return `\n        <div class="task-v2-shell ui02-task-shell';
+ patch(start,'    if (taskWorkspaceHost.allowed()) return taskWorkspaceHost.container(watched,adminForm + taskAccessManagerModal);\n'+start);
+ after('async function refreshTaskWorkspaceInBackground() {','    if (taskWorkspaceHost.allowed()) return taskWorkspaceHost.refresh();');
+ const beforeWarehouse="        translateArabicInterface(viewContainer);\n        if (viewId === 'warehouse') {";
+ patch(beforeWarehouse,`        translateArabicInterface(viewContainer);
+        if (viewId === 'tasks' && taskWorkspaceHost.allowed()) {
+            await taskWorkspaceHost.mount(viewContainer.querySelector('#hrTaskWorkspace'));
+            if (renderSessionEpoch !== viewSessionEpoch || currentView !== viewId) return;
+        }
+        if (viewId === 'warehouse') {
+`);
+ after("        editTaskModal.classList.add('active');","        taskWorkspaceHost.startEdit(task,editTaskModal);");
+ after('    const taskBeingEdited = window.taskCache?.[id];',`    if (!taskWorkspaceHost.acceptEdit(taskBeingEdited)) return;
+    const editSession=taskWorkspaceHost.editSession();`);
+ patch('    let titleI18n = task.title_i18n || {};','    if (editSession && editSession !== taskWorkspaceHost.editSession()) return;\n    let titleI18n = {...task.title_i18n};');
+ after('    updates.title_i18n = titleI18n;','    if (!taskWorkspaceHost.limitPatch(task,updates,replacementAttachmentIds.length)) return;');
+ after('    const { error } = await db.updateTask(id, updates);',`
+    if (editSession && editSession !== taskWorkspaceHost.editSession()) return;
+    if (!error && editSession) {
+        if (replacementAttachmentIds.length) {
+            const archive = await db.archiveTaskAttachments(id, replacementAttachmentIds);
+            if (!archive.success) showToast(taskDetailText('Task saved. Check older files.', 'تم حفظ المهمة. تحقق من الملفات السابقة.'),'warning');
+        }
+        document.getElementById('editTaskModal').classList.remove('active');
+        showToast(t('toast_task_updated_successfully'), "success");
+        db.triggerWebhooks('task_updated', {task_id:id,updates}).catch(()=>{});
+        await taskWorkspaceHost.refresh();
+        return;
+    }`);
+ after('window.openEditTaskModal = async function (id) {',"    if (taskWorkspaceHost.allowed() && !canCurrentUserUseFeature('task_edit')) return;");
+ const found='    if (!window.taskCache?.[taskId]) {';
+ patch(found,'    if (taskWorkspaceHost.open(taskId)) return;\n'+found);
+ await writeFile(app,host.replace('__TM2_MODULE__','/tm2/embedded.mjs?asset='+digest)+'\n'+bundle);
  const page=resolve(target,'index.html');
  let html=await readFile(page,'utf8');
  for(const [,url] of html.matchAll(/(?:src|href)="([^"]+)"/g)){

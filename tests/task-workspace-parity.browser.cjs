@@ -1,0 +1,169 @@
+'use strict';
+// Synthetic browser exercise of the real web-only host and HR.sys dialogs.
+// The browser is offline apart from intercepted in-memory assets. No credentials.
+const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
+const puppeteer=require('puppeteer');
+const site=path.resolve(__dirname,'../www-vercel');
+const origin='https://workspace.invalid';
+function fixture(){
+ const actor='11111111-1111-4111-8111-111111111111',id='22222222-2222-4222-8222-222222222222';
+ const list='33333333-3333-4333-8333-333333333333',other='44444444-4444-4444-8444-444444444444';
+ const file='55555555-5555-4555-8555-555555555555';
+ const me={id:actor,role:'ADMIN',full_name:'Test Owner',is_active:true};
+ const legacy={id,title:'Existing test task',description:'Synthetic',created_by:actor,people:[actor],
+  assignee_id:actor,assignee_ids:[actor],watchers:['66666666-6666-4666-8666-666666666666'],can_open_task:true,task_list_id:list,priority:'medium',category:'Work',
+  status:'todo',work_state:'ACTIVE',created_at:'2026-03-03T12:00:00Z',updated_at:'2026-03-03T12:00:00Z',
+  comments:[],events:[],files:[{id:file,time:'2026-03-03T13:00:00Z',by:actor,name:'old.pdf',local:false}],native_task:false,operate:true};
+ const native={...legacy,id:other,title:'New test task',native_task:true,manage:true,attach:true,task_list_id:null,files:[],checklist:[]};
+ const rows=[legacy,native];
+ const listInfo={id:list,name:'Test list',owner_id:actor};
+ window.testData={actor,id,rows,me,writes:[],unsubscribed:0};
+ const base='https://test-project.supabase.co';
+ window.HR_RUNTIME_CONFIG={mode:'staging',valid:true,projectRef:'test-project',supabaseUrl:base};
+ window.hrRuntimeMode='staging';
+ window.supabaseClient={supabaseUrl:base,auth:{onAuthStateChange:()=>({data:{subscription:{unsubscribe:()=>window.testData.unsubscribed++}}})},
+  rpc:async(name,{b})=>{
+   if(name!=='tm2_web')throw Error('Unexpected RPC');
+   if(b.op==='me')return {data:{id:actor,staging:true}};
+   if(b.op!=='read')throw Error('Unexpected workspace write');
+   return {data:structuredClone({me:actor,people:[{id:actor,name:me.full_name}],create:true,complete:true,pipeline:true,today:'2026-03-04',scheduling:true,
+     tasks:rows.filter(t=>t.can_open_task),prefs:{ar:window.testData.ar||false},inbox:[],rules:[],projects:[]})};
+  }};
+ window.db=new Proxy({
+   fetchTasks:async()=>structuredClone(rows),fetchTasksWithProfiles:async()=>structuredClone(rows),
+   fetchAllProfiles:async()=>[me],fetchUsers:async()=>[me],fetchTaskLists:async()=>[listInfo],
+   watchedTaskUpdates:async()=>[{id,title:'Test watch'}],fetchTaskAttachments:async()=>[{id:file,file_name:'old.pdf',file_type:'application/pdf',file_url:'https://files.invalid/old.pdf'}],
+   fetchArchivedTasks:async()=>[{...legacy,id:crypto.randomUUID(),title:'Archived example',archived_at:'2026-03-06T12:00:00Z'}],
+   updateTask:async(id,patch)=>{window.testData.writes.push(patch);return {success:true,data:{...legacy,...patch}}},
+   deleteTask:async()=>{throw Error('Unexpected delete')}
+ },{get:(obj,name)=>name in obj?obj[name]:async()=>[]});
+}
+async function run(){
+ const errors=[];
+ const browser=await puppeteer.launch({headless:true,pipe:true,args:['--disable-background-networking','--no-proxy-server','--host-resolver-rules=MAP * ~NOTFOUND']});
+ try{
+ const page=await browser.newPage();page.setDefaultTimeout(4000);
+ page.on('pageerror',e=>errors.push(e.stack?.slice(0,350)||e.message));
+ page.on('console',m=>{if(m.type()==='error')errors.push(m.text().slice(0,460))});
+ await page.evaluateOnNewDocument(()=>Object.defineProperty(navigator,'serviceWorker',{value:undefined,configurable:true}));
+ await page.setRequestInterception(true);
+ page.on('request',async r=>{
+   const u=new URL(r.url());
+   if(u.protocol==='data:')return r.continue();
+   if(u.origin!==origin||r.method()!=='GET')return r.respond({status:204});
+   const file=path.resolve(site,'.'+(u.pathname==='/'?'/index.html':u.pathname));
+   if(!file.startsWith(site+path.sep)||!fs.existsSync(file)||!fs.statSync(file).isFile())return r.respond({status:204});
+   const type=path.extname(file);
+   let body=fs.readFileSync(file);
+   if(u.pathname==='/tm2/embedded.mjs')body=body.toString().replace('function failure(e){','function failure(e){console.error(e.stack);');
+   if(u.pathname==='/js/db.js')body='('+fixture.toString()+')();';
+   if(['/runtime-config.js','/sw.js','/js/web-updates.js'].includes(u.pathname))body='';
+   if(u.pathname==='/js/app.js')body=body.toString().replace('\ninitApp();',`
+     currentUser=currentUserProfile=window.testData.me;
+     currentUserRole=currentUser.role;
+     window.appUserPermissions=['tasks','archived_tasks'];window.appUserDisabledPages=[];
+     currentLang=window.currentLang='en';
+     window.testStart=()=>window.renderView('tasks');
+   `);
+   return r.respond({status:200,contentType:({'.js':'text/javascript','.mjs':'text/javascript','.html':'text/html','.css':'text/css'})[type]||'application/octet-stream',body});
+ });
+ try{
+  await page.goto(origin+'/?view=tasks&workspace=2');
+  await page.evaluate(()=>window.testStart());
+  const state=()=>page.evaluate(()=>{const root=document.querySelector('#hrTaskWorkspace')?.shadowRoot;
+   return {v:currentView,comp:!!root,content:root?.querySelector("#app")?.innerText.slice(0,125),rv:document.querySelector("#viewContainer")?.innerHTML.slice(0,114),rows:root?.querySelectorAll('article.card').length,tools:!!root?.querySelector('[data-action=tools]'),error:root?.querySelector('.panel')?.innerText.slice(0,60),page:document.querySelector('#viewContainer')?.innerText.slice(0,90)}});
+  const click=async selector=>page.evaluate(s=>{const el=document.querySelector('#hrTaskWorkspace').shadowRoot.querySelector(s);if(!el)throw Error('Missing '+s);el.click()},selector);
+  await page.waitForFunction(()=>document.querySelector('#hrTaskWorkspace')?.shadowRoot?.querySelector('article.card'),{timeout:2000}).catch(()=>{});
+  const test=await state();
+  assert.equal(test.rows,2,JSON.stringify(test));
+  assert.equal(test.tools,true);
+  await click('article.card');
+  await click('[data-action=edit]');
+  await page.waitForSelector('#editTaskModal.active');
+  assert.equal(await page.$$eval('#editTaskModal details input[type=checkbox]',a=>a.length),1);
+  assert.equal(await page.$eval('#editTaskTitle',e=>e.value),'Existing test task');
+  await page.evaluate(()=>{
+   const title=document.querySelector('#editTaskTitle');title.value='Changed title';title.dispatchEvent(new Event('input',{bubbles:true}));
+   return window.handleEditTaskSubmit({preventDefault(){}});
+  });
+  assert.deepEqual(await page.evaluate(()=>Object.keys(testData.writes[0]).sort()),['title','title_i18n']);
+  await click('article.card');
+  await click('[data-action=assign]');
+  await page.waitForSelector('#taskAssigneePickerModal.show');
+  await page.evaluate(()=>document.querySelector('[data-assignee-cancel]').click());
+  assert.equal(await page.evaluate(()=>testData.writes.length),1);
+  await click('article.card');
+  await click('[data-action=remove]');
+  await page.waitForSelector('#confirmModal.show');
+  await page.evaluate(()=>window.closeConfirmModal());
+  await click('article.card');
+  await page.evaluate(()=>{
+    const form=document.querySelector('#hrTaskWorkspace').shadowRoot.querySelector('#change');
+    form.querySelector('select').value='completed';form.requestSubmit();
+  });
+  await page.waitForSelector('.task-completion-modal');
+  await page.evaluate(()=>document.querySelector('.task-completion-cancel').click());
+  await page.waitForFunction(()=>!document.querySelector('.task-completion-modal'));
+  console.log('PASS canceled delete and completion prompt');
+  console.log('PASS title-only update preserves all other fields and canceled assignment makes no write');
+  await click('article.card');
+  await click('[data-action=details]');
+  await page.waitForSelector('#taskSidePanel.active');
+  await page.waitForFunction(()=>document.querySelector('#taskSidePanel').innerText.includes('old.pdf'));
+  console.log('PASS legacy edit, shared task panel and historical attachment');
+  await page.evaluate(()=>window.closeTaskDetailsModal());
+  await click('article.card');
+  await click('[data-action=edit]');
+  await page.waitForSelector('#editTaskModal.active');
+  await page.evaluate(()=>{
+    document.querySelector('#editTaskModal details input[type=checkbox]').click();
+    return window.handleEditTaskSubmit({preventDefault(){}});
+  });
+  assert.deepEqual(await page.evaluate(()=>testData.writes[1]),{watchers:['66666666-6666-4666-8666-666666666666','11111111-1111-4111-8111-111111111111']});
+  console.log('PASS watcher edits preserve existing members outside the directory');
+  await click('[data-action=tools]');
+  await click('[data-do=listScope][data-id]:not([data-id=""])');
+  await click('[data-action=tools]');
+  await click('[data-action=archive]');
+  await page.waitForSelector('#archivedTaskSearch');
+  assert.equal(await page.evaluate(()=>testData.unsubscribed),1);
+  await page.evaluate(()=>window.openTaskNotification(testData.id));
+  assert.equal(await page.evaluate(()=>document.querySelector('#hrTaskWorkspace').shadowRoot.querySelector('#heading').textContent),'Existing test task');
+  console.log('PASS list, archive, subscription cleanup and notification routing');
+  await click('[data-do=close]');
+  await click('article.card');
+  await page.evaluate(()=>testData.rows[0].can_open_task=false);
+  await click('[data-action=edit]');
+  await page.waitForFunction(()=>document.querySelector('#hrTaskWorkspace').shadowRoot.querySelectorAll('article.card').length===1);
+  assert.equal(await page.$('#editTaskModal.active'),null);
+  for(const role of ['MANAGER','SUPERVISOR']){
+    await page.evaluate(role=>{
+     currentUserRole=currentUserProfile.role=role;
+     testData.rows[0].can_open_task=true;testData.rows[0].created_by=testData.rows[1].id;
+     return window.testStart();
+    },role);
+    await click('article.card');
+    assert.equal(await page.evaluate(()=>!!document.querySelector('#hrTaskWorkspace').shadowRoot.querySelector('[data-action=edit],[data-action=remove],[data-action=assign]')),false);
+    await click('[data-do=close]');
+  }
+  console.log('PASS manager and supervisor role alone cannot edit or delete another creator’s task');
+  await page.evaluate(()=>{testData.ar=true;testData.rows[0].can_open_task=true;currentUserRole=currentUserProfile.role='EMPLOYEE';window.appUserDisabledFeatures=['task_edit','task_delete'];window.appUserPermissions=['tasks'];return window.testStart()});
+  await page.setViewport({width:390,height:844});
+  assert.ok(await page.evaluate(()=>{const h=document.querySelector('#hrTaskWorkspace');return h?.offsetWidth>=300&&h.shadowRoot.querySelector('#app').scrollWidth<=h.offsetWidth+1&&document.body.scrollWidth<=390}));
+  await click('article.card');
+  const exists=s=>page.evaluate(sel=>!!document.querySelector('#hrTaskWorkspace').shadowRoot.querySelector(sel),s);
+  assert.equal(await exists('[data-action=remove],[data-action=edit],[data-action=assign]'),false);
+  assert.equal(await exists('[dir=rtl] svg'),true);
+  await click('[data-do=close]');
+  await click('[data-action=tools]');
+  assert.equal(await exists('[data-action=archive],[data-action=bulk],[data-action=access]'),false);
+  console.log('PASS revoked access, employee restrictions and Arabic toolbar');
+  await page.evaluate(()=>{history.replaceState({},'', '/?view=tasks&workspace=1');return window.testStart()});
+  assert.equal(await page.$('#hrTaskWorkspace'),null);
+  assert.ok(await page.$('.task-v2-shell'));
+  console.log('PASS V1 fallback');
+  assert.equal(errors.length,0,errors.join('\n').slice(0,740));
+ }catch(e){console.error(errors.slice(-6));throw e}
+ }finally{await browser.close()}
+}
+run().catch(e=>{console.error(e.stack);process.exitCode=1});

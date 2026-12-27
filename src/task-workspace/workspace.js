@@ -1,8 +1,23 @@
-(()=>{
 'use strict';
-const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
+function mountTaskWorkspace(root=document,bridge=null){
+const lifecycle=new AbortController(), {signal}=lifecycle;
+const surface=bridge?root.querySelector('.workspace-body'):document.body;
+const locale=bridge?surface:document.documentElement;
+const $=s=>root.querySelector(s), $$=s=>[...root.querySelectorAll(s)];
+function icons(){
+ if(!bridge)return lucide.createIcons();
+ for(const el of $$('i[data-lucide]')){
+  const key=el.dataset.lucide.replace(/(^|-)([a-z0-9])/g,(_,sep,c)=>c.toUpperCase());
+  const definition=lucide.icons[key];
+  if(!definition)continue;
+  const svg=lucide.createElement(definition);
+  svg.classList.add('lucide');svg.setAttribute('aria-hidden','true');
+  el.replaceWith(svg);
+ }
+}
+const listen=(node,type,cb)=>node.addEventListener(type,cb,{signal});
 const app=$('#app'),modal=$('#popup'),toast=$('#toast');
-let S,ctx,project,view='board',q='',filters={},focusId,dirty=false,loading=false,notice,dragged,selected=new Set(),page=0,sort='title',asc=1,period='month',date,menu,inspect=false;
+let listId="",S,ctx,project,view='board',q='',filters={},focusId,dirty=false,loading=false,notice,dragged,selected=new Set(),page=0,sort='title',asc=1,period='month',date,menu,inspect=false;
 let prefs={},ar=false,light=false;
 const tr=(en,arabic)=>ar?arabic:en;
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -27,17 +42,22 @@ const percent=t=>done(t)?100:t.checklist?.length?Math.round(100*t.checklist.filt
 const meter=p=>`<div class="meter" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${p}"><i style="width:${p}%"></i></div>`;
 const matches=(t,k)=>({mine:t.people.includes(S.me),important:['high','urgent'].includes(t.priority),week:t.due_date&&t.due_date>=add(S.today,-dayOf(S.today))&&t.due_date<=add(S.today,6-dayOf(S.today)),late:late(t),unassigned:!t.people.length,completed:done(t),person:t.people.includes(filters.person),status:t.status===filters.status,priority:t.priority===filters.priority,category:t.category===filters.category,from:t.due_date&&t.due_date>=filters.from,to:t.due_date&&t.due_date<=filters.to,finished:done(t)&&localDate(t.completed_at).startsWith(filters.finished)})[k];
 const localDate=time=>time?new Date(time).toLocaleDateString('sv-SE',{timeZone:'Asia/Riyadh'}):'';
-function visible(){return S.tasks.filter(t=>(!project||t.project_id===project)&&(!q||[t.title,t.description,t.category,t.id,...t.people.map(name)].join(' ').toLowerCase().includes(q.toLowerCase()))&&Object.keys(filters).every(k=>!filters[k]||matches(t,k)))}
-function message(s){(modal.open?modal:document.body).append(toast);toast.textContent=s;toast.hidden=false;clearTimeout(notice);notice=setTimeout(()=>toast.hidden=true,4000)}
+function visible(){
+ const ids=listId?new Set(bridge.tools().lists.find(l=>l.id===listId)?.ids):null;
+ return S.tasks.filter(t=>(!ids||ids.has(t.id))&&(!project||t.project_id===project)&&(!q||[t.title,t.description,t.category,t.id,...t.people.map(name)].join(' ').toLowerCase().includes(q.toLowerCase()))&&Object.keys(filters).every(k=>!filters[k]||matches(t,k)))}
+function message(s){(modal.open?modal:surface).append(toast);toast.textContent=s;toast.hidden=false;clearTimeout(notice);notice=setTimeout(()=>toast.hidden=true,4000)}
 let webCall;
 async function call(op,data={}){
- webCall??=webAdapter(window);
- return webCall(op,data)
+ webCall??=webAdapter(window,signal,bridge);
+ if(signal.aborted || (bridge&&!bridge.live()))throw Error("401");
+ const result=await webCall(op,data);
+ if(signal.aborted || (bridge&&!bridge.live()))throw Error("401");
+ return result
 }
 const api=data=>call('v2',data);
 const updates=typeof BroadcastChannel==='function'?new BroadcastChannel('hrsys-task-v2-web'):null;
 let revision=0,waiting=false,syncing=false;
-const busy=()=>modal.open||loading||dragged||selected.size||document.activeElement?.id==='search';
+const busy=()=>bridge?.busy()||modal.open||loading||dragged||selected.size||root.activeElement?.id==='search';
 async function sync(){
  if(!S||!waiting||busy()||syncing)return;
  waiting=false;syncing=true;
@@ -46,11 +66,11 @@ async function sync(){
 }
 function requestSync(){waiting=true;void sync()}
 updates?.addEventListener('message',requestSync);
-window.addEventListener('online',requestSync);
+listen(window,'online',requestSync);
 modal.addEventListener('close',()=>void sync());
-document.addEventListener('focusout',()=>queueMicrotask(sync));
-document.addEventListener('change',()=>queueMicrotask(sync));
-document.addEventListener('dragend',()=>queueMicrotask(sync));
+root.addEventListener('focusout',()=>queueMicrotask(sync));
+root.addEventListener('change',()=>queueMicrotask(sync));
+root.addEventListener('dragend',()=>queueMicrotask(sync));
 async function refresh(background=false){
  const own=++revision;
  const data=await api({op:'read',limit:40});
@@ -68,8 +88,9 @@ async function refresh(background=false){
  render()
 }
 function failure(e){
+ if(signal.aborted)return;
  const s=e.message==='403'?tr('Permission denied','لا يوجد إذن'):e.message==='409'?tr('Task changed. Review the latest version.','تغيرت المهمة. راجع آخر نسخة'):e.message==='400'?tr('Check the entered fields or file size.','تحقق من الحقول وحجم الملف'):tr('Connection or session unavailable. Sign in again or retry.','الاتصال أو الجلسة غير متاح. أعد المحاولة');
- if(!S||['401','403','412'].includes(e.message)){revision++;waiting=false;S=null;ctx=null;dirty=false;dragged=null;focusId=null;document.body.append(toast);toast.hidden=true;selected.clear();pending=null;back=null;prefs={};modal.close();modal.replaceChildren();app.innerHTML=`<div class="panel">${s} <a href="/?view=tasks">HR.sys V1</a> ${btn('retry',tr('Retry','إعادة المحاولة'),'refresh-cw')}</div>`}
+ if(!S||['401','403','412'].includes(e.message)){revision++;waiting=false;S=null;ctx=null;dirty=false;dragged=null;focusId=null;surface.append(toast);toast.hidden=true;selected.clear();pending=null;back=null;prefs={};modal.close();modal.replaceChildren();app.innerHTML=`<div class="panel">${s} <a href="/?view=tasks&workspace=1">HR.sys V1</a> ${btn('retry',tr('Retry','إعادة المحاولة'),'refresh-cw')}</div>`}
  else message(s);
 }
 async function boot(){try{await call('me');await refresh()}catch(e){failure(e)}}
@@ -77,7 +98,7 @@ async function savePrefs(){revision++;await api({op:'prefs',prefs});updates?.pos
 const targets=items=>items.map(t=>({id:t.id,version:t.updated_at}));
 async function mutate(body){
  if(loading)return;
- loading=true;document.body.setAttribute('aria-busy','true');
+ loading=true;surface.setAttribute('aria-busy','true');
  try{
   let request;
   if(body.op==='confirm'){
@@ -92,7 +113,7 @@ async function mutate(body){
   if(e.message==='409'){pending=null;modal.close();dirty=false}
   if(!['401','412'].includes(e.message))await refresh().catch(err=>{if(['401','412'].includes(err.message))failure(err)});
   failure(e)
- }finally{loading=false;document.body.removeAttribute('aria-busy');void sync()}
+ }finally{loading=false;surface.removeAttribute('aria-busy');void sync()}
 }
 function boardSelect(nav=false){
  return `<label class="select ${nav?'current':''}"><select aria-label="${tr('Board','اللوحة')}" data-change="board">${[{id:'',name:L('all')},...S.projects].map(p=>opt(p.id,(nav?tr('Current Board: ','اللوحة الحالية: '):'')+p.name,project)).join('')}</select>${icon('chevron-down')}</label>`
@@ -101,15 +122,16 @@ function header(){
  let unread=S.inbox.filter(n=>!n.read).length;
  return `<header><b class="brand">HR.sys</b><strong class="org">${window.hrRuntimeMode==='staging'?'STAGING':'MUQAM EVENT'}</strong>${boardSelect(true)}
  <nav>${['dashboard','projects','board','day','reports','settings'].map(k=>btn('nav',L(k),'','plain '+((k===view||k==='board'&&['list','calendar'].includes(view))?'active':''),k)).join('')}</nav>
- <div class="profile"><button data-do="inbox" aria-label="${tr('Notifications','الإشعارات')}">${icon('bell')}${unread?`<sup>${unread}</sup>`:''}</button><button data-do="profile" aria-label="${tr('Profile','الحساب')}">${face(S.me)}${icon('chevron-down')}</button></div></header>
+ <div class="profile">${sharedButton("tools",tr("Task tools","أدوات المهام"),"folders","","solo")}<button data-do="inbox" aria-label="${tr('Notifications','الإشعارات')}">${icon('bell')}${unread?`<sup>${unread}</sup>`:''}</button><button data-do="profile" aria-label="${tr('Profile','الحساب')}">${face(S.me)}${icon('chevron-down')}</button></div></header>
  <div class="tools"><label class="search">${icon('search')}<input id="search" type="search" placeholder="${tr('Search tasks...','بحث في المهام...')}" value="${esc(q)}"></label>
  ${boardSelect()}<div class="layout">${[['list','list'],['board','table-2'],['calendar','calendar-days']].map(([k,i])=>btn('nav',L(k),i,'solo '+(view===k?'on':''),k)).join('')}</div>
  ${btn('filters',tr('Filters','تصفية')+(Object.values(filters).some(Boolean)?' •':''),'filter','filter')}
  ${btn('overview',tr('Overview','نظرة عامة'),'chart-no-axes-column','solo collapse')}
- <span class="grow"></span>${view==='board'?btn('column',tr('Add Column','إضافة عمود'),'','outline'):''}
+ ${listId?btn("listScope",bridge.tools().lists.find(l=>l.id===listId)?.name||L("all"),"x","list-filter"):""}<span class="grow"></span>${view==='board'?btn('column',tr('Add Column','إضافة عمود'),'','outline'):''}
  ${btn('new',tr('Add Task','إضافة مهمة'),'plus','primary')}${btn('settings',tr('Board Settings','إعدادات اللوحة'),'settings','solo')}</div>`
 }
 function card(t){
+ const people=bridge?.people(t.id);
  let ck=t.checklist||[], progress=percent(t);
  return `<article tabindex="0" role="button" data-do="details" data-id="${t.id}" draggable="${!!t.operate}" class="card">
  <h3><bdi>${esc(t.title)}</bdi>${['high','urgent'].includes(t.priority)&&!done(t)?`<span title="${L(t.priority)}" class="${esc(t.priority)}">${icon('flag')}</span>`:''}</h3>
@@ -118,6 +140,7 @@ function card(t){
  ${t.category&&t.category!=='Work'?`<small class="badge">${esc(L(t.category))}</small>`:''}
  ${ck.length?`<p>${icon('square-check')} ${ck.filter(x=>x.done).length}/${ck.length} ${tr('completed','مكتمل')}</p>`:progress!=null&&!done(t)?meter(progress):''}
  ${t.badge?`<span class="badge ${t.badge.startsWith('Ready')?'green':''}">${esc(ar?(t.badge.startsWith('Ready')?'جاهز للموافقة':'بانتظار ملاحظات العميل'):t.badge)}</span>`:''}
+ ${people?`<small class="card-people">${tr('Created by','أنشأها')} <bdi>${esc(people.creator)}</bdi><br>${tr('Assigned to','المكلفون')} <bdi>${esc(people.assigned)}</bdi></small>`:''}
  <footer>${avatars(t)}<span class="grow"></span>${t.comments.length?icon('message-circle')+' '+t.comments.length:''} ${t.files.length?icon('paperclip')+' '+t.files.length:''} ${t.due_date?`<time class="badge ${late(t)?'red':''}">${fmt(t.due_date)}</time>`:''}</footer></article>`
 }
 function columns(){
@@ -143,7 +166,7 @@ function overview(rows){
  return `<div class="panel stats"><h2>${tr('Board Overview','نظرة عامة')}</h2>
  ${[['reset',tr('Total tasks','إجمالي المهام'),m.count],['completed',tr('Completion rate','نسبة الإنجاز'),m.rate+'%'],['cycle',tr('Average cycle time','متوسط مدة الإنجاز'),m.cycle],['late',tr('Overdue tasks','المهام المتأخرة'),m.late]].map(([k,s,n])=>`<button data-do="metric" data-id="${k}">${s}<b>${n}</b></button>${k==='completed'?meter(m.rate):''}`).join('')}</div>`
 }
-function ago(time){let n=(Date.now()-Date.parse(time))/60000;return new Intl.RelativeTimeFormat(ar?'ar':'en',{style:'short'}).format(-Math.max(0,Math.floor(n<60?n:n<1440?n/60:n/1440)),n<60?'minute':n<1440?'hour':'day')}
+function ago(time){if(!Number.isFinite(Date.parse(time)))return '—';let n=(Date.now()-Date.parse(time))/60000;return new Intl.RelativeTimeFormat(ar?'ar':'en',{style:'short'}).format(-Math.max(0,Math.floor(n<60?n:n<1440?n/60:n/1440)),n<60?'minute':n<1440?'hour':'day')}
 const verbs=()=>({TASK_CREATED:tr('created','أنشأ'),TASK_ASSIGNED:tr('assigned','أسند'),TASK_STATUS_CHANGED:tr('updated','حدّث'),PRIORITY_CHANGED:tr('changed priority for','غيّر أولوية'),comment:tr('commented on','علّق على'),file:tr('added a file to','أضاف ملفًا إلى')});
 function activity(rows,all=false){
  const entries=rows.flatMap(t=>[...t.events.filter(e=>!['COMMENT_ADDED','ATTACHMENT_ADDED'].includes(e.event)),...t.comments.map(c=>({...c,event:'comment'})),...t.files.map(f=>({...f,event:'file'}))].map(e=>({...e,t}))).sort((a,b)=>Date.parse(b.time)-Date.parse(a.time));
@@ -153,14 +176,14 @@ function quick(all=false){return `<div class="panel quick"><h2>${tr('Quick Filte
 function render(){
  if(!S.pipeline&&view==='board')view='list';
  let old=$('#kanban'),offset=[old?.scrollLeft||0,old?.scrollTop||0],scroll=$('.scroll')?.scrollTop||0;
- document.documentElement.dir=ar?'rtl':'ltr';document.documentElement.lang=ar?'ar':'en';document.body.classList.toggle('light',light);
+ locale.dir=ar?'rtl':'ltr';locale.lang=ar?'ar':'en';surface.classList.toggle('light',light);
  const rows=visible();
  app.innerHTML=header()+`<main class="${view}">${view==='board'?board(rows)+`<aside>${overview(rows)}${activity(rows)}${quick()}</aside>`:`<div class="scroll">${({list,calendar,day,projects,reports})[view](rows)}</div>`}</main>`;
  if($('#kanban'))$('#kanban').scrollTo(...offset);if($('.scroll'))$('.scroll').scrollTop=scroll;
  if(!S.create)app.querySelectorAll('[data-do="new"]').forEach(e=>e.remove());
  if(!S.pipeline)app.querySelectorAll('[data-id="board"][data-do="nav"]').forEach(e=>e.remove());
  if(!S.complete)app.querySelectorAll('[data-lane="completed"] [data-do="new"]').forEach(e=>e.remove());
- lucide.createIcons();
+ icons();
 }
 
 const field=(label,inside)=>`<label>${esc(label)}${inside}</label>`;
@@ -211,7 +234,7 @@ function reports(rows){
  ${btn('metric',L('unassigned')+' · '+rows.filter(t=>!t.people.length).length,'','', 'unassigned')}${btn('metric',L('late')+' · '+(m.count?Math.round(m.late*100/m.count):0)+'%','','','late')}</section></div>`
 }
 function popup(title,body,drawer=false){
- if(modal.contains(toast))document.body.append(toast);dirty=false;modal.className=drawer?'drawer':'';modal.innerHTML=`<div class="bar"><h2 id="heading">${esc(title)}</h2><span class="grow"></span>${btn('close',tr('Close','إغلاق'),'x','solo')}</div>${body}`;modal.setAttribute('aria-labelledby','heading');if(!modal.open)modal.showModal();modal.scrollTop=0;lucide.createIcons()
+ if(modal.contains(toast))surface.append(toast);dirty=false;modal.className=drawer?'drawer':'';modal.innerHTML=`<div class="bar"><h2 id="heading">${esc(title)}</h2><span class="grow"></span>${btn('close',tr('Close','إغلاق'),'x','solo')}</div>${body}`;modal.setAttribute('aria-labelledby','heading');if(!modal.open)modal.showModal();modal.scrollTop=0;icons()
 }
 const submit=s=>`<button class="primary" type="submit">${s||tr('Save','حفظ')}</button>`;
 function filtersUI(){
@@ -274,15 +297,61 @@ async function saveSchedule(form,off=false){
   repeatRev:form.dataset.repeat||null,reminderRev:form.dataset.reminder||null});
  if(saved)message(off?tr('Schedule turned off','تم إيقاف الجدولة'):tr('Schedule saved','تم حفظ الجدولة'));
 }
+function sharedButton(action,label,iconName,id='',style=''){
+ return btn('shared',label,iconName,style,id,'data-action="'+action+'"');
+}
+function sharedControls(t){
+ if(!bridge)return sharedButton('details',tr('All task actions','جميع إجراءات المهمة'),'panels-top-left',t.id);
+ const a=bridge.actions(t.id);
+ return [
+  !t.native_task&&a.edit?sharedButton('assign',tr('Assign','إسناد'),'users',t.id):'',
+  a.edit?sharedButton('edit',t.native_task?tr('List & watchers','القائمة والمتابعون'):tr('Edit','تعديل'),'pencil',t.id):'',
+  a.finish?sharedButton('finish',tr('Complete task','إتمام المهمة'),'circle-check',t.id):'',
+  a.details?sharedButton('details',tr('Files & workflow','الملفات وسير العمل'),'folder-open',t.id):'',
+  a.remove?sharedButton('remove',tr('Delete task','حذف المهمة'),'trash-2',t.id,'danger'):''
+ ].join('');
+}
+function toolsPanel(){
+ const a=bridge.tools();
+ const link=(action,en,ar,ic)=>sharedButton(action,tr(en,ar),ic);
+ popup(tr('Task tools','أدوات المهام'),`<div class="task-tools">
+ <div class="bar">
+ ${a.archive?link('archive','Archived tasks','المهام المؤرشفة','archive'):''}
+ ${a.reports?link('reports','Tasks Follow-Up','متابعة المهام','clipboard-list'):''}
+ ${a.bulk?link('bulk','Delete reassigned tasks ('+a.bulk+')','حذف المهام المنقولة ('+a.bulk+')','list-checks'):''}
+ ${a.access?link('access','Employee access','صلاحيات الموظفين','shield'):''}
+ </div>
+ <div class="bar"><h3>${tr('Task lists','قوائم المهام')}</h3><span class="grow"></span>${a.createList?link('listNew','New list','قائمة جديدة','plus'):''}</div>
+ ${btn('listScope',L('all'),'layers')}
+ ${a.lists.map(l=>`<div class="bar">${btn('listScope',l.name,'list','',l.id)}${l.own?((a.createList?sharedButton('listEdit',tr('Edit list','تعديل القائمة'),'pencil',l.id,'solo'):'')+sharedButton('listRemove',tr('Delete list','حذف القائمة'),'trash-2',l.id,'solo danger')):''}</div>`).join('')}
+ ${a.locked.length?'<h3>'+tr('Department cards · view only','بطاقات القسم · عرض فقط')+'</h3>'+a.locked.map(c=>`<div class="panel">${icon('lock')} <bdi>${esc(c.title)}</bdi><br>${tr('Created by','أنشأها')} ${esc(c.creator)} · ${tr('Assigned to','المكلفون')} ${esc(c.assigned)}</div>`).join(''):''}
+ ${a.watched.length?'<h3>'+tr('Watching','أتابعها')+'</h3>'+a.watched.map(item=>sharedButton('watch',item.title||L('title'),'messages-square',item.id)).join(''):''}
+ </div>`);
+}
+async function sharedAction(action,id){
+ if(dirty)return closeModal();
+ if(!bridge){
+  const url=new URL('/',location.origin);
+  url.searchParams.set('view','tasks');url.searchParams.set('workspace','2');
+  if(id)url.searchParams.set('task',id);
+  else if(action==='tools')url.searchParams.set('taskTools','1');
+  return location.assign(url);
+ }
+ modal.close();
+ if(action==='tools')return toolsPanel();
+ if(action==='finish')return finishTask(task(id));
+ await bridge.run(action,id);
+}
 function details(t){
+ if(!t)return message(tr('Task unavailable','المهمة غير متاحة'));
  const info=[[L('status'),L(t.status)],[L('priority'),L(t.priority)],[L('projects'),projectName(t.project_id)],[L('category'),L(t.category)],[L('start_date'),fmt(t.start_date)],[L('due_date'),fmt(t.due_date)],[L('progress'),percent(t)!=null?percent(t)+'%':'—'],[tr('Estimate','المدة'),t.estimated_time],[L('related'),t.related?name(t.related):'—']];
- popup(t.title,`${!t.native_task?`<a class="original" href="/?view=tasks&task=${t.id}">${tr('Open original task for all actions','فتح المهمة الأصلية لجميع الإجراءات')}</a>`:''}<p>${esc(t.description)}</p><div class="bar">${avatars(t)} ${t.people.map(id=>esc(name(id))).join(', ')} ${t.manage?btn('assign',tr('Assign','إسناد'),'users','',t.id)+btn('edit',tr('Edit','تعديل'),'pencil','',t.id):''}${scheduleButton(t)}</div>
+ popup(t.title,`<p>${esc(t.description)}</p><div class="bar">${avatars(t)} ${t.people.map(id=>esc(name(id))).join(', ')} ${t.manage?btn('assign',tr('Assign','إسناد'),'users','',t.id)+btn('edit',tr('Edit','تعديل'),'pencil','',t.id):''}${scheduleButton(t)}</div><div class="bar actions">${sharedControls(t)}</div>
  <dl>${info.map(([k,v])=>`<div><dt>${esc(k)}</dt><dd>${esc(v||'—')}</dd></div>`).join('')}</dl>
  ${t.operate?`<form id="change" class="bar" data-id="${t.id}">${select('lane',columns().filter(c=>statuses.includes(c.status)).map(c=>[c.id,c.label||L(c.id)]),lane(t))}${submit(tr('Move','نقل'))}${btn('up',tr('Move up','تحريك لأعلى'),'arrow-up','solo',t.id)}${btn('down',tr('Move down','تحريك لأسفل'),'arrow-down','solo',t.id)}</form>
  ${t.native_task&&!t.checklist?.length&&!done(t)?`<form id="percent" data-id="${t.id}" class="bar">${input('progress',t.progress??0,'number','required min="0" max="100"')}${submit(L('progress'))}</form>`:''}`:''}
  ${(t.checklist||[]).map((c,i)=>`<label class="bar"><input data-change="check" data-id="${t.id}" data-n="${i}" type="checkbox" ${c.done?'checked':''} ${t.manage?'':'disabled'}>${esc(c.text)}</label>`).join('')}
  <h3>${tr('Subtasks','المهام الفرعية')}</h3>${S.tasks.filter(x=>x.parent_task_id===t.id).map(x=>btn('details',x.title,'','',''+x.id)).join('')}${t.manage&&S.create?btn('subtask',tr('Add subtask','إضافة مهمة فرعية'),'plus','',t.id):''}
- <h3>${tr('Attachments','المرفقات')}</h3>${t.cover?`<img class="cover" src="/${t.cover}.png" alt="${esc(t.title)}">`:''}${t.files.map(f=>btn('file',f.name,'download','',f.id,f.local?'':'disabled')+(f.local&&['image/png','image/jpeg'].includes(f.type)?btn('preview',tr('Preview image','معاينة الصورة'),'image','solo',f.id):'')).join('')}
+ <h3>${tr('Attachments','المرفقات')}</h3>${t.cover?`<img class="cover" src="/${t.cover}.png" alt="${esc(t.title)}">`:''}${t.files.map(f=>(f.local?btn('file',f.name,'download','',f.id):sharedButton('details',f.name,'folder-open',t.id))+(f.local&&['image/png','image/jpeg'].includes(f.type)?btn('preview',tr('Preview image','معاينة الصورة'),'image','solo',f.id):'')).join('')}
  ${t.attach?`<form id="upload" data-id="${t.id}"><input type="file" name="file" required accept=".txt,.png,.jpg,.jpeg,.pdf">${submit(tr('Attach · 250 KB max','إرفاق · ٢٥٠ كيلوبايت'))}</form>`:''}
  <h3>${tr("What's New","آخر المستجدات")}</h3>${t.comments.map(c=>`<p><b>${esc(name(c.by))}</b> · ${ago(c.time)}<br>${esc(c.text)}</p>`).join('')}
  ${t.native_task||t.operate?`<form id="comment" data-id="${t.id}"><textarea name="text" required maxlength="800"></textarea>${submit(tr('Post comment','إضافة تعليق'))}</form>`:''}
@@ -295,7 +364,7 @@ function reviewAssignment(body,col){
  // Keep the exact form nodes (including selection, unsaved edits and scroll position) off-screen.
  const saved=document.createDocumentFragment();
  pending={body,col,saved,offset:modal.scrollTop,style:modal.className,dirty,key:crypto.randomUUID()};
- if(modal.contains(toast))document.body.append(toast);
+ if(modal.contains(toast))surface.append(toast);
  saved.append(...modal.childNodes);
  const replacing=body.op==='assign'&&back.some(t=>t.people.length);
  const tasks=body.op==='assign'?back:[{title:body.title,people:[]}];
@@ -311,7 +380,7 @@ function reviewAssignment(body,col){
 }
 function reviseAssignment(){
  const prev=pending;pending=null;
- if(modal.contains(toast))document.body.append(toast);
+ if(modal.contains(toast))surface.append(toast);
  modal.replaceChildren(prev.saved);modal.className=prev.style;dirty=prev.dirty;
  modal.querySelector('button[type=submit]').focus({preventScroll:true});modal.scrollTop=prev.offset
 }
@@ -322,7 +391,7 @@ function closeModal(){
  if(!$('#discard'))modal.insertAdjacentHTML('afterbegin',`<div class="bar" id="discard">${tr('Discard unsaved changes?','تجاهل التعديلات؟')} ${btn('discard',tr('Discard','تجاهل'))}${btn('stay',tr('Keep editing','متابعة التحرير'))}</div>`);
  modal.scrollTop=0
 }
-function reset(){q='';filters={};page=0;selected.clear()}
+function reset(){listId='';q='';filters={};page=0;selected.clear()}
 function navigate(k){view=k;selected.clear();page=0;modal.close();render()}
 function group(){return visible().filter(t=>selected.has(t.id)&&t.manage)}
 async function order(t,l,idx){
@@ -330,8 +399,16 @@ async function order(t,l,idx){
  ids.splice(Math.max(0,idx),0,t.id);prefs.order={...prefs.order,...Object.fromEntries(ids.map((id,i)=>[id,i]))};
  prefs.lanes={...prefs.lanes,[t.id]:l};await savePrefs()
 }
+async function finishTask(t){
+ if(loading||!t||!bridge)return;
+ if(dirty)return closeModal();
+ modal.close();loading=true;
+ try{await bridge.finish(t)}
+ finally{loading=false;requestSync()}
+}
 async function move(t,l,index){
  const c=columns().find(c=>c.id===l);if(!c||!t.operate)return;if(c.status==='completed'&&!S.complete){message(tr('Permission denied','لا يوجد إذن'));return}
+ if(bridge && !t.native_task && c.status==='completed'&&!done(t))return finishTask(t);
  if(c.status!==t.status&&!await mutate({op:'move',targets:targets([t]),status:c.status}))return;
  const moveForm=modal.open&&modal.querySelector('#change');
  await order(t,l,index??999);
@@ -344,13 +421,15 @@ function settings(){
 }
 async function click(el){
  const act=el.dataset.do,id=el.dataset.id,t=task(id);
+ if(act==='shared')return sharedAction(el.dataset.action,id);
+ if(act==='listScope'){reset();listId=id;project='';return navigate('list')}
  if(act==='retry')return boot();
  if(act==='close')return closeModal();
  if(act==='revise')return reviseAssignment();
  if(act==='discard'){dirty=false;return modal.close()}
  if(act==='stay')return $('#discard').remove();
  if(act==='reload'){modal.close();return refresh()}
- if(act==='v1')return location.replace('/?view=tasks');
+ if(act==='v1')return location.replace('/?view=tasks&workspace=1');
  if(act==='settings'||id==='settings'&&act==='nav')return settings();
  if(['theme','lang','resetBoard'].includes(act)){
  if(act==='resetBoard'){delete prefs.columns;delete prefs.lanes;delete prefs.order}
@@ -465,34 +544,53 @@ async function change(el){
  if(k==='board'){reset();project=el.value;return navigate(view==='projects'?'board':view)}
  if(k==='pick'||k==='all'){for(const x of k==='pick'?[el]:$$('[data-change="pick"]:not(:disabled)'))el.checked?selected.add(x.dataset.id):selected.delete(x.dataset.id);return render()}
  if(k==='progress')return mutate({op:'progress',targets:targets([t]),progress:+el.value});
+ if(bridge&&k==='status'&&!t.native_task&&el.value==='completed')return finishTask(t);
  if(k==='status')return mutate({op:'move',targets:targets([t]),status:el.value});
  if(k==='check'){
  let f={op:'edit',targets:targets([t]),title:t.title,description:t.description,project:t.project_id,start:t.start_date,due:t.due_date,estimate:t.estimated_time,priority:t.priority,category:t.category,progress:t.progress,related:t.related,checklist:t.checklist.map((x,i)=>i===+n?{...x,done:el.checked}:x)};
  if(await mutate(f))details(task(id))
  }
 }
-document.addEventListener('click',e=>{const el=e.target.closest('[data-do]');if(el&&!loading)click(el).catch(failure)});
-document.addEventListener('change',e=>change(e.target).catch(failure));
-document.addEventListener('submit',e=>{e.preventDefault();if(!loading)submitForm(e.target).catch(failure)});
-document.addEventListener('input',e=>{
+root.addEventListener('click',e=>{const el=e.target.closest('[data-do]');if(el&&!loading)click(el).catch(failure)});
+root.addEventListener('change',e=>change(e.target).catch(failure));
+root.addEventListener('submit',e=>{e.preventDefault();if(!loading)submitForm(e.target).catch(failure)});
+root.addEventListener('input',e=>{
  if(e.target.id==='search'){q=e.target.value;const idx=e.target.selectionStart;page=0;selected.clear();render();$('#search').focus();$('#search').setSelectionRange(idx,idx)}
  if(e.target.name==='find')$$('.picks label').forEach(x=>x.hidden=!x.textContent.toLowerCase().includes(e.target.value.toLowerCase()));
  else if(e.target.closest('dialog form'))dirty=true
 });
 modal.addEventListener('cancel',e=>{e.preventDefault();closeModal()});
-document.addEventListener('keydown',e=>{if(e.target.matches('.card')&&['Enter',' '].includes(e.key)){e.preventDefault();e.target.click()}});
-document.addEventListener('dragstart',e=>{if(e.target.tagName==='IMG'&&!e.target.closest('.card'))return e.preventDefault();dragged=task(e.target.closest('.card')?.dataset.id);if(!dragged?.operate)return e.preventDefault();e.dataTransfer.setData('text/plain',dragged.id)});
-document.addEventListener('dragover',e=>{if(dragged&&e.target.closest('.column'))e.preventDefault()});
-document.addEventListener('drop',e=>{const col=e.target.closest('.column');if(!col||!dragged)return;e.preventDefault();let idx=[...col.querySelectorAll('.card')].filter(x=>x.dataset.id!==dragged.id&&x.getBoundingClientRect().top+x.offsetHeight/2<e.clientY).length;move(dragged,col.dataset.lane,idx).catch(failure);dragged=null});
-document.addEventListener('dragend',()=>dragged=null);
-window.addEventListener('offline',()=>message(tr('Offline · edits need a connection','دون اتصال · التعديل يتطلب الاتصال')));
+root.addEventListener('keydown',e=>{if(e.target.matches('.card')&&['Enter',' '].includes(e.key)){e.preventDefault();e.target.click()}});
+root.addEventListener('dragstart',e=>{if(e.target.tagName==='IMG'&&!e.target.closest('.card'))return e.preventDefault();dragged=task(e.target.closest('.card')?.dataset.id);if(!dragged?.operate)return e.preventDefault();e.dataTransfer.setData('text/plain',dragged.id)});
+root.addEventListener('dragover',e=>{if(dragged&&e.target.closest('.column'))e.preventDefault()});
+root.addEventListener('drop',e=>{const col=e.target.closest('.column');if(!col||!dragged)return;e.preventDefault();let idx=[...col.querySelectorAll('.card')].filter(x=>x.dataset.id!==dragged.id&&x.getBoundingClientRect().top+x.offsetHeight/2<e.clientY).length;move(dragged,col.dataset.lane,idx).catch(failure);dragged=null});
+root.addEventListener('dragend',()=>dragged=null);
+listen(window,'offline',()=>message(tr('Offline · edits need a connection','دون اتصال · التعديل يتطلب الاتصال')));
 // Do not reuse sensitive data from a cached history entry.
-window.addEventListener('pagehide',()=>{revision++;S=null;modal.replaceChildren();app.replaceChildren()});
-window.addEventListener('pageshow',e=>{if(e.persisted)location.reload()});
-document.addEventListener('visibilitychange',()=>{if(!document.hidden&&S)requestSync()});
-setInterval(async()=>{
+listen(window,'pagehide',()=>{revision++;S=null;modal.replaceChildren();app.replaceChildren()});
+listen(window,'pageshow',e=>{if(e.persisted)location.reload()});
+listen(document,'visibilitychange',()=>{if(!document.hidden&&S)requestSync()});
+const poll=setInterval(async()=>{
  if(!S||document.hidden||loading||syncing)return;
  try{if(busy())await call('me');else requestSync()}catch(e){failure(e)}
 },60000);
-boot();
-})();
+const ready=boot().then(()=>{
+ if(bridge?.live()&&S&&new URL(location.href).searchParams.get('taskTools')==='1'){
+  const url=new URL(location.href);url.searchParams.delete('taskTools');history.replaceState(history.state,'',url);
+  toolsPanel();
+ }
+});
+return {
+ ready,refresh:requestSync,native:id=>!!task(id)?.native_task,
+ open(id){
+  const t=task(id);
+  if(!t||!bridge?.live()||dirty||loading)return false;
+  details(t);return true;
+ },
+ destroy(){
+  revision++;S=null;lifecycle.abort();clearInterval(poll);clearTimeout(notice);
+  updates?.close();modal.close();root.replaceChildren();
+ }
+};
+}
+if(document.currentScript?.src && new URL(document.currentScript.src).pathname.endsWith('/tm2/workspace.js'))mountTaskWorkspace();

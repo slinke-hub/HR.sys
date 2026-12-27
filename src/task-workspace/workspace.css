@@ -125,3 +125,11 @@ dialog #toast:not(:empty){position:sticky;inset:auto;bottom:0;transform:none}
 
 .avatar{display:inline-flex;align-items:center;justify-content:center;font-size:.8rem;font-weight:650}
 .original,.panel a{color:var(--aqua,#62e9eb);text-decoration:underline}.hr-runtime-indicator{display:none}
+.task-tools{display:grid;gap:.75rem}.task-tools .bar,.actions{flex-wrap:wrap;gap:.5rem}
+.task-tools .bar>button:first-child,.task-tools>button{justify-content:flex-start;overflow-wrap:anywhere;white-space:normal;min-width:0;flex:1}
+.actions .danger,.task-tools .danger{color:var(--red)}
+.list-filter{max-width:10rem;white-space:normal;overflow-wrap:anywhere}
+@media(max-width:780px){.list-filter{order:10;max-width:100%}.task-tools button{min-height:44px}}
+.card-people{display:block;color:var(--muted);font-size:.84em;line-height:1.55;overflow-wrap:anywhere}
+.card-people bdi{font-weight:600;color:var(--fg)}
+@media(max-width:560px){.tools button.primary{font-size:0;gap:0;min-width:2.52rem;padding:.38rem}.tools button.primary svg{width:1.45rem;height:1.45rem}.tools .layout{gap:.12rem}.tools button.solo,.tools button.filter{padding-inline:.28rem;min-width:2.38rem}.tools{gap:.28rem;padding-inline:.5rem}}
