@@ -81,6 +81,34 @@ async function run(){
   assert.equal(test.tools,true);
   console.log('PASS normal Tasks navigation defaults to V2');
   const host='#hrTaskWorkspace >>> ';
+  async function checkCommentLayout(widths,dir){
+    const previous=page.viewport();
+    const box=host+'dialog[open] #comment textarea';
+    for(const width of widths){
+      await page.setViewport({width,height:740});
+      const layout=await page.$eval(box,(area,dir)=>{
+        const form=area.form,dialog=form.closest('dialog');
+        area.value=(dir==='ltr'?'في انتظار القرار النهائي':'Waiting for review')+'\n'+'x'.repeat(180);
+        area.focus();
+        const field=area.getBoundingClientRect(),button=form.querySelector('button').getBoundingClientRect();
+        const result={
+          direction:getComputedStyle(form).direction,typing:getComputedStyle(area).direction,
+          fits:dialog.scrollWidth<=dialog.clientWidth+1&&area.scrollWidth<=area.clientWidth+1,
+          full:Math.abs(field.width-form.clientWidth)<=1,
+          below:button.top>=field.bottom+6,
+          buttonWidth:Math.abs(button.width-form.clientWidth)<=1,
+          divided:[...dialog.querySelectorAll('h3')].filter(h=>getComputedStyle(h,'::after').height==='1px').length
+        };
+        area.value='';
+        return result;
+      },dir);
+      assert.equal(layout.direction,dir);
+      assert.equal(layout.typing,dir==='ltr'?'rtl':'ltr');
+      assert.ok(layout.fits&&layout.full&&layout.below&&layout.divided>=5,width+' '+JSON.stringify(layout));
+      if(width<=560)assert.ok(layout.buttonWidth);
+    }
+    await page.setViewport(previous);
+  }
   assert.ok(await page.$('header.topbar #headerNotificationsButton'));
   assert.equal(await page.$(host+'header'),null);
   assert.equal(await page.$(host+'.profile'),null);
@@ -116,7 +144,12 @@ async function run(){
   assert.equal(await page.$eval(host+'#heading',el=>el.textContent),'Notifications');
   await click('[data-do=close]');
   console.log('PASS one app header, six task views, task tools and notifications');
+  await click('[data-do=new]');
+  assert.equal(await page.$$eval(host+'#editor h3',headings=>headings.length),3);
+  await click('[data-do=close]');
   await click('article.card');
+  await checkCommentLayout([320,390,560,768,1440],'ltr');
+  console.log('PASS responsive comment field, auto text direction and task section dividers');
   await click('[data-action=edit]');
   await page.waitForSelector('#editTaskModal.active');
   assert.equal(await page.$$eval('#editTaskModal details input[type=checkbox]',a=>a.length),1);
@@ -193,6 +226,7 @@ async function run(){
   const exists=s=>page.evaluate(sel=>!!document.querySelector('#hrTaskWorkspace').shadowRoot.querySelector(sel),s);
   assert.equal(await exists('[data-action=remove],[data-action=edit],[data-action=assign]'),false);
   assert.equal(await exists('[dir=rtl] svg'),true);
+  await checkCommentLayout([320,390,768,1440],'rtl');
   await click('[data-do=close]');
   await click('[data-action=tools]');
   assert.equal(await exists('[data-action=archive],[data-action=bulk],[data-action=access]'),false);
