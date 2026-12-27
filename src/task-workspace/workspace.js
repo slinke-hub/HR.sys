@@ -261,14 +261,17 @@ function editor(t={},parent=null,source='create',col='todo'){
  popup(edit?tr('Edit task','تعديل المهمة'):parent?tr('New subtask','مهمة فرعية'):tr('Add Task','إضافة مهمة'),`<form id="editor" data-id="${t.id||''}" data-parent="${parent?.id||''}" data-op="${edit?'edit':source}" data-col="${col}">
  ${!edit&&!parent&&prefs.template?btn('template',tr('Use saved template','استخدام القالب المحفوظ'),'copy'):''}
  ${field(L('title'),input('title',t.title,'text','required maxlength="180"'))}${field(tr('Description','الوصف'),`<textarea name="description" maxlength="700">${esc(t.description)}</textarea>`)}
+ <h3>${tr('Task settings','إعدادات المهمة')}</h3>
  <div class="fields">${field(L('category'),select('category',['Work','Meeting','Personal','Other'],category))}
  ${field(L('priority'),select('priority',priorities,t.priority||'medium'))}
  ${!edit?field(L('status'),select('status',statuses,columns().find(c=>c.id===col)?.status)):''}
  ${field(L('projects'),select('project',[['','—'],...S.projects.map(p=>[p.id,p.name])],parent?.project_id||t.project_id||(edit?'':project),parent||t.parent_task_id?'disabled':''))}
+ </div><h3>${tr('Dates & progress','التواريخ والتقدم')}</h3><div class="fields">
  ${field(L('start_date'),input('start',t.start_date,'date'))}${field(L('due_date'),input('due',t.due_date,'date'))}
  ${field(L('progress')+' %',input('progress',t.progress,'number','min="0" max="100"'))}${field(tr('Estimate (minutes)','الوقت المتوقع بالدقائق'),input('estimate',t.estimated_time,'number','min="0" max="525600"'))}
  ${field(L('related'),select('related',[['','—'],...S.people.map(p=>[p.id,name(p.id)])],t.related))}</div>
- ${field(tr('Checklist · one per line, [x] for done','قائمة التحقق · سطر لكل بند و [x] للمنجز'),`<textarea name="checklist" maxlength="700">${esc((t.checklist||[]).map(c=>(c.done?'[x] ':'')+c.text).join('\n'))}</textarea>`)}
+ <h3>${tr('Checklist','قائمة التحقق')}</h3>
+ ${field(tr('One per line, [x] for done','سطر لكل بند و [x] للمنجز'),`<textarea name="checklist" maxlength="700">${esc((t.checklist||[]).map(c=>(c.done?'[x] ':'')+c.text).join('\n'))}</textarea>`)}
  ${edit?'':picker()}<div class="bar">${btn('saveTemplate',tr('Save as template','حفظ كقالب'))}${submit(edit?null:tr('Continue','متابعة'))}</div></form>`,true)
 }
 function scheduleOptions(t){
@@ -360,15 +363,19 @@ function details(t){
  if(!t)return message(tr('Task unavailable','المهمة غير متاحة'));
  const info=[[L('status'),L(t.status)],[L('priority'),L(t.priority)],[L('projects'),projectName(t.project_id)],[L('category'),L(t.category)],[L('start_date'),fmt(t.start_date)],[L('due_date'),fmt(t.due_date)],[L('progress'),percent(t)!=null?percent(t)+'%':'—'],[tr('Estimate','المدة'),t.estimated_time],[L('related'),t.related?name(t.related):'—']];
  popup(t.title,`<p>${esc(t.description)}</p><div class="bar">${avatars(t)} ${t.people.map(id=>esc(name(id))).join(', ')} ${t.manage?btn('assign',tr('Assign','إسناد'),'users','',t.id)+btn('edit',tr('Edit','تعديل'),'pencil','',t.id):''}${scheduleButton(t)}</div><div class="bar actions">${sharedControls(t)}</div>
+ <h3>${tr('Task details','تفاصيل المهمة')}</h3>
  <dl>${info.map(([k,v])=>`<div><dt>${esc(k)}</dt><dd>${esc(v||'—')}</dd></div>`).join('')}</dl>
+ ${t.operate?'<h3>'+tr('Update progress','تحديث التقدم')+'</h3>':''}
  ${t.operate?`<form id="change" class="bar" data-id="${t.id}">${select('lane',columns().filter(c=>statuses.includes(c.status)).map(c=>[c.id,c.label||L(c.id)]),lane(t))}${submit(tr('Move','نقل'))}${btn('up',tr('Move up','تحريك لأعلى'),'arrow-up','solo',t.id)}${btn('down',tr('Move down','تحريك لأسفل'),'arrow-down','solo',t.id)}</form>
  ${t.native_task&&!t.checklist?.length&&!done(t)?`<form id="percent" data-id="${t.id}" class="bar">${input('progress',t.progress??0,'number','required min="0" max="100"')}${submit(L('progress'))}</form>`:''}`:''}
+ ${t.checklist?.length?'<h3>'+tr('Checklist','قائمة التحقق')+'</h3>':''}
  ${(t.checklist||[]).map((c,i)=>`<label class="bar"><input data-change="check" data-id="${t.id}" data-n="${i}" type="checkbox" ${c.done?'checked':''} ${t.manage?'':'disabled'}>${esc(c.text)}</label>`).join('')}
  <h3>${tr('Subtasks','المهام الفرعية')}</h3>${S.tasks.filter(x=>x.parent_task_id===t.id).map(x=>btn('details',x.title,'','',''+x.id)).join('')}${t.manage&&S.create?btn('subtask',tr('Add subtask','إضافة مهمة فرعية'),'plus','',t.id):''}
  <h3>${tr('Attachments','المرفقات')}</h3>${t.cover?`<img class="cover" src="/${t.cover}.png" alt="${esc(t.title)}">`:''}${t.files.map(f=>(f.local?btn('file',f.name,'download','',f.id):sharedButton('details',f.name,'folder-open',t.id))+(f.local&&['image/png','image/jpeg'].includes(f.type)?btn('preview',tr('Preview image','معاينة الصورة'),'image','solo',f.id):'')).join('')}
  ${t.attach?`<form id="upload" data-id="${t.id}"><input type="file" name="file" required accept=".txt,.png,.jpg,.jpeg,.pdf">${submit(tr('Attach · 250 KB max','إرفاق · ٢٥٠ كيلوبايت'))}</form>`:''}
- <h3>${tr("What's New","آخر المستجدات")}</h3>${t.comments.map(c=>`<p><b>${esc(name(c.by))}</b> · ${ago(c.time)}<br>${esc(c.text)}</p>`).join('')}
- ${t.native_task||t.operate?`<form id="comment" data-id="${t.id}"><textarea name="text" required maxlength="800"></textarea>${submit(tr('Post comment','إضافة تعليق'))}</form>`:''}
+ <h3>${tr("What's New","آخر المستجدات")}</h3>${t.comments.map(c=>`<p><b>${esc(name(c.by))}</b> · ${ago(c.time)}<span class="comment-body" dir="auto">${esc(c.text)}</span></p>`).join('')}
+ ${t.native_task||t.operate?`<form id="comment" data-id="${t.id}"><textarea name="text" dir="auto" rows="3" aria-label="${tr('Add a comment','إضافة تعليق')}" placeholder="${tr('Write a comment…','اكتب تعليقًا…')}" required maxlength="800"></textarea>${submit(tr('Post comment','إضافة تعليق'))}</form>`:''}
+ <h3>${tr('Task history','سجل المهمة')}</h3>
  ${['created_at','updated_at','completed_at'].map((k,i)=>`<p>${[tr('Created','الإنشاء'),tr('Updated','التعديل'),tr('Completed','الإنجاز')][i]} · ${t[k]?new Date(t[k]).toLocaleString(ar?'ar':'en',{timeZone:'Asia/Riyadh'}):'—'}</p>`).join('')}
  ${activity([t],true)}`,true)
 }

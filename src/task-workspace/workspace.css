@@ -94,6 +94,31 @@ dialog::backdrop{background:#03081cb5}dialog.drawer{margin:0;margin-inline-start
 dialog .bar:first-child{margin-top:0}dialog h2{max-width:85%;font-size:1.34rem}dialog h3,dialog p,dialog .panel{margin-block:1rem}
 dialog label{display:grid;gap:.4rem;color:var(--sub);margin-block:.58rem}dialog label:has(input[type=checkbox]){display:flex;align-items:center}
 dialog button{margin:.16rem}dialog form{margin-block:.75rem}textarea{min-height:5rem;resize:vertical}
+/* Keep dialog sections legible in both the standalone and embedded workspace. */
+dialog{overflow-wrap:anywhere}
+dialog>.bar:first-child{flex-wrap:nowrap;padding-block-end:.9rem;border-block-end:1px solid var(--line)}
+dialog>.bar:first-child h2{min-width:0}
+dialog>.bar:first-child button{flex:none}
+dialog h3{display:flex;align-items:center;gap:.65rem;margin-block:1.5rem .8rem}
+dialog h3::before{content:"";flex:none;width:.24rem;height:1em;border-radius:1rem;background:var(--aqua)}
+dialog h3::after{content:"";flex:1;height:1px;background:linear-gradient(to right,var(--aqua),var(--line) 35%,transparent);opacity:.72}
+dialog h3:dir(rtl)::after{transform:scaleX(-1)}
+dialog fieldset,dialog label,dialog .bar>*{min-inline-size:0}
+dialog fieldset legend{padding-inline:.45rem;font-weight:650;color:var(--aqua)}
+dialog :is(#editor,#schedule,.review)>.bar:last-child{border-block-start:1px solid var(--line);padding-block-start:1rem}
+dialog #schedule label:has(select[name=days]){border-block-start:1px solid var(--line);padding-block-start:1rem}
+dialog #upload{display:flex;align-items:center;flex-wrap:wrap;gap:.65rem}
+dialog #upload input{flex:1 1 15rem}
+dialog #comment{display:grid;grid-template-columns:minmax(0,1fr);gap:.65rem}
+dialog #comment textarea{width:100%;padding:.8rem .9rem;line-height:1.55;text-align:start;overflow-wrap:anywhere;max-height:40dvh}
+dialog #comment textarea:focus{border-color:var(--aqua);box-shadow:0 0 0 3px #43cdd52b}
+dialog .comment-body{display:block;margin-block-start:.35rem;line-height:1.55;white-space:pre-wrap;text-align:start}
+dialog :is(#comment,#upload) button{margin:0;justify-self:end;min-height:44px}
+@media(max-width:560px){
+ dialog{padding:1rem}
+ dialog #comment textarea{font-size:16px}
+ dialog :is(#comment,#upload) button{width:100%}
+}
 .fields,dl,.picks{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 .8rem}
 dl>div{padding:.68rem;background:var(--panel);margin-bottom:.55rem;border-radius:.4rem}
 dt{font-size:.9rem;color:var(--muted)}dd{margin:0;font-weight:600}
