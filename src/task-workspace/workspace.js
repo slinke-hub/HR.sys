@@ -235,9 +235,48 @@ function editor(t={},parent=null,source='create',col='todo'){
  ${field(tr('Checklist · one per line, [x] for done','قائمة التحقق · سطر لكل بند و [x] للمنجز'),`<textarea name="checklist" maxlength="700">${esc((t.checklist||[]).map(c=>(c.done?'[x] ':'')+c.text).join('\n'))}</textarea>`)}
  ${edit?'':picker()}<div class="bar">${btn('saveTemplate',tr('Save as template','حفظ كقالب'))}${submit(edit?null:tr('Continue','متابعة'))}</div></form>`,true)
 }
+function scheduleOptions(t){
+ const rules=(S.rules||[]).filter(r=>r.source===t.id);
+ const repeat=rules.find(r=>r.kind!=='reminder'),reminder=rules.find(r=>r.kind==='reminder');
+ const active=t.work_state==='ACTIVE'&&['todo','in_progress','review'].includes(t.status);
+ const canRepeat=t.created_by===S.me&&t.manage&&S.create&&(active||!!repeat);
+ const canRemind=active&&t.due_date&&t.due_date>=S.today&&(t.created_by===S.me||t.people.includes(S.me));
+ return {repeat,reminder,canRepeat,canRemind,paused:rules.some(r=>r.failures>=3)};
+}
+function scheduleButton(t){
+ if(!S.scheduling||!t.native_task)return '';
+ const {repeat,reminder,canRepeat,canRemind,paused}=scheduleOptions(t);
+ if(!repeat&&!reminder&&!canRepeat&&!canRemind)return '';
+ const label=paused?tr('Schedule paused','الجدولة متوقفة'):repeat||reminder?tr('Edit schedule','تعديل الجدولة'):tr('Schedule','جدولة');
+ return btn('schedule',label,'calendar-clock','',t.id);
+}
+function schedule(t){
+ const {repeat,reminder,canRepeat,canRemind,paused}=scheduleOptions(t);
+ const limit=canRemind?Math.min(30,Math.round((dateObj(t.due_date)-dateObj(S.today))/86400000)):0;
+ const days=canRemind&&reminder?Math.round((dateObj(t.due_date)-dateObj(reminder.next_run))/86400000):null;
+ const options=[['off',tr('Off','متوقف')],['daily',tr('Daily','يومي')],['weekly',tr('Weekly','أسبوعي')],['monthly',tr('Monthly','شهري')]];
+ popup(tr('Repeats and reminders','التكرار والتذكير'),`<p>${esc(t.title)}</p>
+ <form id="schedule" data-id="${t.id}" data-version="${esc(t.updated_at)}" data-repeat="${esc(repeat?.revision||'')}" data-reminder="${esc(reminder?.revision||'')}">
+ ${paused?'<p role="alert">'+tr('Paused after three failures. Save to retry.','توقفت الجدولة بعد ثلاث محاولات. احفظ لإعادة المحاولة.')+'</p>':''}
+ ${canRepeat?field(tr('Create unassigned copies','إنشاء نسخ غير مسندة'),select('kind',options,repeat?.kind||'off'))+
+ field(tr('Next copy · Riyadh date','النسخة التالية · تاريخ الرياض'),input('next',repeat?.next_run>=S.today?repeat.next_run:add(S.today,1),'date','required min="'+S.today+'" max="'+add(S.today,3650)+'"'+(repeat?'':' disabled')))+
+ '<p>'+tr('Each copy starts in Backlog and is due that day. Completing this task does not stop repeats.','تبدأ كل نسخة في قائمة الانتظار وتستحق في يوم إنشائها. إكمال هذه المهمة لا يوقف التكرار.')+'</p>':''}
+ ${canRemind?field(tr('Personal reminder','تذكير شخصي'),select('days',[['',tr('Off','متوقف')],...Array.from({length:limit+1},(_,i)=>[String(i),i?tr(i+' days before','قبل '+i+' يوم'):tr('On the due date','يوم الاستحقاق')])],days===null?'':String(days))):''}
+ <p>${tr('Runs at 9 AM Riyadh time. Rules saved for today after 9 AM run on the next check.','تعمل الجدولة الساعة ٩ صباحًا بتوقيت الرياض. تُنفذ قواعد اليوم المحفوظة بعد التاسعة عند الفحص التالي.')}</p>
+ <div class="bar">${canRepeat||canRemind?submit(tr('Save schedule','حفظ الجدولة')):''}${repeat||reminder?btn('stopSchedule',tr('Turn off all for this task','إيقاف الكل لهذه المهمة'),'bell-off','',t.id):''}</div></form>`);
+ const form=modal.querySelector('#schedule');
+ form.elements.kind?.addEventListener('change',()=>{form.elements.next.disabled=form.elements.kind.value==='off'});
+}
+async function saveSchedule(form,off=false){
+ const data=Object.fromEntries(new FormData(form)),id=form.dataset.id;
+ const saved=await mutate({op:'schedule',id,version:form.dataset.version,kind:off?'off':data.kind||'off',
+  next:off?null:data.next||null,days:off?null:data.days||null,
+  repeatRev:form.dataset.repeat||null,reminderRev:form.dataset.reminder||null});
+ if(saved)message(off?tr('Schedule turned off','تم إيقاف الجدولة'):tr('Schedule saved','تم حفظ الجدولة'));
+}
 function details(t){
  const info=[[L('status'),L(t.status)],[L('priority'),L(t.priority)],[L('projects'),projectName(t.project_id)],[L('category'),L(t.category)],[L('start_date'),fmt(t.start_date)],[L('due_date'),fmt(t.due_date)],[L('progress'),percent(t)!=null?percent(t)+'%':'—'],[tr('Estimate','المدة'),t.estimated_time],[L('related'),t.related?name(t.related):'—']];
- popup(t.title,`${!t.native_task?`<a class="original" href="/?view=tasks&task=${t.id}">${tr('Open original task for all actions','فتح المهمة الأصلية لجميع الإجراءات')}</a>`:''}<p>${esc(t.description)}</p><div class="bar">${avatars(t)} ${t.people.map(id=>esc(name(id))).join(', ')} ${t.manage?btn('assign',tr('Assign','إسناد'),'users','',t.id)+btn('edit',tr('Edit','تعديل'),'pencil','',t.id):''}</div>
+ popup(t.title,`${!t.native_task?`<a class="original" href="/?view=tasks&task=${t.id}">${tr('Open original task for all actions','فتح المهمة الأصلية لجميع الإجراءات')}</a>`:''}<p>${esc(t.description)}</p><div class="bar">${avatars(t)} ${t.people.map(id=>esc(name(id))).join(', ')} ${t.manage?btn('assign',tr('Assign','إسناد'),'users','',t.id)+btn('edit',tr('Edit','تعديل'),'pencil','',t.id):''}${scheduleButton(t)}</div>
  <dl>${info.map(([k,v])=>`<div><dt>${esc(k)}</dt><dd>${esc(v||'—')}</dd></div>`).join('')}</dl>
  ${t.operate?`<form id="change" class="bar" data-id="${t.id}">${select('lane',columns().filter(c=>statuses.includes(c.status)).map(c=>[c.id,c.label||L(c.id)]),lane(t))}${submit(tr('Move','نقل'))}${btn('up',tr('Move up','تحريك لأعلى'),'arrow-up','solo',t.id)}${btn('down',tr('Move down','تحريك لأسفل'),'arrow-down','solo',t.id)}</form>
  ${t.native_task&&!t.checklist?.length&&!done(t)?`<form id="percent" data-id="${t.id}" class="bar">${input('progress',t.progress??0,'number','required min="0" max="100"')}${submit(L('progress'))}</form>`:''}`:''}
@@ -321,6 +360,8 @@ async function click(el){
  if(act==='nav'){if(id==='dashboard')return location.replace('/index.html');return navigate(id)}
  if(act==='new'&&S.create)return editor({},null,'create',id||'todo');
  if(act==='subtask')return editor({},t);
+ if(act==='schedule')return schedule(t);
+ if(act==='stopSchedule')return saveSchedule(el.closest('form'),true);
  if(act==='edit')return editor(t);
  if(act==='details')return details(t);
  if(act==='filters')return filtersUI();
@@ -389,6 +430,7 @@ function payload(form){
 }
 async function submitForm(form){
  const fd=new FormData(form),data=Object.fromEntries(fd),id=form.dataset.id,t=task(id);
+ if(form.id==='schedule')return saveSchedule(form);
  if(form.id==='filterForm'){filters={...filters,...data};selected.clear();page=0;dirty=false;modal.close();return render()}
  if(form.id==='cols'){prefs.hidden=fields.slice(1).filter(k=>!fd.getAll('field').includes(k));await savePrefs();return modal.close()}
  if(form.id==='column'){
