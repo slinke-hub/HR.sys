@@ -1,6 +1,6 @@
 'use strict';
 // Reuse the validated, environment-specific HR.sys client and its existing login.
-function webAdapter(root) {
+function webAdapter(root,signal,bridge) {
  const deny=(status=403)=>{throw Error(String(status))};
  const cfg=root.HR_RUNTIME_CONFIG;
  if(root.location.protocol!=='https:'||!cfg?.valid||
@@ -9,15 +9,16 @@ function webAdapter(root) {
  const client=root.supabaseClient;
  if(!client||String(client.supabaseUrl).replace(/\/$/,'')!==cfg.supabaseUrl)deny();
  let actor;
- client.auth.onAuthStateChange((event,session)=>{
+ const listener=client.auth.onAuthStateChange((event,session)=>{
    if(actor&&(!session||session.user.id!==actor||event==='SIGNED_OUT')){
      actor=null;root.document.body.replaceChildren();root.location.replace('/index.html')
    }
  });
+ signal?.addEventListener('abort',()=>listener?.data?.subscription?.unsubscribe(),{once:true});
  async function rpc(b){
     const {data,error,status}=await client.rpc('tm2_web',{b});
     if(error)deny(error.code==='PT409'?409:error.code==='42501'?403:status||503);
-    if(actor&&!root.document.getElementById('app'))deny(401);return data;
+    if(signal?.aborted || (actor && (bridge ? !bridge.live() : !root.document.getElementById('app'))))deny(401);return data;
  }
  function bytesOK(bytes,type){
    if(!bytes.length||bytes.length>250000)deny(400);
@@ -28,7 +29,7 @@ function webAdapter(root) {
  return async function call(op,body={}){
    if(op==='me'){
      const me=await rpc({op:'me'});
-     if(!me?.id||me.staging!==(cfg.mode==='staging'))deny(401);
+     if(!me?.id||(bridge&&bridge.actor!==me.id)||me.staging!==(cfg.mode==='staging'))deny(401);
      actor=me.id;return me;
    }
    if(!actor||op!=='v2')deny(401);
