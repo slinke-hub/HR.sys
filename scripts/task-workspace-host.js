@@ -145,6 +145,10 @@ const taskWorkspaceHost = (() => {
         const live = () => epoch === viewSessionEpoch && currentUser?.id === actor && host.isConnected && allowed();
         const bridge = {
             actor, live, actions, tools,
+            language: currentLang,
+            toggleLanguage: () => { if (live()) window.toggleLanguage(); },
+            notificationText: localizeNotificationMessage,
+            projectStatus: projectStatusLabel,
             people: id => permitted(id) ? taskCardPeople(permitted(id)) : null,
             busy: () => !!document.querySelector('#taskSidePanel.active,#editTaskModal.active,#taskListModal.active,#taskAssigneePickerModal.show,#transferSelection[open],#updatesDialog[open]'),
             async finish(t) {

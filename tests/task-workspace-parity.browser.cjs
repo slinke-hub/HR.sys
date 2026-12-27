@@ -30,7 +30,10 @@ function fixture(){
    if(b.op==='me')return {data:{id:me.id,staging:true}};
    if(b.op!=='read')throw Error('Unexpected workspace write');
    return {data:structuredClone({me:me.id,people:[{id:me.id,name:me.full_name}],create:true,complete:true,pipeline:true,today:'2026-03-04',scheduling:true,
-     tasks:rows.filter(t=>t.can_open_task),prefs:{ar:window.testData.ar||false},inbox:[],rules:[],projects:[]})};
+     tasks:rows.filter(t=>t.can_open_task),prefs:{ar:window.testData.ar??true,columns:[
+       {id:'todo',status:'todo',label:'Backlog'},{id:'in_progress',status:'in_progress',label:'قيد التنفيذ'},
+       {id:'11111111-1111-4111-8111-222222222222',status:'todo',label:'My custom lane'}
+     ]},inbox:[{task:id,text:'Task deadline reminder'}],rules:[],projects:[{id:list,name:'Example project',status:'ACTIVE'}]})};
   }};
  window.db=new Proxy({
    fetchTasks:async()=>structuredClone(rows),fetchTasksWithProfiles:async()=>structuredClone(rows),
@@ -131,6 +134,54 @@ async function run(){
   assert.equal(await page.$(host+'.profile'),null);
   assert.equal((await page.$$(host+'[data-change="board"]')).length,1);
   const picker=host+'[data-change="view"]';
+  const boardLabels=()=>page.$eval(host+'.workspace-body',el=>({
+    lang:el.lang,dir:el.dir,search:el.querySelector('#search').placeholder,
+    columns:[...el.querySelectorAll('.lane h2')].map(h=>h.textContent),
+    controls:[...el.querySelectorAll('.tools [data-change=board],.tools [data-change=view],.tools [data-do=filters],.tools [data-do=column],.tools [data-do=new],.stats h2')].map(n=>(n.selectedOptions?.[0]||n).textContent.trim())
+  }));
+  const english=await boardLabels();
+  assert.equal(english.lang,'en');
+  assert.deepEqual(english.columns,['Backlog','In Progress','My custom lane','In Review','Done']);
+  await page.evaluate(()=>{
+    testData.ar=false;
+    testData.rows[0].category='General';
+    testData.rows[0].events=[{event:'COMMENT_EDITED',time:'2026-03-05T13:00:00Z',by:testData.actor}];
+    window.toggleLanguage();
+  });
+  await page.waitForSelector(host+'[lang=ar] .lane');
+  assert.equal(await page.evaluate(()=>testData.unsubscribed),1,'language switch disposes the previous workspace');
+  assert.deepEqual(await boardLabels(),{
+    lang:'ar',dir:'rtl',search:'بحث في المهام...',
+    columns:['قائمة الانتظار','قيد التنفيذ','My custom lane','قيد المراجعة','مكتمل'],
+    controls:['كل المهام','اللوحة','تصفية','إضافة عمود','إضافة مهمة','نظرة عامة']
+  });
+  assert.equal(await page.$eval(host+'article.card .badge',el=>el.textContent),'عام');
+  assert.match(await page.$eval(host+'.feed',el=>el.textContent),/عدّل تعليقًا على/);
+  await click('article.card');
+  assert.deepEqual(await page.$eval(host+'#change select',el=>[...el.options].map(o=>o.text)),['قائمة الانتظار','قيد التنفيذ','My custom lane','قيد المراجعة','مكتمل']);
+  assert.equal(await page.$eval(host+'#heading',el=>el.textContent),'Existing test task');
+  await click('[data-do=close]');
+  await click('[data-do=filters]');
+  assert.equal(await page.$eval(host+'select[name=category] option[value=General]',el=>el.text),'عام');
+  await click('[data-do=close]');
+  for(const [view,label] of [['list','قائمة'],['calendar','اليوم'],['day','يومي'],['reports','التقارير']]){
+    await page.select(picker,view);
+    assert.ok((await page.$eval(host+'main.'+view,el=>el.textContent)).includes(label),view);
+  }
+  await page.select(picker,'projects');
+  assert.match(await page.$eval(host+'main.projects',el=>el.textContent),/Example project.*نشط/s);
+  await page.select(picker,'board');
+  await click('[data-action=tools]');
+  await click('[data-do=inbox]');
+  assert.match(await page.$eval(host+'dialog',el=>el.textContent),/تذكير بموعد استحقاق المهمة/);
+  await click('[data-do=close]');
+  await click('[data-do=settings]');
+  await click('[data-do=lang]');
+  await page.waitForSelector(host+'[lang=en] .lane');
+  assert.deepEqual(await boardLabels(),english);
+  assert.equal(await page.evaluate(()=>document.documentElement.lang),'en');
+  assert.equal(await page.evaluate(()=>testData.unsubscribed),2,'switching back disposes the Arabic workspace');
+  console.log('PASS app language overrides stale workspace preferences, preserves custom names and switches back from settings');
   for(const view of ['list','calendar','day','projects','reports','board']){
     await page.select(picker,view);
     assert.ok(await page.$(host+'main.'+view));
@@ -215,7 +266,7 @@ async function run(){
   await click('[data-action=tools]');
   await click('[data-action=archive]');
   await page.waitForSelector('#archivedTaskSearch');
-  assert.equal(await page.evaluate(()=>testData.unsubscribed),1);
+  assert.equal(await page.evaluate(()=>testData.unsubscribed),3,'archive navigation disposes the final workspace');
   await page.evaluate(()=>window.openTaskNotification(testData.id));
   assert.equal(await page.evaluate(()=>document.querySelector('#hrTaskWorkspace').shadowRoot.querySelector('#heading').textContent),'Existing test task');
   console.log('PASS list, archive, subscription cleanup and notification routing');
@@ -236,7 +287,7 @@ async function run(){
     await click('[data-do=close]');
   }
   console.log('PASS manager and supervisor role alone cannot edit or delete another creator’s task');
-  await page.evaluate(()=>{testData.ar=true;testData.rows[0].can_open_task=true;currentUserRole=currentUserProfile.role='EMPLOYEE';window.appUserDisabledFeatures=['task_edit','task_delete'];window.appUserPermissions=['tasks'];return window.testStart()});
+  await page.evaluate(()=>{currentLang=window.currentLang='ar';testData.rows[0].can_open_task=true;currentUserRole=currentUserProfile.role='EMPLOYEE';window.appUserDisabledFeatures=['task_edit','task_delete'];window.appUserPermissions=['tasks'];return window.testStart()});
   await page.setViewport({width:390,height:844});
   assert.ok(await page.evaluate(()=>{const h=document.querySelector('#hrTaskWorkspace');return h?.offsetWidth>=300&&h.shadowRoot.querySelector('#app').scrollWidth<=h.offsetWidth+1&&document.body.scrollWidth<=390}));
   await click('article.card');
