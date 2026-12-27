@@ -13,7 +13,8 @@ function fixture(){
  const legacy={id,title:'Existing test task',description:'Synthetic',created_by:actor,people:[actor],
   assignee_id:actor,assignee_ids:[actor],watchers:['66666666-6666-4666-8666-666666666666'],can_open_task:true,task_list_id:list,priority:'medium',category:'Work',
   status:'todo',work_state:'ACTIVE',created_at:'2026-03-03T12:00:00Z',updated_at:'2026-03-03T12:00:00Z',
-  comments:[],events:[],files:[{id:file,time:'2026-03-03T13:00:00Z',by:actor,name:'old.pdf',local:false}],native_task:false,operate:true};
+  comments:['123 · في انتظار الموافقة','123 · Waiting for approval'].map(text=>({text,by:actor,time:'2026-03-03T13:00:00Z'})),
+  events:[],files:[{id:file,time:'2026-03-03T13:00:00Z',by:actor,name:'old.pdf',local:false}],native_task:false,operate:true};
  const native={...legacy,id:other,title:'New test task',native_task:true,manage:true,attach:true,task_list_id:null,files:[],checklist:[]};
  legacy.start_date=legacy.due_date='2026-03-04';
  native.due_date='2026-03-04';
@@ -106,6 +107,22 @@ async function run(){
       assert.equal(layout.typing,dir==='ltr'?'rtl':'ltr');
       assert.ok(layout.fits&&layout.full&&layout.below&&layout.divided>=5,width+' '+JSON.stringify(layout));
       if(width<=560)assert.ok(layout.buttonWidth);
+      const comments=await page.$$eval(host+'dialog[open] .comment-body',nodes=>nodes.map(node=>{
+        const rect=node.getBoundingClientRect(),range=document.createRange();
+        range.selectNodeContents(node);
+        const text=range.getBoundingClientRect();
+        const author=node.parentElement.querySelector('b').getBoundingClientRect();
+        return {
+          direction:getComputedStyle(node).direction,
+          below:text.top>=author.bottom,
+          full:Math.abs(rect.width-node.parentElement.clientWidth)<=1,
+          edge:Math.abs(text.right-rect.right)<2?'right':Math.abs(text.left-rect.left)<2?'left':'middle'
+        };
+      }));
+      assert.deepEqual(comments,[
+        {direction:'rtl',below:true,full:true,edge:'right'},
+        {direction:'ltr',below:true,full:true,edge:'left'}
+      ],'Posted comments at '+width+'px in '+dir);
     }
     await page.setViewport(previous);
   }
@@ -149,7 +166,7 @@ async function run(){
   await click('[data-do=close]');
   await click('article.card');
   await checkCommentLayout([320,390,560,768,1440],'ltr');
-  console.log('PASS responsive comment field, auto text direction and task section dividers');
+  console.log('PASS responsive composer, posted comments below author with automatic alignment, and task dividers');
   await click('[data-action=edit]');
   await page.waitForSelector('#editTaskModal.active');
   assert.equal(await page.$$eval('#editTaskModal details input[type=checkbox]',a=>a.length),1);
