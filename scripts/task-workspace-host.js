@@ -15,7 +15,8 @@ const taskWorkspaceHost = (() => {
             history.replaceState(history.state,'',url);
         }
         if (selection?.user === currentUser.id) return selection.mode === '2';
-        try { return sessionStorage.getItem(key()) === '2'; } catch { return false; }
+        // Only an explicit fallback choice overrides the default in this tab.
+        try { return sessionStorage.getItem(key()) !== '1'; } catch { return true; }
     }
     function dispose() {
         if (running) document.getElementById('taskAssigneePickerModal')?.classList.remove('show');

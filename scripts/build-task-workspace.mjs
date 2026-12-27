@@ -11,7 +11,7 @@ export async function buildTaskWorkspace(root) {
  const anchor='<div class="task-v2-toolbar-right">';
  if(v1.split(anchor).length!==2)throw Error('Task toolbar changed');
  const link='<a class="btn btn-secondary" href="/?view=tasks&amp;workspace=2"><i data-lucide="panels-top-left"></i> ${taskDetailText("Task Manager V2","مدير المهام ٢")}</a>';
- // Mount only when the employee chooses V2. Keep the standalone URL valid
+ // Default authorized web visits to V2. Keep the standalone URL valid
  // for bookmarks and isolate all board CSS and delegated form events.
  const [adapter,workspace,style,host]=await Promise.all([
   ...['adapter.js','workspace.js','workspace.css'].map(file=>readFile(resolve(target,file),'utf8')),
