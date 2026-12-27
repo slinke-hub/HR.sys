@@ -21,9 +21,18 @@ assert.match(css, /\.task-v2-lists \.task-count-badge \{[\s\S]*position: static 
 assert.match(app, /async function canCurrentUserUseCRM\(\)/);
 assert.match(app, /\(SALES\|MARKETING\)/);
 assert.match(app, /المبيعات\|التسويق/);
-assert.match(app, /if \(viewId === 'crm'\) return canCurrentUserUseCRM\(\)/);
-assert.match(app, /const canUseMarketingPages = await canCurrentUserUseCRM\(\)/);
-assert.match(app, /canInteractCrm: await canCurrentUserUseCRM\(\)/);
+// Sales/marketing eligibility controls actions, not whether the CRM page is granted.
+const route = app.match(/async function canCurrentUserAccessView\(viewId\)[\s\S]*?\n}/)?.[0];
+const sidebar = app.match(/window\.updateSidebarVisibility = async function[\s\S]*?\n};/)?.[0];
+const payload = app.match(/async function fetchCrmDashboardPayload\(\)[\s\S]*?\n}/)?.[0];
+assert.match(route, /if \(hasExplicitPageGrant\(viewId\)\) return true;/);
+assert.match(route, /return epoch === viewSessionEpoch && hasExplicitPageGrant\(viewId\)/);
+assert.match(sidebar, /const canShowPage = [^\n]*hasExplicitPageGrant\(viewId\)/);
+assert.match(sidebar, /crmNav\.style\.display = canShowPage\('crm'\) \? 'flex' : 'none'/);
+assert.doesNotMatch(route + sidebar, /canCurrentUserUseCRM\(/);
+assert.match(payload, /const canInteractCrm = await canCurrentUserUseCRM\(\);[\s\S]*\bcanInteractCrm,/);
+assert.match(payload, /canEditDeal: canInteractCrm && canCurrentUserUseFeature\('crm_create_deal'\)/);
+assert.match(payload, /canChangeStage: canInteractCrm && canCurrentUserUseFeature\('crm_stage_change'\)/);
 assert.match(crm, /payload\.canInteractCrm === true/);
 assert.match(bundle, /canInteractCrm/);
 

@@ -26,12 +26,13 @@ assert.match(css, /\.edit-task-v2 \.edit-task-top-row \{[^}]*grid-template-colum
 assert.match(css, /\.edit-task-v2 \.edit-task-details-grid \.edit-task-assignee-cell \{ grid-column: 1 \/ -1; \}/);
 
 const editSubmitStart = app.indexOf('window.handleEditTaskSubmit = async function');
-const editSubmitEnd = app.indexOf('window.handleDeleteTask = async function', editSubmitStart);
+const editSubmitEnd = app.indexOf('\n};', editSubmitStart);
+assert.ok(editSubmitStart >= 0 && editSubmitEnd > editSubmitStart, 'Edit submit handler was found');
 const editSubmit = app.slice(editSubmitStart, editSubmitEnd);
 assert.doesNotMatch(editSubmit, /db\.fetchUsers\(\)|db\.fetchDepartments\(\)/);
 assert.doesNotMatch(editSubmit, /await renderView\(/);
-assert.match(editSubmit, /patchCachedTaskNodes\(updatedTask\)/);
-assert.match(editSubmit, /window\.scheduleTaskWorkspaceRefresh\(250\)/);
+// Patch the visible task first, then schedule the background refresh on the next tick.
+assert.match(editSubmit, /patchCachedTaskNodes\(updatedTask\)[\s\S]*window\.scheduleTaskWorkspaceRefresh\(0\)/);
 
 const subtaskStart = app.indexOf('window.openInlineSubtaskComposer = function');
 const subtaskEnd = app.indexOf('window.taskV2ChangeStage = async function', subtaskStart);

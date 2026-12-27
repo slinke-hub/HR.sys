@@ -14,7 +14,13 @@ assert.match(app, /sourceLink = document\.getElementById\('taskRegularUrl'\)/);
 assert.match(app, /updates\.source_link = isRegularTask \?/);
 
 assert.match(app, /const preferredAssigneeId = selectedAssigneeId \|\| \(prefix === 'new' \? currentUser\?\.id : ''\)/);
-assert.match(app, /const effectiveAssignee = assignee \|\| currentUser\.id/);
+// The V1 picker can suggest the creator, but clearing it must block submission.
+const create = app.slice(app.indexOf('window.handleCreateTask = async function'), app.indexOf('function isDailyRepeatingTask'));
+assert.match(create, /const assignee = document\.getElementById\('taskAssignee'\)\.value;/);
+assert.match(create, /if \(!assignee\) \{[^}]*getElementById\('taskAssignee'\)\?\.focus\(\);\s*return;\s*\}/);
+assert.match(create, /const effectiveAssignee = assignee;/);
+assert.match(create, /db\.createTask\(title, description, effectiveAssignee,/);
+// The original SQL default remains a separate compatibility check for legacy callers.
 assert.match(migration, /IF NEW\.assignee_id IS NULL THEN\s+NEW\.assignee_id := NEW\.created_by;/);
 
 assert.match(app, /updateTaskDepartmentManager\(prefix, selectedDepartment\)/);

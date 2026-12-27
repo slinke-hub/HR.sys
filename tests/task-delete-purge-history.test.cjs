@@ -46,11 +46,15 @@ assert.match(app, /detailsTaskId\.value = ''/);
 assert.match(app, /taskDetailFileList/);
 
 // 6. Verify window.handleDeleteTask clears modals and file input state
-assert.match(app, /window\.handleDeleteTask = async function/);
-assert.match(app, /const \{ error \} = await db\.deleteTask\(id\)/);
-assert.match(app, /window\.closeTaskDetailsModal\?\.(\(\))/);
-assert.match(app, /createFileInput.*\.value = ''/);
-assert.match(app, /createFileList.*\.innerHTML = ''/);
+const deleteHandler = app.match(/window\.handleDeleteTask = async function[\s\S]*?\n};/)?.[0];
+assert.ok(deleteHandler, 'Task delete handler was found');
+// Transferred tasks have a recoverable removal path. Only ordinary deletes purge history.
+assert.match(deleteHandler, /const handoff = canRemoveTransferredTask\(task\) \? task\.transfer_removal_id : null;/);
+assert.match(deleteHandler, /handoff\s*\? await db\.removeTransferredTask\(id, handoff\)\s*: await db\.deleteTask\(id\)/);
+assert.match(deleteHandler, /if \(!handoff\) db\.triggerWebhooks\('task_deleted'/);
+assert.match(deleteHandler, /window\.closeTaskDetailsModal\?\.\(\)/);
+assert.match(deleteHandler, /createFileInput.*\.value = ''/);
+assert.match(deleteHandler, /createFileList.*\.innerHTML = ''/);
 
 // 7. Verify window.closeCreateTaskModal clears file input and file list
 const closeCreateStart = app.indexOf('window.closeCreateTaskModal = function');
