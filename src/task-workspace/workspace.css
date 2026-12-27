@@ -84,7 +84,10 @@ table{width:100%;border-collapse:collapse;text-align:start;font-size:.92rem}
 td,th{padding:.55rem;border-bottom:1px solid var(--line);text-align:start}
 th{position:sticky;top:0;background:var(--panel);z-index:1}td{background:var(--card)}td:nth-child(2){min-width:12rem}td input[type=number]{width:5rem}
 .cal{display:grid;grid-template-columns:repeat(7,minmax(8rem,1fr));min-height:70vh;overflow:auto}
-.cal section{border:1px solid var(--line);padding:.5rem;background:var(--card)}.cal .today{border-color:var(--aqua)}.cal button{display:block;margin-top:.4rem;text-align:start;width:100%;font-size:.9rem;overflow-wrap:anywhere}
+.cal section{border:1px solid var(--line);padding:.5rem;background:var(--card)}.cal .today{border-color:var(--aqua)}
+.cal .calendar-task{display:block;margin-top:.24rem;text-align:start;width:100%;min-height:2rem;padding:.34rem .45rem;font-size:.94rem;line-height:1.35;overflow-wrap:anywhere;border-color:transparent;background:transparent;color:var(--aqua)}
+.cal .calendar-task:is(:hover,:focus-visible){background:#49dced1a;text-decoration:underline;text-underline-offset:.2em}
+@media(pointer:coarse){.cal .calendar-task{min-height:44px}}
 .dayCal{grid-template-columns:1fr}
 dialog{width:min(34rem,97vw);border:1px solid var(--line);background:var(--card);border-radius:.85rem;color:inherit;padding:1.3rem;overflow:auto;max-height:95dvh}
 dialog::backdrop{background:#03081cb5}dialog.drawer{margin:0;margin-inline-start:auto;border-radius:0;height:100dvh;max-height:100dvh;width:min(38rem,100vw);max-width:100%}
