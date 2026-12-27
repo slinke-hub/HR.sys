@@ -35,6 +35,11 @@ export const config = {
       continue: true,
     },
     {
+      src: '^/tm2/(.*)$',
+      headers: { 'Cache-Control': 'no-store' },
+      continue: true,
+    },
+    {
       src: '/sw.js',
       headers: { 'Cache-Control': 'no-cache, no-store, must-revalidate' },
       continue: true,
