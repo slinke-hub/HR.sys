@@ -1,0 +1,82 @@
+name: Task Manager V2 monitor
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [codex/task-v2-calendar-monitor]
+  schedule:
+    # UTC. Four checks per day, ending before 3 January at 17:39 Riyadh time.
+    - cron: '17 20 27 12 *'
+    - cron: '17 2,8,14,20 28-31 12 *'
+    - cron: '17 2,8,14,20 1-2 1 *'
+    - cron: '17 2,8,14 3 1 *'
+    - cron: '47 14 3 1 *'
+
+permissions:
+  contents: read
+
+jobs:
+  monitor:
+    if: github.repository == 'slinke-hub/HR.sys' && github.event.repository.visibility == 'public' && github.event.schedule != '47 14 3 1 *'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Enforce the 2026–2027 monitoring window
+        id: window
+        run: |
+          now=$(date -u +%s)
+          if (( now >= $(date -u -d '2026-12-27 14:39:33' +%s) && now < $(date -u -d '2027-01-03 14:39:33' +%s) )); then
+            echo 'active=true' >> "$GITHUB_OUTPUT"
+          else
+            echo 'Outside the monitoring period. No checks performed.' >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - uses: actions/checkout@v4
+        if: steps.window.outputs.active == 'true'
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        if: steps.window.outputs.active == 'true'
+        with:
+          node-version: 24
+      - name: Verify public release and task assets
+        if: steps.window.outputs.active == 'true'
+        id: live
+        run: node scripts/check-task-workspace.mjs
+      - name: Test the web build with synthetic tasks in an isolated browser
+        id: synthetic
+        if: "!cancelled() && steps.window.outputs.active == 'true' && steps.live.outcome != 'skipped'"
+        env:
+          PUPPETEER_EXECUTABLE_PATH: /usr/bin/google-chrome
+          VERCEL_ENV: production
+          VERCEL_TARGET_ENV: production
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          node scripts/build-vercel.mjs
+          node tests/task-workspace-web.test.cjs
+          node tests/task-workspace-parity.browser.cjs
+      - name: Record observed coverage
+        if: always() && steps.window.outputs.active == 'true'
+        run: |
+          echo 'Public release check — ${{ steps.live.outcome }}' >> "$GITHUB_STEP_SUMMARY"
+          echo 'Synthetic web tests — ${{ steps.synthetic.outcome }}' >> "$GITHUB_STEP_SUMMARY"
+          echo 'No live sign-in, employee workflow or device telemetry.' >> "$GITHUB_STEP_SUMMARY"
+
+  review:
+    if: github.repository == 'slinke-hub/HR.sys' && github.event.repository.visibility == 'public' && github.ref == 'refs/heads/main' && (github.event.schedule == '47 14 3 1 *' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+    timeout-minutes: 3
+    steps:
+      - name: Summarize the observation period
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [[ $(date -u +%F) == 2027-01-0[3-4] ]] || exit 0
+          (( $(date -u +%s) >= $(date -u -d '2027-01-03 14:39:33' +%s) )) || exit 0
+          gh run list --repo "$GITHUB_REPOSITORY" --workflow task-v2-monitor.yml --event schedule \
+            --created '2026-12-27T14:39:33Z..2027-01-03T14:39:33Z' --limit 100 \
+            --json createdAt,conclusion,status,url > "$RUNNER_TEMP/checks.json"
+          jq -r '"## Task Manager V2 monitoring results\n\nExpected 28 scheduled checks. Found \(length), with \(map(select(.conclusion == "success")) | length) successful.\n\nThese cover public assets and synthetic workflows only. Review gaps and employee feedback before deciding on V1.\n", (.[] | "- [\(.createdAt)](\(.url)) — \(.conclusion // .status)")' \
+            "$RUNNER_TEMP/checks.json" >> "$GITHUB_STEP_SUMMARY"
+          jq -e 'length == 28 and all(.[]; .conclusion == "success")' "$RUNNER_TEMP/checks.json"

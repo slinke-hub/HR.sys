@@ -215,8 +215,10 @@ function calendar(rows){
  let first=period==='month'?date.slice(0,8)+'01':date,begin=period==='dayCal'?date:add(first,-dayOf(first));
  return `<div class="bar">${btn('prev',tr('Previous','السابق'),'chevron-left','solo')}${btn('today',tr('Today','اليوم'))}${btn('next',tr('Next','التالي'),'chevron-right','solo')}<h2>${fmt(date,{month:'long',year:'numeric'})}</h2><span class="grow"></span>${['month','weekCal','dayCal'].map(k=>btn('period',L(k),'',k===period?'on':'',k)).join('')}</div><div class="cal ${period}">${Array.from({length:period==='month'?42:period==='weekCal'?7:1},(_,i)=>{
  let d=add(begin,i);
- return `<section class="${d===S.today?'today':''}"><strong>${fmt(d,{weekday:'short',day:'numeric',month:'short'})}</strong>${rows.filter(t=>t.due_date===d||t.start_date===d).map(t=>`<button data-do="details" data-id="${t.id}" class="${esc(t.priority)}">${t.due_date===d?'◷':'▶'} ${esc(t.title)}</button>`).join('')}</section>`
- }).join('')}</div><p>${tr('▶ Start · ◷ Due · Undated tasks','▶ البداية · ◷ الاستحقاق · دون تاريخ')} ${rows.filter(t=>!t.start_date&&!t.due_date).length}</p>`
+ const names=rows.filter(t=>t.due_date===d||t.start_date===d)
+   .map(t=>`<button type="button" class="calendar-task" data-do="details" data-id="${esc(t.id)}"><bdi>${esc(t.title)}</bdi></button>`).join('');
+ return `<section class="${d===S.today?'today':''}"><strong>${fmt(d,{weekday:'short',day:'numeric',month:'short'})}</strong>${names}</section>`
+ }).join('')}</div>`
 }
 function day(rows){
  let left=rows.filter(t=>t.people.includes(S.me)&&!done(t));

@@ -15,6 +15,8 @@ function fixture(){
   status:'todo',work_state:'ACTIVE',created_at:'2026-03-03T12:00:00Z',updated_at:'2026-03-03T12:00:00Z',
   comments:[],events:[],files:[{id:file,time:'2026-03-03T13:00:00Z',by:actor,name:'old.pdf',local:false}],native_task:false,operate:true};
  const native={...legacy,id:other,title:'New test task',native_task:true,manage:true,attach:true,task_list_id:null,files:[],checklist:[]};
+ legacy.start_date=legacy.due_date='2026-03-04';
+ native.due_date='2026-03-04';
  const rows=[legacy,native];
  const listInfo={id:list,name:'Test list',owner_id:actor};
  window.testData={actor,id,rows,me,writes:[],unsubscribed:0};
@@ -87,6 +89,21 @@ async function run(){
   for(const view of ['list','calendar','day','projects','reports','board']){
     await page.select(picker,view);
     assert.ok(await page.$(host+'main.'+view));
+    if(view==='calendar'){
+      for(const period of ['month','weekCal','dayCal']){
+        await click('[data-do=period][data-id="'+period+'"]');
+        const entries=host+'.cal.'+period+' .today button';
+        const names=await page.$$eval(entries,buttons=>buttons.map(b=>b.textContent));
+        assert.deepEqual(names,['Existing test task','New test task']);
+        for(const [i,button] of (await page.$$(entries)).entries()){
+          await button.click();
+          assert.equal(await page.$eval(host+'dialog[open] #heading',h=>h.textContent),names[i]);
+          await click('[data-do=close]');
+        }
+      }
+      assert.equal(await page.evaluate(()=>testData.writes.length),0);
+      console.log('PASS month, week and day show only task names and open the matching details');
+    }
   }
   await page.$eval(picker,el=>{
     el.add(new Option('Unsupported','unknown-view',true,true));
