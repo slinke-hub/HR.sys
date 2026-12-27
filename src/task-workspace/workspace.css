@@ -112,7 +112,8 @@ dialog #upload input{flex:1 1 15rem}
 dialog #comment{display:grid;grid-template-columns:minmax(0,1fr);gap:.65rem}
 dialog #comment textarea{width:100%;padding:.8rem .9rem;line-height:1.55;text-align:start;overflow-wrap:anywhere;max-height:40dvh}
 dialog #comment textarea:focus{border-color:var(--aqua);box-shadow:0 0 0 3px #43cdd52b}
-dialog .comment-body{display:block;margin-block-start:.35rem;line-height:1.55;white-space:pre-wrap;text-align:start}
+dialog .task-comment{margin-block:1rem;color:var(--sub);font-size:.94rem}
+dialog .comment-body{margin:.35rem 0 0;font-size:inherit;line-height:1.55;white-space:pre-wrap;text-align:start}
 dialog :is(#comment,#upload) button{margin:0;justify-self:end;min-height:44px}
 @media(max-width:560px){
  dialog{padding:1rem}

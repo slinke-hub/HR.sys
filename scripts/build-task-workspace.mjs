@@ -17,7 +17,8 @@ export async function buildTaskWorkspace(root) {
   ...['adapter.js','workspace.js','workspace.css'].map(file=>readFile(resolve(target,file),'utf8')),
   readFile(resolve(import.meta.dirname,'task-workspace-host.js'),'utf8')
  ]);
- const css=style.replace(/\bbody(?=[.{])/g,'.workspace-body').replaceAll(':root','.workspace-body')
+ // Scope the page selector only. A word boundary also matches the hyphen in .comment-body.
+ const css=style.replace(/^(\s*)body(?=[.{])/gm,'$1.workspace-body').replaceAll(':root','.workspace-body')
   + '\n:host{display:block;min-width:0;max-width:100%;isolation:isolate}.workspace-body{border-radius:12px;overflow:hidden}#app{height:var(--workspace-height,80dvh)}'
   + '\nheader,.tools{flex-wrap:wrap;height:auto;min-height:3.6rem;padding-block:.45rem}nav{overflow-x:auto;max-width:100%}.tools .search{min-width:9rem}.tools .select{max-width:100%}.tools button{flex-shrink:0}';
  const embedded=adapter+'\n'+workspace+'\n'+`
