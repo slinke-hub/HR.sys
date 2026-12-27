@@ -24,9 +24,9 @@ function fixture(){
  window.supabaseClient={supabaseUrl:base,auth:{onAuthStateChange:()=>({data:{subscription:{unsubscribe:()=>window.testData.unsubscribed++}}})},
   rpc:async(name,{b})=>{
    if(name!=='tm2_web')throw Error('Unexpected RPC');
-   if(b.op==='me')return {data:{id:actor,staging:true}};
+   if(b.op==='me')return {data:{id:me.id,staging:true}};
    if(b.op!=='read')throw Error('Unexpected workspace write');
-   return {data:structuredClone({me:actor,people:[{id:actor,name:me.full_name}],create:true,complete:true,pipeline:true,today:'2026-03-04',scheduling:true,
+   return {data:structuredClone({me:me.id,people:[{id:me.id,name:me.full_name}],create:true,complete:true,pipeline:true,today:'2026-03-04',scheduling:true,
      tasks:rows.filter(t=>t.can_open_task),prefs:{ar:window.testData.ar||false},inbox:[],rules:[],projects:[]})};
   }};
  window.db=new Proxy({
@@ -68,7 +68,7 @@ async function run(){
    return r.respond({status:200,contentType:({'.js':'text/javascript','.mjs':'text/javascript','.html':'text/html','.css':'text/css'})[type]||'application/octet-stream',body});
  });
  try{
-  await page.goto(origin+'/?view=tasks&workspace=2');
+  await page.goto(origin+'/?view=tasks');
   await page.evaluate(()=>window.testStart());
   const state=()=>page.evaluate(()=>{const root=document.querySelector('#hrTaskWorkspace')?.shadowRoot;
    return {v:currentView,comp:!!root,content:root?.querySelector("#app")?.innerText.slice(0,125),rv:document.querySelector("#viewContainer")?.innerHTML.slice(0,114),rows:root?.querySelectorAll('article.card').length,tools:!!root?.querySelector('[data-action=tools]'),error:root?.querySelector('.panel')?.innerText.slice(0,60),page:document.querySelector('#viewContainer')?.innerText.slice(0,90)}});
@@ -77,6 +77,7 @@ async function run(){
   const test=await state();
   assert.equal(test.rows,2,JSON.stringify(test));
   assert.equal(test.tools,true);
+  console.log('PASS normal Tasks navigation defaults to V2');
   await click('article.card');
   await click('[data-action=edit]');
   await page.waitForSelector('#editTaskModal.active');
@@ -161,7 +162,33 @@ async function run(){
   await page.evaluate(()=>{history.replaceState({},'', '/?view=tasks&workspace=1');return window.testStart()});
   assert.equal(await page.$('#hrTaskWorkspace'),null);
   assert.ok(await page.$('.task-v2-shell'));
-  console.log('PASS V1 fallback');
+  assert.ok(await page.$('a[href="/?view=tasks&workspace=2"]'));
+  await page.reload();
+  await page.evaluate(()=>window.testStart());
+  assert.ok(await page.$('.task-v2-shell'));
+  // Another authorized user in the same tab must not inherit the fallback.
+  await page.evaluate(()=>{
+    currentUser.id=crypto.randomUUID();
+    currentUserRole=currentUserProfile.role='EMPLOYEE';
+    return window.testStart();
+  });
+  assert.equal((await state()).tools,true);
+  await page.goto(origin+'/?view=tasks&workspace=2');
+  await page.evaluate(()=>window.testStart());
+  assert.equal((await state()).tools,true);
+  assert.equal(await page.evaluate(()=>new URL(location.href).searchParams.has('workspace')),false);
+  console.log('PASS V1 fallback survives reload, stays user-specific and can switch back to V2');
+  assert.deepEqual(await page.evaluate(()=>{
+    currentUserRole=currentUserProfile.role='EMPLOYEE';
+    window.appUserPermissions=[];
+    window.appRolePermissionsCache=[];
+    const denied=taskWorkspaceHost.selected();
+    window.appUserPermissions=['tasks'];
+    currentUserProfile.employee_id='MQ-20';
+    const restricted=taskWorkspaceHost.selected();
+    return [denied,restricted];
+  }),[false,false]);
+  console.log('PASS saved V2 preference cannot override page access or restricted profiles');
   assert.equal(errors.length,0,errors.join('\n').slice(0,740));
  }catch(e){console.error(errors.slice(-6));throw e}
  }finally{await browser.close()}
