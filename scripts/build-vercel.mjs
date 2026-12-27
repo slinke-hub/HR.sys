@@ -1,3 +1,4 @@
+import { buildTaskWorkspace } from './build-task-workspace.mjs';
 import { cp, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { dirname, relative, resolve, sep } from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -156,6 +157,7 @@ try {
   const reportPath = resolve(sourceRoot,'js/task-reports.js');
   await writeFile(reportPath,reportBundle.outputFiles[0].text+'\n'+await readFile(reportPath,'utf8'));
   await writeAppLinks(sourceRoot, environment);
+  await buildTaskWorkspace(sourceRoot);
   await buildWebRelease(sourceRoot);
   await copySelectedBuild(sourceRoot);
   await verifyOutput(environment);
