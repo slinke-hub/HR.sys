@@ -118,16 +118,25 @@ async function mutate(body){
 function boardSelect(nav=false){
  return `<label class="select ${nav?'current':''}"><select aria-label="${tr('Board','اللوحة')}" data-change="board">${[{id:'',name:L('all')},...S.projects].map(p=>opt(p.id,(nav?tr('Current Board: ','اللوحة الحالية: '):'')+p.name,project)).join('')}</select>${icon('chevron-down')}</label>`
 }
-function header(){
+const taskToolsButton=()=>sharedButton('tools',tr('Task tools','أدوات المهام'),'folders','','solo');
+function standaloneHeader(){
  let unread=S.inbox.filter(n=>!n.read).length;
  return `<header><b class="brand">HR.sys</b><strong class="org">${window.hrRuntimeMode==='staging'?'STAGING':'MUQAM EVENT'}</strong>${boardSelect(true)}
  <nav>${['dashboard','projects','board','day','reports','settings'].map(k=>btn('nav',L(k),'','plain '+((k===view||k==='board'&&['list','calendar'].includes(view))?'active':''),k)).join('')}</nav>
- <div class="profile">${sharedButton("tools",tr("Task tools","أدوات المهام"),"folders","","solo")}<button data-do="inbox" aria-label="${tr('Notifications','الإشعارات')}">${icon('bell')}${unread?`<sup>${unread}</sup>`:''}</button><button data-do="profile" aria-label="${tr('Profile','الحساب')}">${face(S.me)}${icon('chevron-down')}</button></div></header>
- <div class="tools"><label class="search">${icon('search')}<input id="search" type="search" placeholder="${tr('Search tasks...','بحث في المهام...')}" value="${esc(q)}"></label>
- ${boardSelect()}<div class="layout">${[['list','list'],['board','table-2'],['calendar','calendar-days']].map(([k,i])=>btn('nav',L(k),i,'solo '+(view===k?'on':''),k)).join('')}</div>
+ <div class="profile">${taskToolsButton()}<button data-do="inbox" aria-label="${tr('Notifications','الإشعارات')}">${icon('bell')}${unread?`<sup>${unread}</sup>`:''}</button><button data-do="profile" aria-label="${tr('Profile','الحساب')}">${face(S.me)}${icon('chevron-down')}</button></div></header>`;
+}
+function viewPicker(){
+ const views=['board','list','calendar','day','projects','reports'].filter(k=>k!=='board'||S.pipeline);
+ return `<label class="select task-view"><select data-change="view" aria-label="${tr('Task view','عرض المهام')}">
+ ${views.map(k=>opt(k,k==='board'?tr('Board','اللوحة'):L(k),view)).join('')}</select>${icon('chevron-down')}</label>`;
+}
+function toolbar(){
+ return `${bridge?'':standaloneHeader()}
+ <div class="tools${bridge?' embedded-tools':''}"><label class="search">${icon('search')}<input id="search" type="search" placeholder="${tr('Search tasks...','بحث في المهام...')}" value="${esc(q)}"></label>
+ ${boardSelect()}${bridge?viewPicker():`<div class="layout">${[['list','list'],['board','table-2'],['calendar','calendar-days']].map(([k,i])=>btn('nav',L(k),i,'solo '+(view===k?'on':''),k)).join('')}</div>`}
  ${btn('filters',tr('Filters','تصفية')+(Object.values(filters).some(Boolean)?' •':''),'filter','filter')}
  ${btn('overview',tr('Overview','نظرة عامة'),'chart-no-axes-column','solo collapse')}
- ${listId?btn("listScope",bridge.tools().lists.find(l=>l.id===listId)?.name||L("all"),"x","list-filter"):""}<span class="grow"></span>${view==='board'?btn('column',tr('Add Column','إضافة عمود'),'','outline'):''}
+ ${listId?btn("listScope",bridge.tools().lists.find(l=>l.id===listId)?.name||L("all"),"x","list-filter"):""}${bridge?taskToolsButton():''}<span class="grow"></span>${view==='board'?btn('column',tr('Add Column','إضافة عمود'),'','outline'):''}
  ${btn('new',tr('Add Task','إضافة مهمة'),'plus','primary')}${btn('settings',tr('Board Settings','إعدادات اللوحة'),'settings','solo')}</div>`
 }
 function card(t){
@@ -178,7 +187,7 @@ function render(){
  let old=$('#kanban'),offset=[old?.scrollLeft||0,old?.scrollTop||0],scroll=$('.scroll')?.scrollTop||0;
  locale.dir=ar?'rtl':'ltr';locale.lang=ar?'ar':'en';surface.classList.toggle('light',light);
  const rows=visible();
- app.innerHTML=header()+`<main class="${view}">${view==='board'?board(rows)+`<aside>${overview(rows)}${activity(rows)}${quick()}</aside>`:`<div class="scroll">${({list,calendar,day,projects,reports})[view](rows)}</div>`}</main>`;
+ app.innerHTML=toolbar()+`<main class="${view}">${view==='board'?board(rows)+`<aside>${overview(rows)}${activity(rows)}${quick()}</aside>`:`<div class="scroll">${({list,calendar,day,projects,reports})[view](rows)}</div>`}</main>`;
  if($('#kanban'))$('#kanban').scrollTo(...offset);if($('.scroll'))$('.scroll').scrollTop=scroll;
  if(!S.create)app.querySelectorAll('[data-do="new"]').forEach(e=>e.remove());
  if(!S.pipeline)app.querySelectorAll('[data-id="board"][data-do="nav"]').forEach(e=>e.remove());
@@ -315,6 +324,7 @@ function toolsPanel(){
  const a=bridge.tools();
  const link=(action,en,ar,ic)=>sharedButton(action,tr(en,ar),ic);
  popup(tr('Task tools','أدوات المهام'),`<div class="task-tools">
+ <div class="bar">${btn('inbox',tr('Task notifications','إشعارات المهام'),'inbox')}${btn('nav',L('dashboard'),'layout-dashboard','','dashboard')}</div>
  <div class="bar">
  ${a.archive?link('archive','Archived tasks','المهام المؤرشفة','archive'):''}
  ${a.reports?link('reports','Tasks Follow-Up','متابعة المهام','clipboard-list'):''}
@@ -541,6 +551,7 @@ async function submitForm(form){
 }
 async function change(el){
  const {change:k,id,n}=el.dataset,t=task(id);
+ if(k==='view')return navigate(el.value);
  if(k==='board'){reset();project=el.value;return navigate(view==='projects'?'board':view)}
  if(k==='pick'||k==='all'){for(const x of k==='pick'?[el]:$$('[data-change="pick"]:not(:disabled)'))el.checked?selected.add(x.dataset.id):selected.delete(x.dataset.id);return render()}
  if(k==='progress')return mutate({op:'progress',targets:targets([t]),progress:+el.value});

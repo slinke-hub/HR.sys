@@ -78,6 +78,21 @@ async function run(){
   assert.equal(test.rows,2,JSON.stringify(test));
   assert.equal(test.tools,true);
   console.log('PASS normal Tasks navigation defaults to V2');
+  const host='#hrTaskWorkspace >>> ';
+  assert.ok(await page.$('header.topbar #headerNotificationsButton'));
+  assert.equal(await page.$(host+'header'),null);
+  assert.equal(await page.$(host+'.profile'),null);
+  assert.equal((await page.$$(host+'[data-change="board"]')).length,1);
+  const picker=host+'[data-change="view"]';
+  for(const view of ['list','calendar','day','projects','reports','board']){
+    await page.select(picker,view);
+    assert.ok(await page.$(host+'main.'+view));
+  }
+  await click('[data-action=tools]');
+  await click('[data-do=inbox]');
+  assert.equal(await page.$eval(host+'#heading',el=>el.textContent),'Notifications');
+  await click('[data-do=close]');
+  console.log('PASS one app header, six task views, task tools and notifications');
   await click('article.card');
   await click('[data-action=edit]');
   await page.waitForSelector('#editTaskModal.active');
@@ -191,11 +206,14 @@ async function run(){
   console.log('PASS saved V2 preference cannot override page access or restricted profiles');
   await page.goto(origin+'/?view=tasks');
   await page.evaluate(()=>window.testStart());
-  const dashboard='nav [data-do="nav"][data-id="dashboard"]';
+  const dashboard='[data-do="nav"][data-id="dashboard"]';
   for(const standalone of [false,true]){
-    if(standalone)await page.goto(origin+'/tm2/index.html');
+    if(standalone){
+      await page.goto(origin+'/tm2/index.html');
+      await page.waitForSelector('header nav');
+    }else await click('[data-action=tools]');
     assert.equal(await page.evaluate(()=>localStorage.getItem('muqam_hr_last_view')),'tasks');
-    const target=standalone?dashboard:'#hrTaskWorkspace >>> '+dashboard;
+    const target=standalone?'header nav '+dashboard:host+'.task-tools '+dashboard;
     await page.waitForSelector(target);
     await Promise.all([page.waitForNavigation(),page.click(target)]);
     assert.equal(page.url(),origin+'/?view=dashboard');
