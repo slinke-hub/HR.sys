@@ -189,6 +189,18 @@ async function run(){
     return [denied,restricted];
   }),[false,false]);
   console.log('PASS saved V2 preference cannot override page access or restricted profiles');
+  await page.goto(origin+'/?view=tasks');
+  await page.evaluate(()=>window.testStart());
+  const dashboard='nav [data-do="nav"][data-id="dashboard"]';
+  for(const standalone of [false,true]){
+    if(standalone)await page.goto(origin+'/tm2/index.html');
+    assert.equal(await page.evaluate(()=>localStorage.getItem('muqam_hr_last_view')),'tasks');
+    const target=standalone?dashboard:'#hrTaskWorkspace >>> '+dashboard;
+    await page.waitForSelector(target);
+    await Promise.all([page.waitForNavigation(),page.click(target)]);
+    assert.equal(page.url(),origin+'/?view=dashboard');
+  }
+  console.log('PASS Dashboard overrides saved Tasks on embedded and standalone V2');
   assert.equal(errors.length,0,errors.join('\n').slice(0,740));
  }catch(e){console.error(errors.slice(-6));throw e}
  }finally{await browser.close()}
