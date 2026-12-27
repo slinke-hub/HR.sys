@@ -14,10 +14,14 @@ const modalEnd = app.indexOf('<!-- Task List Management Modal -->', modalStart);
 assert.ok(modalStart >= 0 && modalEnd > modalStart, 'Create-task modal template was not found');
 const modal = app.slice(modalStart, modalEnd);
 
-assert.match(modal, /for="taskDue">Due Date<\/label>/);
-assert.match(modal, /<input[^>]*type="date"[^>]*id="taskDue"/);
-assert.match(modal, /id="taskNotifyViaEmail"/);
-assert.doesNotMatch(modal, /id="taskNotifyViaEmail"[^>]*checked/);
+const dueLabel = modal.match(/<label\b[^>]*\sfor="taskDue"[^>]*>Due Date<\/label>/)?.[0];
+const dueInput = modal.match(/<input\b[^>]*\sid="taskDue"[^>]*>/)?.[0];
+const emailInput = modal.match(/<input\b[^>]*\sid="taskNotifyViaEmail"[^>]*>/)?.[0];
+assert.match(dueLabel, /\sdata-i18n="ui_due_date"/);
+assert.match(dueInput, /\stype="date"/);
+assert.match(dueInput, /\srequired\b/);
+assert.match(emailInput, /\stype="checkbox"/);
+assert.doesNotMatch(emailInput, /\schecked\b/);
 
 const handlerStart = app.indexOf('window.handleCreateTask = async function');
 const handlerEnd = app.indexOf('function isDailyRepeatingTask', handlerStart);
