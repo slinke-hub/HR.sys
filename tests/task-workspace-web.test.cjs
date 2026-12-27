@@ -18,6 +18,8 @@ assert.match(sql,/auth\.sessions s where s\.id=sid and s\.user_id=a/);
 assert.match(sql,/enabled_until>clock_timestamp\(\)/);
 assert.match(sql,/tm2_web\.access\(a,'tasks'\) is not true/);
 assert.match(sql,/new\.assignee_id=null; new\.assignee_ids='\{\}'/);
+assert.match(sql,/chosen,j,'Regular Task','todo'/);
+assert.match(sql,/Unexpected initial task state/);
 assert.match(sql,/not spent and expires>now\(\) returning payload/);
 assert.match(sql,/perform public\.assign_task\(k,who\)/);
 assert.match(sql,/public\.can_access_task\(t.id,a\)/);

@@ -208,9 +208,11 @@ begin
      and public.can_access_task(v.id,a) and public.can_manage_task(v.id,a) and v.project_id is not distinct from chosen) then raise insufficient_privilege; end if;
    if coalesce(draft->>'status','') not in ('todo','in_progress','review','completed') then raise invalid_parameter_value; end if;
    insert into tm2_web.detail(id,progress,checklist,position,related) values(k,(draft->>'progress')::int,draft->'checklist',100,(draft->>'related')::uuid);
-   insert into public.tasks(id,created_by,title,description,project_id,parent_task_id,status,priority,category,estimated_time,start_date,due_date,visibility,supervisor_id)
-   select k,a,trim(draft->>'title'),draft->>'description',chosen,j,'todo',draft->>'priority',draft->>'category',draft->>'estimate',
+   insert into public.tasks(id,created_by,title,description,project_id,parent_task_id,sub_type,status,priority,category,estimated_time,start_date,due_date,visibility,supervisor_id)
+   select k,a,trim(draft->>'title'),draft->>'description',chosen,j,'Regular Task','todo',draft->>'priority',draft->>'category',draft->>'estimate',
     (draft->>'start')::date,(draft->>'due')::date,'private',dep.head_id from public.profiles p left join public.departments dep on dep.id=p.department_id where p.id=a;
+   if not exists(select from public.tasks where id=k and status='todo' and assignee_id is null and coalesce(cardinality(assignee_ids),0)=0)
+    then raise exception 'Unexpected initial task state'; end if;
    if draft->>'status'<>'todo' then perform public.change_task_status(k,draft->>'status'); end if;
    draft=draft||jsonb_build_object('targets',jsonb_build_array(jsonb_build_object('id',k)));
  end if;
