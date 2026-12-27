@@ -88,6 +88,12 @@ async function run(){
     await page.select(picker,view);
     assert.ok(await page.$(host+'main.'+view));
   }
+  await page.$eval(picker,el=>{
+    el.add(new Option('Unsupported','unknown-view',true,true));
+    el.dispatchEvent(new Event('change',{bubbles:true}));
+  });
+  assert.ok(await page.$(host+'main.board'));
+  await page.select(picker,'board');
   await click('[data-action=tools]');
   await click('[data-do=inbox]');
   assert.equal(await page.$eval(host+'#heading',el=>el.textContent),'Notifications');

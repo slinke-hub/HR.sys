@@ -125,8 +125,9 @@ function standaloneHeader(){
  <nav>${['dashboard','projects','board','day','reports','settings'].map(k=>btn('nav',L(k),'','plain '+((k===view||k==='board'&&['list','calendar'].includes(view))?'active':''),k)).join('')}</nav>
  <div class="profile">${taskToolsButton()}<button data-do="inbox" aria-label="${tr('Notifications','الإشعارات')}">${icon('bell')}${unread?`<sup>${unread}</sup>`:''}</button><button data-do="profile" aria-label="${tr('Profile','الحساب')}">${face(S.me)}${icon('chevron-down')}</button></div></header>`;
 }
+const taskViews=['board','list','calendar','day','projects','reports'];
 function viewPicker(){
- const views=['board','list','calendar','day','projects','reports'].filter(k=>k!=='board'||S.pipeline);
+ const views=taskViews.filter(k=>k!=='board'||S.pipeline);
  return `<label class="select task-view"><select data-change="view" aria-label="${tr('Task view','عرض المهام')}">
  ${views.map(k=>opt(k,k==='board'?tr('Board','اللوحة'):L(k),view)).join('')}</select>${icon('chevron-down')}</label>`;
 }
@@ -187,7 +188,8 @@ function render(){
  let old=$('#kanban'),offset=[old?.scrollLeft||0,old?.scrollTop||0],scroll=$('.scroll')?.scrollTop||0;
  locale.dir=ar?'rtl':'ltr';locale.lang=ar?'ar':'en';surface.classList.toggle('light',light);
  const rows=visible();
- app.innerHTML=toolbar()+`<main class="${view}">${view==='board'?board(rows)+`<aside>${overview(rows)}${activity(rows)}${quick()}</aside>`:`<div class="scroll">${({list,calendar,day,projects,reports})[view](rows)}</div>`}</main>`;
+ app.innerHTML=toolbar()+`<main>${view==='board'?board(rows)+`<aside>${overview(rows)}${activity(rows)}${quick()}</aside>`:`<div class="scroll">${({list,calendar,day,projects,reports})[view](rows)}</div>`}</main>`;
+ app.querySelector('main').className=view;
  if($('#kanban'))$('#kanban').scrollTo(...offset);if($('.scroll'))$('.scroll').scrollTop=scroll;
  if(!S.create)app.querySelectorAll('[data-do="new"]').forEach(e=>e.remove());
  if(!S.pipeline)app.querySelectorAll('[data-id="board"][data-do="nav"]').forEach(e=>e.remove());
@@ -402,7 +404,12 @@ function closeModal(){
  modal.scrollTop=0
 }
 function reset(){listId='';q='';filters={};page=0;selected.clear()}
-function navigate(k){view=k;selected.clear();page=0;modal.close();render()}
+function navigate(k){
+ const target=taskViews.find(name=>name===k);
+ if(!target)return;
+ view=target==='board'&&!S.pipeline?'list':target;
+ selected.clear();page=0;modal.close();render()
+}
 function group(){return visible().filter(t=>selected.has(t.id)&&t.manage)}
 async function order(t,l,idx){
  const ids=visible().filter(x=>lane(x)===l&&x.id!==t.id).sort((a,b)=>(prefs.order?.[a.id]??a.position)-(prefs.order?.[b.id]??b.position)).map(x=>x.id);
