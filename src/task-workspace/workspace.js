@@ -52,6 +52,7 @@ const labels={
  Personal:['Personal','شخصي'],
  Meeting:['Meeting','اجتماع'],
  Other:['Other','أخرى'],
+ CRM:['CRM','إدارة علاقات العملاء'],
  priority:['Priority','الأولوية'],
  category:['Category','الفئة'],
  status:['Status','الحالة'],
