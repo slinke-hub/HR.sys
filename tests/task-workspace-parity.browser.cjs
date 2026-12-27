@@ -145,6 +145,7 @@ async function run(){
   await page.evaluate(()=>{
     testData.ar=false;
     testData.rows[0].category='General';
+    testData.rows[1].category='CRM';
     testData.rows[0].events=[{event:'COMMENT_EDITED',time:'2026-03-05T13:00:00Z',by:testData.actor}];
     window.toggleLanguage();
   });
@@ -163,6 +164,7 @@ async function run(){
   await click('[data-do=close]');
   await click('[data-do=filters]');
   assert.equal(await page.$eval(host+'select[name=category] option[value=General]',el=>el.text),'عام');
+  assert.equal(await page.$eval(host+'select[name=category] option[value=CRM]',el=>el.text),'إدارة علاقات العملاء');
   await click('[data-do=close]');
   for(const [view,label] of [['list','قائمة'],['calendar','اليوم'],['day','يومي'],['reports','التقارير']]){
     await page.select(picker,view);
@@ -179,6 +181,7 @@ async function run(){
   await click('[data-do=lang]');
   await page.waitForSelector(host+'[lang=en] .lane');
   assert.deepEqual(await boardLabels(),english);
+  assert.equal(await page.$$eval(host+'article.card small.badge',badges=>badges.some(b=>b.textContent==='CRM')),true);
   assert.equal(await page.evaluate(()=>document.documentElement.lang),'en');
   assert.equal(await page.evaluate(()=>testData.unsubscribed),2,'switching back disposes the Arabic workspace');
   console.log('PASS app language overrides stale workspace preferences, preserves custom names and switches back from settings');
