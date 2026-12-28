@@ -422,3 +422,56 @@ dialog #toast:not(:empty){position:sticky;inset:auto;bottom:0;transform:none}
  .report-kpi{padding:.8rem}
  .report-kpi:last-child{grid-column:1/-1;display:flex;justify-content:space-between;flex-wrap:wrap}
 }
+
+/* Keep counts, dates and names readable in narrow lanes. */
+.card footer,.card .avatars{flex-wrap:wrap;row-gap:5px}
+.card footer{gap:5px;font-size:.88em}
+.card footer .badge{white-space:nowrap;margin:0}
+.task-count{display:inline-flex;align-items:center;gap:3px;white-space:nowrap}
+.task-count svg{width:1.1em;height:1.1em}
+.card-people{font-size:.94em}
+.card .badge.red{color:#ffa4ac}
+.light .card .badge.red{color:#98132a}
+.light .card .badge:not(.red){color:#005d66}
+.light .card .badge.green{color:#105c39}
+.light .lane b{color:#00555e}
+.light .high{color:#805400}
+.stats button b{flex:none;white-space:nowrap}
+.stats button[data-id=late] b,.actions .danger,.task-tools .danger{color:#ff949d}
+.light .stats button[data-id=late] b,.light .actions .danger,.light .task-tools .danger{color:var(--red)}
+.quick i{flex:none}
+.lane h2{min-width:0;overflow-wrap:anywhere}
+.column .card,.column .dash{scroll-margin-block-start:4rem}
+.card:focus-visible,#kanban:focus-visible,.lane h2:focus-visible,.column button:focus-visible,
+.calendar-task:focus-visible,.table :is(button,input,select):focus-visible{outline:3px solid var(--aqua);outline-offset:-3px}
+.primary:focus-visible,.tools .primary:focus-visible{outline:3px solid #063044;outline-offset:-5px}
+.search:focus-within{box-shadow:inset 0 0 0 2px var(--aqua)}
+.search input:focus-visible{outline:none}
+dialog #change{align-items:end}
+dialog #change label{flex:1 1 145px;margin:0}
+dialog #change select{width:100%}
+dialog #change .task-position{display:flex;align-items:center;gap:8px;flex:1 1 100%;padding-block:4px}
+dialog #change .task-position[hidden]{display:none}
+.task-position output{flex:1;font-size:.95em;color:var(--sub)}
+dialog #change :is(button,select){min-height:44px}
+dialog #change button.solo{min-width:44px}
+@media(min-width:981px) and (max-width:1240px){
+ .board .lane{padding-inline:10px 5px;gap:6px}
+ .board .lane h2,.board .card h3,.board aside h2{font-size:15px}
+ .board .lane b{font-size:12px;min-width:20px;padding:3px 5px}
+ .board .card{padding:10px}
+ .board .card p,.board .card footer,.board .panel{font-size:13px}
+ .board .panel{padding:12px 10px}
+ .board .panel button{font-size:inherit}
+ .board .stats button b{font-size:1em}
+}
+@media(any-pointer:coarse){
+ .lane button.solo,.tools button.solo{min-width:44px}
+ .lane button,.dash,.quick button,.stats button,.feed button,dialog button,dialog :is(select,input:not([type=checkbox])),.calendar-task{min-height:44px}
+ .picks label,dialog label:has(input[type=checkbox]){min-height:44px}
+}
+@media(forced-colors:active){
+ .card:focus-visible,button:focus-visible,select:focus-visible,input:focus-visible,.search:focus-within{outline:3px solid Highlight;outline-offset:-3px}
+ .quick i,.report-track,.meter{border:1px solid ButtonText}
+ .quick i:before,.report-track i,.meter i{background:ButtonText}
+}
