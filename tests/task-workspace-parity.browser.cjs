@@ -348,7 +348,11 @@ async function run(){
   }
   console.log('PASS Dashboard overrides saved Tasks on embedded and standalone V2');
   // Use the real app shell and bottom navigation, with an offline synthetic board.
-  for(const [width,height,lang] of [[430,932,'en'],[440,956,'ar'],[393,750,'en'],[932,430,'ar'],[956,440,'en']]){
+  const phones=[[430,932,'en'],[440,956,'ar'],[393,750,'en'],[932,430,'ar'],[956,440,'en']];
+  const android=[[320,640,'ar'],[360,740,'en'],[384,824,'ar'],[412,915,'en'],
+    [640,320,'ar'],[740,360,'en'],[800,360,'ar'],[915,412,'en']];
+  for(const [width,height,lang,isAndroid] of [...phones,...android.map(size=>[...size,true])]){
+    if(isAndroid)await page.setUserAgent('Mozilla/5.0 (Linux; Android 14; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36');
     const portrait=width<height;
     await page.setViewport({width,height,isMobile:true,hasTouch:true,isLandscape:!portrait});
     await page.goto(origin+'/?view=tasks');
@@ -373,7 +377,25 @@ async function run(){
         rows:new Set([...el.querySelectorAll('.tools button,.tools label')].filter(b=>b.offsetWidth).map(b=>Math.round(b.getBoundingClientRect().top))).size
       };
     });
-    assert.deepEqual(layout,{contained:true,fits:true,lanes:portrait?1:3,search:'16px',rows:portrait?2:1},width+' '+lang+' '+JSON.stringify(layout));
+    assert.deepEqual(layout,{contained:true,fits:true,lanes:portrait?1:width<=780?2:3,search:'16px',rows:portrait?2:1},width+' '+lang+' '+JSON.stringify(layout));
+    const visibleTitle=()=>page.$eval(host+'.column .card h3',el=>{
+      const title=el.getBoundingClientRect(),column=el.closest('.column').getBoundingClientRect();
+      return title.bottom<=column.bottom&&title.top>=column.top&&title.left>=column.left-1&&title.right<=column.right+1;
+    });
+    assert.ok(await visibleTitle(),width+' first task title must be fully visible');
+    if(width===360){
+      assert.equal(await page.evaluate(()=>document.documentElement.dataset.platform),'android');
+      // Simulate the reduced height from Chrome's interactive-widget=resizes-content.
+      const full=page.viewport();
+      await page.focus(host+'#search');
+      await page.setViewport({...full,height:326});
+      await page.type(host+'#search','test');
+      assert.ok(await visibleTitle(),'search results fit above the keyboard');
+      await page.setViewport(full);
+      await page.tap(host+'[data-do=new]');
+      assert.ok(await page.$eval(host+'dialog[open] #editor',fits));
+      await click('[data-do=close]');
+    }
     if(portrait){
       await page.$eval(host+'.column',el=>el.scrollTop=120);
       for(const [from,action,to] of [[1,'nextLane',2],[2,'previousLane',1]]){
@@ -389,6 +411,11 @@ async function run(){
       await page.select(picker,view);
       assert.ok(await page.$eval(host+'.scroll',fits),width+' '+view);
       if(view==='list'){
+        if(width===360){
+          await page.tap(host+'[data-change=all]');
+          assert.ok(await page.$eval(host+'[data-do=assignMany]',b=>!b.disabled&&b.offsetWidth>0));
+          assert.ok(await page.$eval(host+'.scroll',fits));
+        }
         await page.select(host+'.phone-sort select','priority');
         assert.ok(await page.$eval(host+'.table',fits));
         assert.ok(await page.$eval(host+'.phone-sort select',s=>s.value==='priority'&&s.offsetWidth>0));
