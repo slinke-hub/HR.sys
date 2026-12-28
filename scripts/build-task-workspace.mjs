@@ -28,13 +28,30 @@ export function mount(host,bridge){
  style.textContent=${JSON.stringify(css)};
  root.innerHTML='<div class="workspace-body"><div id="app" aria-live="polite"></div><dialog id="popup"></dialog><div id="toast" role="status" hidden></div>';
  root.prepend(style);
- const size=()=>host.style.setProperty('--workspace-height',Math.max(430,window.innerHeight-Math.max(0,host.getBoundingClientRect().top)-(window.innerWidth<=780?92:24))+'px');
+ const panel=host.closest('#viewContainer'),nav=document.querySelector('.sidebar');
+ const phone=matchMedia('(max-width:780px), (max-width:1000px) and (max-height:540px)');
+ const size=()=>{
+   const top=Math.max(0,host.getBoundingClientRect().top+(panel?.scrollTop||0));
+   let height=Math.max(430,window.innerHeight-top-24);
+   if(phone.matches){
+     const viewport=window.visualViewport;
+     const bottom=viewport?.scale===1?viewport.height:window.innerHeight;
+     const bar=nav?.getBoundingClientRect();
+     const docked=bar?.width>window.innerWidth*.8&&bar.top>top&&getComputedStyle(nav).position==='fixed';
+     height=Math.max(160,Math.min(bottom,panel?.getBoundingClientRect().bottom??bottom,docked?bar.top:bottom)-top-8);
+   }
+   host.style.setProperty('--workspace-height',height+'px');
+ };
+ const observer=new ResizeObserver(size);
+ if(panel)observer.observe(panel);
+ if(nav)observer.observe(nav);
  size();
  window.addEventListener('resize',size);
+ window.visualViewport?.addEventListener('resize',size);
  const guard=new MutationObserver(()=>host.setAttribute('aria-busy',String(!!root.querySelector('dialog[open],[aria-busy=true]'))));
  guard.observe(root,{attributes:true,subtree:true,attributeFilter:['open','aria-busy']});
  const board=mountTaskWorkspace(root,bridge);
- return {...board,destroy(){guard.disconnect();window.removeEventListener('resize',size);board.destroy()}};
+ return {...board,destroy(){guard.disconnect();observer.disconnect();window.removeEventListener('resize',size);window.visualViewport?.removeEventListener('resize',size);board.destroy()}};
 }`;
  await writeFile(resolve(target,'embedded.mjs'),embedded);
  const digest=createHash('sha256').update(embedded).digest('hex').slice(0,16);

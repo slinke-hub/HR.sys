@@ -347,6 +347,62 @@ async function run(){
     assert.equal(page.url(),origin+'/?view=dashboard');
   }
   console.log('PASS Dashboard overrides saved Tasks on embedded and standalone V2');
+  // Use the real app shell and bottom navigation, with an offline synthetic board.
+  for(const [width,height,lang] of [[430,932,'en'],[440,956,'ar'],[393,750,'en'],[932,430,'ar'],[956,440,'en']]){
+    const portrait=width<height;
+    await page.setViewport({width,height,isMobile:true,hasTouch:true,isLandscape:!portrait});
+    await page.goto(origin+'/?view=tasks');
+    await page.evaluate(language=>{
+      document.body.classList.remove('login-screen');
+      document.querySelector('.topbar').style.display='flex';
+      document.documentElement.lang=currentLang=window.currentLang=language;
+      document.documentElement.dir=language==='ar'?'rtl':'ltr';
+      for(let i=0;i<9;i++)testData.rows.push({...testData.rows[0],id:crypto.randomUUID()});
+      return window.testStart();
+    },lang);
+    const fits=el=>el.scrollWidth<=el.clientWidth+1;
+    const layout=await page.$eval(host+'#app',el=>{
+      const nav=document.querySelector('.sidebar').getBoundingClientRect();
+      const view=document.querySelector('#viewContainer');
+      const board=el.querySelector('#kanban'),lane=board.querySelector('.column');
+      return {
+        contained:el.getBoundingClientRect().bottom<=(nav.height?nav.top:innerHeight)&&view.scrollHeight<=view.clientHeight+1,
+        fits:el.scrollWidth<=el.clientWidth+1&&document.body.scrollWidth<=innerWidth,
+        lanes:Math.round(board.clientWidth/lane.clientWidth),
+        search:getComputedStyle(el.querySelector('#search')).fontSize,
+        rows:new Set([...el.querySelectorAll('.tools button,.tools label')].filter(b=>b.offsetWidth).map(b=>Math.round(b.getBoundingClientRect().top))).size
+      };
+    });
+    assert.deepEqual(layout,{contained:true,fits:true,lanes:portrait?1:3,search:'16px',rows:portrait?2:1},width+' '+lang+' '+JSON.stringify(layout));
+    if(portrait){
+      await page.$eval(host+'.column',el=>el.scrollTop=120);
+      for(const [from,action,to] of [[1,'nextLane',2],[2,'previousLane',1]]){
+        await page.tap(host+'.column:nth-child('+from+') [data-do='+action+']');
+        await page.waitForFunction(n=>{
+          const board=document.querySelector('#hrTaskWorkspace').shadowRoot.querySelector('#kanban');
+          return Math.abs(board.children[n-1].getBoundingClientRect().left-board.getBoundingClientRect().left)<1;
+        },{timeout:3000},to);
+      }
+      assert.ok(await page.$eval(host+'.column',el=>el.scrollTop>0));
+    }
+    for(const view of ['list','calendar','day','projects','reports']){
+      await page.select(picker,view);
+      assert.ok(await page.$eval(host+'.scroll',fits),width+' '+view);
+      if(view==='list'){
+        await page.select(host+'.phone-sort select','priority');
+        assert.ok(await page.$eval(host+'.table',fits));
+        assert.ok(await page.$eval(host+'.phone-sort select',s=>s.value==='priority'&&s.offsetWidth>0));
+      }
+      if(view==='calendar'){
+        assert.ok(await page.$eval(host+'.cal',fits));
+        await page.tap(host+'.calendar-task');
+        assert.ok(await page.$eval(host+'dialog[open]',fits));
+        await click('[data-do=close]');
+      }
+    }
+    assert.equal(await page.evaluate(()=>testData.writes.length),0);
+  }
+  console.log('PASS phone portrait and landscape, RTL/LTR column paging, lists, calendars and task details');
   assert.equal(errors.length,0,errors.join('\n').slice(0,740));
  }catch(e){console.error(errors.slice(-6));throw e}
  }finally{await browser.close()}

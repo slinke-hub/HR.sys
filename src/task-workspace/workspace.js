@@ -215,9 +215,14 @@ function columns(){
 }
 const lane=t=>columns().find(c=>c.id===prefs.lanes?.[t.id]&&c.status===t.status)?.id||t.status;
 function board(rows){
- return `<div id="kanban">${columns().map(c=>{
+ const lanes=columns();
+ return `<div id="kanban">${lanes.map((c,i)=>{
  const list=rows.filter(t=>lane(t)===c.id).sort((a,b)=>(prefs.order?.[a.id]??a.position)-(prefs.order?.[b.id]??b.position));
- return `<section class="column" data-lane="${esc(c.id)}"><div class="lane"><h2>${esc(columnLabel(c))}</h2><b>${list.length}</b>${btn('column',tr('Column options','خيارات العمود'),'ellipsis','solo plain',c.id)}</div>
+ return `<section class="column" data-lane="${esc(c.id)}"><div class="lane"><h2>${esc(columnLabel(c))}</h2><b>${list.length}</b>
+ <span class="lane-steps">
+ ${btn('previousLane',tr('Previous column','العمود السابق'),ar?'chevron-right':'chevron-left','solo','',i?'':'disabled')}
+ ${btn('nextLane',tr('Next column','العمود التالي'),ar?'chevron-left':'chevron-right','solo','',i+1<lanes.length?'':'disabled')}
+ </span>${btn('column',tr('Column options','خيارات العمود'),'ellipsis','solo plain',c.id)}</div>
  <div class="stack">${list.map(card).join('')}</div>${statuses.includes(c.status)?btn('new',tr('Add Task','إضافة مهمة'),'plus','dash',c.id):''}</section>`
  }).join('')}</div>`
 }
@@ -246,11 +251,13 @@ function quick(all=false){return `<div class="panel quick"><h2>${tr('Quick Filte
 function render(){
  if(!S.pipeline&&view==='board')view='list';
  let old=$('#kanban'),offset=[old?.scrollLeft||0,old?.scrollTop||0],scroll=$('.scroll')?.scrollTop||0;
+ const laneScroll=new Map($$('.column').map(c=>[c.dataset.lane,c.scrollTop]));
  locale.dir=ar?'rtl':'ltr';locale.lang=ar?'ar':'en';surface.classList.toggle('light',light);
  const rows=visible();
  app.innerHTML=toolbar()+`<main>${view==='board'?board(rows)+`<aside>${overview(rows)}${activity(rows)}${quick()}</aside>`:`<div class="scroll">${({list,calendar,day,projects,reports})[view](rows)}</div>`}</main>`;
  app.querySelector('main').className=view;
  if($('#kanban'))$('#kanban').scrollTo(...offset);if($('.scroll'))$('.scroll').scrollTop=scroll;
+ for(const c of $$('.column'))if(laneScroll.get(c.dataset.lane))c.scrollTop=laneScroll.get(c.dataset.lane);
  if(!S.create)app.querySelectorAll('[data-do="new"]').forEach(e=>e.remove());
  if(!S.pipeline)app.querySelectorAll('[data-id="board"][data-do="nav"]').forEach(e=>e.remove());
  if(!S.complete)app.querySelectorAll('[data-lane="completed"] [data-do="new"]').forEach(e=>e.remove());
@@ -264,12 +271,16 @@ const empty=()=>`<div class="panel">${tr('No matching tasks','لا توجد مه
 const fields=['title','category','priority','status','people','related','start_date','due_date','progress'];
 function list(rows){
  const shown=fields.filter(k=>!prefs.hidden?.includes(k));
+ if(!shown.includes(sort)){sort='title';asc=1}
  const ordered=rows.slice().sort((a,b)=>String(a[sort]??'').localeCompare(String(b[sort]??'')) * asc);
  page=Math.max(0,Math.min(page,Math.ceil(rows.length/12)-1));
  const current=ordered.slice(page*12,page*12+12);
  const cell=(t,k)=>({title:`<button data-do="details" data-id="${t.id}" class="plain">${esc(t.title)}</button><small>${t.id.slice(0,8)}</small>`,people:avatars(t),related:t.related?esc(name(t.related)):'—',progress:t.native_task&&t.operate&&!done(t)&&!t.checklist?.length?input('progress',t.progress??'','number',`aria-label="${L(k)}" min="0" max="100" data-change="progress" data-id="${t.id}"`):percent(t)!=null?percent(t)+'%':'—',status:t.operate&&statuses.includes(t.status)?select('status',statuses,t.status,`aria-label="${L(k)}" data-change="status" data-id="${t.id}"`):esc(L(t.status))})[k]??esc(L(t[k])||'—');
- return `<div class="bar"><h2>${L('list')} · ${rows.length}</h2>${btn('columns',tr('Columns','الأعمدة'),'columns-3')}${btn('assignMany',tr('Assign selected','إسناد المحدد')+' ('+selected.size+')','users','','',selected.size?'':'disabled')}${btn('moveMany',tr('Move','نقل'),'move-right','','',selected.size?'':'disabled')}<span class="grow"></span>${btn('prev',tr('Previous','السابق'),'chevron-left','solo','',page?'':'disabled')} ${page+1} / ${Math.max(1,Math.ceil(rows.length/12))} ${btn('next',tr('Next','التالي'),'chevron-right','solo','',(page+1)*12>=rows.length?'disabled':'')}</div>
- ${rows.length?`<div class="table"><table><thead><tr><th><input aria-label="${tr('Select page','تحديد الصفحة')}" type="checkbox" data-change="all" ${current.every(t=>selected.has(t.id)||!t.manage)?'checked':''}></th>${shown.map(k=>`<th>${btn('sort',L(k),sort===k?(asc?'arrow-up':'arrow-down'):'','plain',k)}</th>`).join('')}<th></th></tr></thead><tbody>${current.map(t=>`<tr><td><input aria-label="${esc(t.title)}" type="checkbox" data-change="pick" data-id="${t.id}" ${selected.has(t.id)?'checked':''} ${t.manage?'':'disabled'}></td>${shown.map(k=>`<td>${cell(t,k)}</td>`).join('')}<td>${btn('details',tr('Actions','خيارات'),'ellipsis','solo',t.id)}</td></tr>`).join('')}</tbody></table></div>`:empty()}`
+ return `<div class="bar"><h2>${L('list')} · ${rows.length}</h2>${btn('columns',tr('Columns','الأعمدة'),'columns-3')}${btn('assignMany',tr('Assign selected','إسناد المحدد')+' ('+selected.size+')','users','','',selected.size?'':'disabled')}${btn('moveMany',tr('Move','نقل'),'move-right','','',selected.size?'':'disabled')}<span class="grow"></span><span class="pager">${btn('prev',tr('Previous','السابق'),'chevron-left','solo','',page?'':'disabled')} ${page+1} / ${Math.max(1,Math.ceil(rows.length/12))} ${btn('next',tr('Next','التالي'),'chevron-right','solo','',(page+1)*12>=rows.length?'disabled':'')}</span></div>
+ ${rows.length?`<div class="table"><table><thead><tr><th><input aria-label="${tr('Select page','تحديد الصفحة')}" type="checkbox" data-change="all" ${current.every(t=>selected.has(t.id)||!t.manage)?'checked':''}><span class="phone-sort">
+ <select data-change="sort" aria-label="${tr('Sort by','ترتيب حسب')}">${shown.map(k=>opt(k,L(k),sort)).join('')}</select>
+ ${btn('sort',asc===1?tr('Sort descending','ترتيب تنازلي'):tr('Sort ascending','ترتيب تصاعدي'),asc===1?'arrow-up':'arrow-down','solo',sort)}
+ </span></th>${shown.map(k=>`<th>${btn('sort',L(k),sort===k?(asc?'arrow-up':'arrow-down'):'','plain',k)}</th>`).join('')}<th></th></tr></thead><tbody>${current.map(t=>`<tr><td><input aria-label="${esc(t.title)}" type="checkbox" data-change="pick" data-id="${t.id}" ${selected.has(t.id)?'checked':''} ${t.manage?'':'disabled'}></td>${shown.map(k=>`<td data-field="${k}" data-label="${esc(L(k))}">${cell(t,k)}</td>`).join('')}<td>${btn('details',tr('Actions','خيارات'),'ellipsis','solo',t.id)}</td></tr>`).join('')}</tbody></table></div>`:empty()}`
 }
 function calendar(rows){
  let first=period==='month'?date.slice(0,8)+'01':date,begin=period==='dayCal'?date:add(first,-dayOf(first));
@@ -511,6 +522,13 @@ function settings(){
 }
 async function click(el){
  const act=el.dataset.do,id=el.dataset.id,t=task(id);
+ if(act==='previousLane'||act==='nextLane'){
+   const lane=el.closest('.column');
+   const target=act==='nextLane'?lane.nextElementSibling:lane.previousElementSibling;
+   if(target)$('#kanban').scrollBy({left:target.getBoundingClientRect().left-lane.getBoundingClientRect().left,
+     behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'});
+   return;
+ }
  if(act==='shared')return sharedAction(el.dataset.action,id);
  if(act==='listScope'){reset();listId=id;project='';return navigate('list')}
  if(act==='retry')return boot();
@@ -636,6 +654,7 @@ async function submitForm(form){
 async function change(el){
  const {change:k,id,n}=el.dataset,t=task(id);
  if(k==='view')return navigate(el.value);
+ if(k==='sort'){sort=el.value;page=0;return render()}
  if(k==='board'){reset();project=el.value;return navigate(view==='projects'?'board':view)}
  if(k==='pick'||k==='all'){for(const x of k==='pick'?[el]:$$('[data-change="pick"]:not(:disabled)'))el.checked?selected.add(x.dataset.id):selected.delete(x.dataset.id);return render()}
  if(k==='progress')return mutate({op:'progress',targets:targets([t]),progress:+el.value});
