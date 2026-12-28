@@ -73,13 +73,27 @@ for (const state of ['critical', 'needs_attention', 'on_track']) {
 assert.match(app, /applySemanticStatusIcons\(viewContainer\)/, 'Rendered views must receive status icon enhancement before Lucide rendering');
 assert.match(app, /class="template-card-icon"/, 'Template cards must use semantic themed surfaces instead of decorative gradients');
 assert.doesNotMatch(app, /gradient: 'linear-gradient\(135deg, #(?:667eea|f093fb|4facfe|43e97b|fa709a)/i, 'Legacy template color gradients must be removed');
-assert.doesNotMatch(app, /🥇|🥈|🥉/, 'Performance status must use Lucide rather than medal emoji');
-assert.match(app, /data-lucide="trophy"/, 'Target achievers must use the Lucide trophy icon');
+// The Performance center replaced the trophy leaderboard with labelled progress.
+const performance = read('js/performance.js');
+assert.doesNotMatch(app + performance, /🥇|🥈|🥉/, 'Performance status must not depend on medal emoji');
+assert.match(app, /await performanceCenter\.render\(viewId\)/);
+const statsSource = performance.slice(performance.indexOf('function stats(s)'), performance.indexOf('function workspace(s)'));
+const stats = require('node:vm').runInNewContext(statsSource + '\nstats', {
+  subset: () => ['COMPLETED', 'ACTIVE', 'OVERDUE'], status: value => value, L: en => en,
+});
+const goals = stats({ tabs: ['goals'], tab: 'goals', missing: [] });
+assert.match(goals, /Goals achieved[\s\S]*1 \/ 3[\s\S]*<progress max="3" value="1"><\/progress>[\s\S]*Overdue · 1/);
+assert.match(performance, /<progress aria-label="\$\{L\('KPI progress','تقدم المؤشر'\)\}/);
 assert.match(app, /announcement-icon-success/, 'Announcement icon must use a semantic success class');
 assert.match(app, /dashboard-alert-warning/, 'Dashboard warning card must use a semantic warning class');
 assert.match(app, /task-category-chip/, 'Task category chip must use the semantic brand surface');
 assert.match(app, /request-row-highlight/, 'Request deep-link highlight must use a removable semantic class');
-assert.match(app, /circle-check[\s\S]{0,120}circle-x/, 'Approval outcomes must use Lucide status icons');
+// Approval history now pairs each decision label with its semantic badge and workflow step.
+assert.match(app, /status-badge \$\{decision === 'APPROVED' \? 'success' : decision === 'REJECTED' \? 'danger' : 'warning'\}">\$\{escapeHTML\(decision\)\}/);
+assert.match(app, /step\.status === 'APPROVED' \? 'completed' : \(step\.status === 'REJECTED' \? 'rejected'/);
+for (const [state, token] of [['completed', 'success'], ['rejected', 'danger']]) {
+  assert.match(migration, new RegExp('\\.request-workflow-step\\.' + state + '\\s*\\{[^}]*color: var\\(--' + token + '\\)'));
+}
 assert.match(migration, /\.workflow-progress[\s\S]*?--bg-surface[\s\S]*?--border-default/, 'Request workflow surfaces must use shared semantic tokens');
 assert.match(migration, /\.task-dependency-item\.is-blocking[\s\S]*?--warning-soft/, 'Dependency-blocked task state must remain semantically warning-colored');
 assert.match(components, /--pipeline-purple:\s*var\(--brand-primary\)/, 'Task pipeline states must use semantic status/brand tokens rather than a separate purple identity');
