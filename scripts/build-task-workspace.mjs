@@ -1,4 +1,4 @@
-import { cp,readFile,writeFile } from 'node:fs/promises';
+import { appendFile,cp,readFile,writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { createHash } from 'node:crypto';
 
@@ -6,6 +6,9 @@ import { createHash } from 'node:crypto';
 export async function buildTaskWorkspace(root) {
  const target=resolve(root,'tm2');
  await cp(resolve(import.meta.dirname,'../src/task-workspace'),target,{recursive:true});
+ const checklistCss='\n'+await readFile(resolve(target,'checklist.css'),'utf8');
+ await appendFile(resolve(target,'workspace.css'),checklistCss);
+ await appendFile(resolve(root,'css/components.css'),checklistCss);
  const app=resolve(root,'js/app.js');
  const v1=await readFile(app,'utf8');
  const anchor='<div class="task-v2-toolbar-right">';
@@ -85,8 +88,15 @@ export function mount(host,bridge){
     const editSession=taskWorkspaceHost.editSession();`);
  patch('    let titleI18n = task.title_i18n || {};','    if (editSession && editSession !== taskWorkspaceHost.editSession()) return;\n    let titleI18n = {...task.title_i18n};');
  after('    updates.title_i18n = titleI18n;','    if (!taskWorkspaceHost.limitPatch(task,updates,replacementAttachmentIds.length)) return;');
- after('    const { error } = await db.updateTask(id, updates);',`
+ patch('    const { error } = await db.updateTask(id, updates);',`
+    const { error } = editSession?.touched.has('checklist')
+        ? await taskWorkspaceHost.saveChecklist(editSession,updates)
+        : await db.updateTask(id, updates);
     if (editSession && editSession !== taskWorkspaceHost.editSession()) return;
+    if (editSession && error?.code==='PT409') {
+        showToast(taskDetailText('Task changed. Reopen it before saving.','تغيرت المهمة. افتحها مجددًا قبل الحفظ.'),'warning');
+        return;
+    }
     if (!error && editSession) {
         if (replacementAttachmentIds.length) {
             const archive = await db.archiveTaskAttachments(id, replacementAttachmentIds);
@@ -94,7 +104,7 @@ export function mount(host,bridge){
         }
         document.getElementById('editTaskModal').classList.remove('active');
         showToast(t('toast_task_updated_successfully'), "success");
-        db.triggerWebhooks('task_updated', {task_id:id,updates}).catch(()=>{});
+        if(Object.keys(updates).length) db.triggerWebhooks('task_updated', {task_id:id,updates}).catch(()=>{});
         await taskWorkspaceHost.refresh();
         return;
     }`);

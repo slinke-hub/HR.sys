@@ -562,6 +562,59 @@ function filtersUI(){
 function picker(){
  return `<fieldset><legend>${L('people')}</legend>${input('find','','search',`aria-label="${tr('Search employees','بحث عن موظف')}" placeholder="${tr('Search employees','بحث عن موظف')}"`)}<div class="picks">${S.people.map(p=>`<label>${input('assignee',p.id,'checkbox')} ${face(p.id)} ${esc(name(p.id))}</label>`).join('')}</div></fieldset>`
 }
+// Both edit dialogs keep their own unsaved copy until the task is saved.
+function checklistEditor(items,changed){
+ const box=document.createElement('section');
+ box.className='tm-checklist';
+ box.setAttribute('aria-label',tr('Checklist','قائمة التحقق'));
+ box.innerHTML=`<div class="tm-rows"></div><div class="tm-controls">
+ <button type="button" class="btn btn-secondary tm-add">＋ ${tr('Add item','إضافة بند')}</button>
+ <span role="status"></span></div>`;
+ const rows=box.querySelector('.tm-rows'),add=box.querySelector('.tm-add'),count=box.querySelector('[role=status]');
+ const read=()=>Array.from(rows.children,row=>({
+  text:row.querySelector('[type=text]').value.trim(),done:row.querySelector('[type=checkbox]').checked
+ }));
+ function update(){
+  const list=read();
+  add.disabled=list.length>=30;
+  count.textContent=(list.length?list.filter(x=>x.done).length+' / '+list.length+' '+tr('completed','مكتمل'):'')+
+   (add.disabled?tr(' · Limit reached',' · تم بلوغ الحد الأقصى'):'');
+  for(const [i,row] of Array.from(rows.children).entries()){
+   const labels=[tr('Mark complete','تحديد كمنجز'),tr('Checklist item','بند القائمة'),tr('Remove item','إزالة البند')];
+   row.querySelectorAll('input,button').forEach((el,j)=>el.setAttribute('aria-label',labels[j]+' '+(i+1)));
+  }
+ }
+ function insert(item,after){
+  const row=document.createElement('div');
+  row.className='tm-row';
+  row.innerHTML=`<label><input type="checkbox"></label>
+   <input type="text" dir="auto" class="form-control" maxlength="700" required placeholder="${tr('Checklist item','بند القائمة')}">
+   <button type="button" class="btn btn-secondary tm-remove" title="${tr('Remove item','إزالة البند')}">×</button>`;
+  const [check,text]=row.querySelectorAll('input');
+  check.checked=item?.done===true;
+  text.value=item?.text??'';
+  const validate=()=>text.setCustomValidity(text.value.trim()?'':tr('Enter an item or remove this row.','أدخل بندًا أو احذف هذا الصف.'));
+  text.addEventListener('input',validate);
+  validate();
+  text.addEventListener('keydown',e=>{
+   if(e.key!=='Enter'||e.isComposing)return;
+   e.preventDefault();
+   if(text.reportValidity()&&!add.disabled)insert(null,row);
+  });
+  row.querySelector('button').onclick=()=>{
+   const next=row.nextElementSibling||row.previousElementSibling;
+   row.remove();update();changed();
+   (next?.querySelector('[type=text]')||add).focus();
+  };
+  if(after)after.after(row);else rows.append(row);
+  if(!item){update();text.focus()}
+ }
+ for(const item of items)insert(item);
+ update();
+ add.onclick=()=>insert();
+ box.addEventListener('input',e=>{if(e.target.type==='checkbox')update();changed()});
+ return {box,read};
+}
 function editor(t={},parent=null,source='create',col='todo'){
  const edit=!!t.id,category=t.category||'Work';
  popup(edit?tr('Edit task','تعديل المهمة'):parent?tr('New subtask','مهمة فرعية'):tr('Add Task','إضافة مهمة'),`<form id="editor" data-id="${t.id||''}" data-parent="${parent?.id||''}" data-op="${edit?'edit':source}" data-col="${col}">
@@ -577,8 +630,14 @@ function editor(t={},parent=null,source='create',col='todo'){
  ${field(L('progress')+' %',input('progress',t.progress,'number','min="0" max="100"'))}${field(tr('Estimate (minutes)','الوقت المتوقع بالدقائق'),input('estimate',t.estimated_time,'number','min="0" max="525600"'))}
  ${field(L('related'),select('related',[['','—'],...S.people.map(p=>[p.id,name(p.id)])],t.related))}</div>
  <h3>${tr('Checklist','قائمة التحقق')}</h3>
- ${field(tr('One per line, [x] for done','سطر لكل بند و [x] للمنجز'),`<textarea name="checklist" maxlength="700">${esc((t.checklist||[]).map(c=>(c.done?'[x] ':'')+c.text).join('\n'))}</textarea>`)}
+ ${edit?'<div id="editChecklist"></div>':field(tr('One per line, [x] for done','سطر لكل بند و [x] للمنجز'),`<textarea name="checklist" maxlength="700">${esc((t.checklist||[]).map(c=>(c.done?'[x] ':'')+c.text).join('\n'))}</textarea>`)}
  ${edit?'':picker()}<div class="bar">${btn('saveTemplate',tr('Save as template','حفظ كقالب'))}${submit(edit?null:tr('Continue','متابعة'))}</div><div id="templateStatus" role="status"></div></form>`,true)
+ if(edit){
+  const form=$('#editor');
+  const list=checklistEditor(t.checklist||[],()=>{dirty=true;form.querySelector('#templateStatus').textContent=''});
+  form.querySelector('#editChecklist').append(list.box);
+  form.readChecklist=list.read;
+ }
 }
 function scheduleOptions(t){
  const rules=(S.rules||[]).filter(r=>r.source===t.id);
@@ -911,6 +970,7 @@ async function click(el){
  }
  if(act==='saveTemplate'){
   const form=el.form;
+  if(form.readChecklist&&!form.reportValidity())return;
   const {title,description,category,priority,checklist}=payload(form);
   if(!title){form.elements.title.focus();return message(L('title'))}
   const status=form.querySelector('#templateStatus');
@@ -944,7 +1004,7 @@ function payload(form){
  return {op:form.dataset.op,title:data.title.trim(),priority:data.priority,description:data.description,category:data.category,
  status:data.status,project:data.project||parent?.project_id||(t?.parent_task_id?t.project_id:null),parent:parent?.id||null,related:data.related||null,
  progress:data.progress||null,estimate:data.estimate||null,start:data.start||null,due:data.due||null,
- checklist:data.checklist.split('\n').map(x=>x.trim()).filter(Boolean).map(x=>({text:x.replace(/^\[x\]\s*/i,''),done:/^\[x\]/i.test(x)})),targets:t?targets([t]):undefined}
+ checklist:form.readChecklist?form.readChecklist():data.checklist.split('\n').map(x=>x.trim()).filter(Boolean).map(x=>({text:x.replace(/^\[x\]\s*/i,''),done:/^\[x\]/i.test(x)})),targets:t?targets([t]):undefined}
 }
 async function submitForm(form){
  const fd=new FormData(form),data=Object.fromEntries(fd),id=form.dataset.id,t=task(id);
@@ -1048,6 +1108,11 @@ const ready=boot().then(()=>{
 });
 return {
  ready,refresh:requestSync,native:id=>!!task(id)?.native_task,
+ legacyChecklist(id,changed){
+  const t=task(id);
+  if(!t||t.native_task||!Array.isArray(t.checklist)||!bridge?.actions(id).edit)return null;
+  return {...checklistEditor(t.checklist,changed),version:t.updated_at};
+ },
  open(id){
   const t=task(id);
   if(!t||!bridge?.live()||dirty||loading)return false;

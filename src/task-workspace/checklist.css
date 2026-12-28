@@ -1,0 +1,11 @@
+.tm-checklist{min-width:0;margin-block:.5rem 1rem}
+.tm-checklist .tm-row{display:grid;grid-template-columns:40px minmax(0,1fr) 44px;gap:.35rem;align-items:center;margin-block:.45rem}
+.tm-checklist .tm-row label{display:flex;align-items:center;justify-content:center;min-height:44px;margin:0;cursor:pointer}
+.tm-checklist .tm-row input[type=checkbox]{width:19px;height:19px;margin:0;accent-color:var(--aqua,var(--color-primary))}
+.tm-checklist .tm-row input[type=text]{width:100%;min-width:0;min-height:44px;text-align:start;font-size:16px}
+.tm-checklist .tm-row:has(:checked) input:not(:focus)[type=text]{text-decoration:line-through;opacity:.8}
+.tm-checklist .tm-controls{display:flex;align-items:center;justify-content:space-between;gap:.5rem;flex-wrap:wrap}
+.tm-checklist .tm-controls span{font-size:.9rem;color:var(--muted,var(--color-text-secondary))}
+.tm-checklist button.tm-remove,.tm-checklist button.tm-add{min-height:44px;margin:0}
+.tm-checklist button.tm-remove{font-size:1.4rem;width:44px;padding:0}
+.tm-checklist button.tm-remove:hover{color:var(--red,var(--color-danger))}
