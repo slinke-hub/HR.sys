@@ -90,6 +90,14 @@ const taskWorkspaceHost = (() => {
         followerBox.append(options);
         if(directory.size && (task.watchers===null || Array.isArray(task.watchers)))dialog.querySelector('#editTaskDescription')?.after(followerBox);
         const touched = new Set();
+        const checklist=running.legacyChecklist(task.id,()=>touched.add('checklist'));
+        if(checklist){
+            const heading=document.createElement('div');
+            heading.className='edit-task-section-heading';
+            heading.textContent=taskDetailText('Checklist','قائمة التحقق');
+            checklist.box.prepend(heading);
+            dialog.querySelector('#editTaskDescription')?.closest('.description-area')?.after(checklist.box);
+        }
         options.addEventListener('change',()=>touched.add('watchers'));
         const watchers=()=>[...[...original].filter(id=>!directory.has(id)),
             ...Array.from(options.querySelectorAll('input:checked'),box=>box.value)];
@@ -99,7 +107,8 @@ const taskWorkspaceHost = (() => {
             for(const name of fields[field] || []) touched.add(name);
         };
         for(const type of ['input','change']) dialog.addEventListener(type,change,{signal:controller.signal});
-        editing={id:task.id,stamp:task.updated_at,touched,watchers,stop(){
+        editing={id:task.id,stamp:task.updated_at,touched,watchers,checklist,stop(){
+            checklist?.box.remove();
             followerBox.remove();
             if(due)due.disabled=wasDisabled;
             controller.abort();
@@ -120,9 +129,23 @@ const taskWorkspaceHost = (() => {
         if (keep.has('watchers')) patch.watchers=editing.watchers();
         if(hasFiles)for(const name of ['file_links','submission_links','upload_link'])keep.add(name);
         for(const name of Object.keys(patch))if(!keep.has(name))delete patch[name];
-        if(Object.keys(patch).length)return true;
+        if(Object.keys(patch).length||keep.has('checklist'))return true;
         showToast(taskDetailText('No changes to save.','لا توجد تغييرات للحفظ.'),'info');
         return false;
+    }
+    async function saveChecklist(session,patch){
+        if(session!==editing||!allowed()||!actions(session.id).edit||!session.checklist)
+            return {error:{code:'42501'}};
+        const {box,read,version}=session.checklist;
+        if(box.inert)return {error:{code:'busy'}};
+        box.inert=true;
+        try {
+            const result=await window.supabaseClient.rpc('tm2_edit_legacy_task',{
+                p_task_id:session.id,p_version:version,p_checklist:read(),p_patch:patch
+            });
+            if(!result.error&&Object.keys(patch).length)await db.flushTaskNotificationEmails();
+            return result;
+        } finally {box.inert=false}
     }
     function tools() {
         const visible = (window.visibleTaskIds || []).map(id => window.taskCache?.[id]).filter(Boolean);
@@ -234,7 +257,7 @@ const taskWorkspaceHost = (() => {
         })().catch(()=>{}).finally(()=>{if(active===running) pending=null;});
         return pending;
     }
-    return {editSession:()=>editing,startEdit,acceptEdit,limitPatch,selected,allowed,dispose,container,mount,refresh,
+    return {editSession:()=>editing,startEdit,acceptEdit,limitPatch,saveChecklist,selected,allowed,dispose,container,mount,refresh,
         open: id => validId(id) && running?.open(id)
     };
 })();

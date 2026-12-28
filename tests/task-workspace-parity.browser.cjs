@@ -16,6 +16,7 @@ function fixture(){
   comments:['123 · في انتظار الموافقة','123 · Waiting for approval'].map(text=>({text,by:actor,time:'2026-03-03T13:00:00Z'})),
   events:[],files:[{id:file,time:'2026-03-03T13:00:00Z',by:actor,name:'old.pdf',local:false}],native_task:false,operate:true};
  const native={...legacy,id:other,title:'New test task',native_task:true,manage:true,attach:true,task_list_id:null,files:[],checklist:[]};
+ legacy.checklist=[];
  legacy.start_date=legacy.due_date='2026-03-04';
  native.due_date='2026-03-04';
  const rows=[legacy,native];
@@ -25,9 +26,21 @@ function fixture(){
  window.HR_RUNTIME_CONFIG={mode:'staging',valid:true,projectRef:'test-project',supabaseUrl:base};
  window.hrRuntimeMode='staging';
  window.supabaseClient={supabaseUrl:base,auth:{onAuthStateChange:()=>({data:{subscription:{unsubscribe:()=>window.testData.unsubscribed++}}})},
-  rpc:async(name,{b})=>{
+  rpc:async(name,args)=>{
+   if(name==='tm2_edit_legacy_task'){
+    testData.legacyEdit=structuredClone(args);
+    if(testData.stale)return {error:{code:'PT409'}};
+    legacy.checklist=args.p_checklist;
+    return {data:true};
+   }
+   const {b}=args;
    if(name!=='tm2_web')throw Error('Unexpected RPC');
    if(b.op==='me')return {data:{id:me.id,staging:true}};
+   if(b.op==='edit'&&testData.editFixture){
+    testData.nativeEdit=structuredClone(b);
+    native.checklist=b.checklist;
+    return {data:{id:native.id}};
+   }
    if(b.op!=='read')throw Error('Unexpected workspace write');
    return {data:structuredClone({me:me.id,people:[{id:me.id,name:me.full_name},...(testData.extraPeople||[])],create:true,complete:true,pipeline:true,today:'2026-03-04',scheduling:true,
      tasks:rows.filter(t=>t.can_open_task),prefs:{ar:window.testData.ar??true,columns:[
@@ -215,6 +228,55 @@ async function run(){
   assert.equal(await page.$eval(host+'#heading',el=>el.textContent),'Notifications');
   await click('[data-do=close]');
   console.log('PASS one app header, six task views, task tools and notifications');
+  await page.evaluate(()=>{testData.editFixture=true});
+  const newCard='article.card[data-id^="44444444"]';
+  await click(newCard);
+  await click('[data-do=edit]');
+  const items=host+'#editor .tm-row';
+  await click('#editor .tm-add');
+  await page.keyboard.type('Inspect');
+  await page.keyboard.press('Enter');
+  await page.keyboard.sendCharacter('استلام');
+  await click('#editor .tm-row input[type=checkbox]');
+  await click('#editor .tm-add');
+  assert.equal(await page.$eval(host+'#editor',f=>f.checkValidity()),false);
+  await click('#editor .tm-row:last-child .tm-remove');
+  assert.equal(await page.$$eval(items,rows=>rows.length),2);
+  await click('#editor [type=submit]');
+  await page.waitForFunction(()=>testData.nativeEdit);
+  const nativeEdit=await page.evaluate(()=>testData.nativeEdit);
+  assert.deepEqual(nativeEdit.checklist,[{text:'Inspect',done:true},{text:'استلام',done:false}]);
+  assert.equal(nativeEdit.targets[0].version,'2026-03-03T12:00:00Z');
+  assert.ok(!('people' in nativeEdit));
+  await page.waitForSelector(host+'dialog[open]',{hidden:true});
+  await click(newCard);
+  await click('[data-do=edit]');
+  assert.equal(await page.$eval(items+' input[type=checkbox]',e=>e.checked),true);
+  await click('#editor .tm-remove');
+  await click('[data-do=close]');
+  await click('[data-do=discard]');
+  assert.equal(await page.evaluate(()=>testData.rows[1].checklist.length),2);
+  await page.evaluate(()=>{testData.editFixture=false;testData.rows[1].checklist=[]});
+  await click('article.card');
+  await click('[data-action=edit]');
+  await page.waitForSelector('#editTaskModal.active .tm-add');
+  await page.click('#editTaskModal .tm-add');
+  await page.keyboard.type('Check <label>');
+  await page.evaluate(()=>{testData.stale=true;return window.handleEditTaskSubmit({preventDefault(){}})});
+  assert.ok(await page.$('#editTaskModal.active'));
+  assert.equal(await page.evaluate(()=>testData.rows[0].checklist.length),0);
+  await page.evaluate(()=>{testData.stale=false;return window.handleEditTaskSubmit({preventDefault(){}})});
+  const legacyEdit=await page.evaluate(()=>testData.legacyEdit);
+  assert.deepEqual(legacyEdit.p_checklist,[{text:'Check <label>',done:false}]);
+  assert.deepEqual(legacyEdit.p_patch,{});
+  assert.equal(legacyEdit.p_version,'2026-03-03T12:00:00Z');
+  assert.equal(await page.evaluate(()=>testData.writes.length),0);
+  await page.waitForFunction(()=>document.querySelector('#hrTaskWorkspace').shadowRoot.querySelector('article.card').textContent.includes('0/1'));
+  await click('article.card');
+  assert.equal(await page.$eval(host+'[data-change=check]',e=>e.parentElement.textContent),'Check <label>');
+  await click('[data-do=close]');
+  await page.evaluate(()=>{testData.rows[0].checklist=[]});
+  console.log('PASS edit checklists, entered items, completion, cancel and stale legacy save');
   await click('[data-do=new]');
   assert.equal(await page.$$eval(host+'#editor h3',headings=>headings.length),3);
   await click('[data-do=close]');
