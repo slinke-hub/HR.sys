@@ -752,7 +752,21 @@ async function run(){
     await waitFor('#change');
     assert.match(await page.$eval(host+'#change output',e=>e.textContent),/2 (of|من) 9/);
     await press('Escape');
+    // A sticky success toast used to intercept Continue for four seconds.
+    await click('.tools [data-do=new]');
+    await waitFor('#editor');
+    await page.type(host+'#editor [name=title]','Template test');
+    await click('#editor [name=assignee]');
+    await page.click(host+'#editor [data-do=saveTemplate]');
+    await waitFor('#templateStatus:not(:empty)');
+    assert.match(await page.$eval(host+'#templateStatus',el=>el.textContent),lang==='ar'?/دون إسناد/:/without assignments/);
+    assert.equal(await page.evaluate(()=>Object.hasOwn(testData.writes.at(-1).prefs.template,'people')),false);
+    const next=host+'#editor [type=submit]';
+    if(width<1000)await page.tap(next);
+    else await page.click(next);
+    await waitFor('[data-do=confirm]');
   }
+  console.log('PASS template confirmation leaves Continue usable by mouse and touch in English and Arabic');
   console.log('PASS focused card and dialog return, LTR/RTL keys, touch reorder, read-only and completion restrictions');
   assert.equal(errors.length,0,errors.join('\n').slice(0,740));
  }catch(e){console.error(errors.slice(-6));throw e}
