@@ -29,7 +29,7 @@ function fixture(){
    if(name!=='tm2_web')throw Error('Unexpected RPC');
    if(b.op==='me')return {data:{id:me.id,staging:true}};
    if(b.op!=='read')throw Error('Unexpected workspace write');
-   return {data:structuredClone({me:me.id,people:[{id:me.id,name:me.full_name}],create:true,complete:true,pipeline:true,today:'2026-03-04',scheduling:true,
+   return {data:structuredClone({me:me.id,people:[{id:me.id,name:me.full_name},...(testData.extraPeople||[])],create:true,complete:true,pipeline:true,today:'2026-03-04',scheduling:true,
      tasks:rows.filter(t=>t.can_open_task),prefs:{ar:window.testData.ar??true,columns:[
        {id:'todo',status:'todo',label:'Backlog'},{id:'in_progress',status:'in_progress',label:'قيد التنفيذ'},
        {id:'11111111-1111-4111-8111-222222222222',status:'todo',label:'My custom lane'}
@@ -467,6 +467,69 @@ async function run(){
     assert.equal(await page.evaluate(()=>testData.writes.length),0);
   }
   console.log('PASS phone and tablet layouts, RTL/LTR column paging, collapsible overview, live filters and six views');
+  // Exercise the same embedded bundle against the access-filtered RPC response.
+  await page.setViewport({width:1024,height:768,isMobile:true,hasTouch:true});
+  await page.goto(origin+'/?view=tasks');
+  await page.evaluate(()=>{
+    document.body.classList.remove('login-screen');
+    document.documentElement.lang=currentLang=window.currentLang='en';
+    document.documentElement.dir='ltr';
+    const {rows,actor}=testData,first=rows[0],partner=crypto.randomUUID();
+    testData.extraPeople=[{id:partner,name:'Partner'}];
+    first.project_id=first.task_list_id;
+    first.category='Work | Design';
+    rows[1].due_date=null;
+    const add=values=>rows.push({...first,id:crypto.randomUUID(),...values});
+    add({people:[actor,partner,partner],status:'completed',due_date:'2026-03-03',
+      started_at:'2026-03-01T00:30:00+03:00',completed_at:'2026-02-28T22:00:00Z'});
+    add({status:'completed',priority:'low',completed_at:null,project_id:null});
+    add({status:'completed',priority:'low',started_at:'2026-03-03T10:00:00Z',completed_at:'2026-03-03T09:00:00Z'});
+    add({people:[],due_date:'2026-03-01',category:null});
+    add({can_open_task:false,title:'Inaccessible',category:'Hidden'});
+    rows.push({...first});
+    return window.testStart();
+  });
+  await page.waitForSelector(picker);
+  await page.select(picker,'reports');
+  const metric=kind=>page.$eval(host+'[data-kind="'+kind+'"] strong',el=>el.textContent);
+  assert.equal(await metric('total'),'6');
+  assert.equal(await metric('completed'),'50%');
+  assert.equal(await metric('late'),'17%');
+  assert.equal(await metric('cycle'),'30 min');
+  assert.equal(await metric('unassigned'),'1');
+  assert.equal(await page.$(host+'[data-id=Hidden]'),null);
+  assert.equal(await page.$$eval(host+'[data-kind=person]',els=>els.length),2);
+  assert.match(await page.$eval(host+'[data-kind=person]:last-child',el=>el.textContent),/Partner.*Done 1/);
+  const drill=async(selector,count)=>{
+    await click(selector);
+    assert.equal(await page.$$eval(host+'.table tbody tr',els=>els.length),count,selector);
+    await click('[data-do=backReports]');
+    assert.equal(await page.$eval(picker,el=>el.value),'reports');
+  };
+  await drill('[data-kind=finished][data-id="2026-03"]',2);
+  await drill('[data-kind=cycle]',1);
+  await drill('[data-kind=late]',1);
+  await drill('[data-kind=noCategory]',1);
+  await drill('[data-kind=person]:last-child',1);
+  await drill('[data-kind=category][data-id="Work | Design"]',4);
+  await page.type(host+'#search','test');
+  await click('.report-head [data-do=filters]');
+  await page.select(host+'#filterForm select[name=priority]','medium');
+  await page.select(host+'#filterForm select[name=person]',await page.evaluate(()=>testData.actor));
+  await page.$eval(host+'#filterForm [name=from]',el=>el.value='2026-03-04');
+  await click('#filterForm [type=submit]');
+  assert.equal(await metric('total'),'1');
+  await drill('[data-kind=total]',1);
+  await drill('[data-kind=project]',1);
+  assert.equal(await page.$eval(host+'#search',el=>el.value),'test');
+  assert.equal(await page.$eval(host+'.tools [data-change=board]',el=>el.value),'');
+  await page.select(host+'.tools [data-change=board]','33333333-3333-4333-8333-333333333333');
+  assert.equal(await metric('total'),'1');
+  await page.type(host+'#search','xyz');
+  assert.equal(await metric('total'),'0');
+  assert.equal(await metric('completed'),'—');
+  assert.equal(await page.evaluate(()=>testData.writes.length),0);
+  console.log('PASS scoped reports, shared tasks, Riyadh completion dates, filter-preserving drill and return');
   assert.equal(errors.length,0,errors.join('\n').slice(0,740));
  }catch(e){console.error(errors.slice(-6));throw e}
  }finally{await browser.close()}
