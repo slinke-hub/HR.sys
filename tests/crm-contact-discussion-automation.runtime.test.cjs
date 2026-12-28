@@ -20,7 +20,9 @@ const psql = path.join(pgBin, 'psql.exe');
 const pgIsReady = path.join(pgBin, 'pg_isready.exe');
 if (!dockerMode) for (const binary of [initdb, pgCtl, postgres, psql, pgIsReady]) assert.ok(fs.existsSync(binary), `Missing disposable PostgreSQL utility: ${binary}`);
 
-const read = name => fs.readFileSync(path.join(root, name), 'utf8');
+// PostgreSQL retains line endings inside dollar-quoted function bodies.
+// Replay the repository's LF text even on a Windows checkout.
+const read = name => fs.readFileSync(path.join(root, name), 'utf8').replace(/\r\n/g, '\n');
 const extractFunction = (source, name) => {
   const expression = new RegExp(`CREATE OR REPLACE FUNCTION public\\.${name}\\([\\s\\S]*?\\n\\$\\$;`, 'i');
   const match = source.match(expression);
@@ -36,7 +38,11 @@ const productivityB = read('supabase/migrations/20260930105000_productivity_phas
 const migration = read('supabase/migrations/20261109100000_crm_contact_discussion_automation.sql');
 const mq20Migration = read('supabase/migrations/20261109110000_mq20_contact_discussion_execution.sql');
 const compatibilityMigration = read('supabase/migrations/20261110100000_crm_staging_compatibility_security.sql');
-const stagingMq20Functions = read('tests/fixtures/staging-mq20-security-functions.sql');
+// The reviewed catalog has three LF bodies and one CRLF body. Git normalizes
+// this fixture, so restore only that definition before checking all four pins.
+const stagingMq20Functions = read('tests/fixtures/staging-mq20-security-functions.sql')
+  .replace(/CREATE OR REPLACE FUNCTION public\.protect_task_access_fields\(\)[\s\S]*?\$function\$;/,
+    definition => definition.replace(/\n/g, '\r\n'));
 const stagingCrmWorkflow = read('tests/fixtures/staging-crm-workflow-transition.sql');
 const stagingQueueDefinition = JSON.parse(read('tests/fixtures/staging-queue-task-notification.definition.json')).definition;
 const stagingCrmExistingFunctionsTemplate = read('tests/fixtures/staging-crm-existing-functions.sql');
@@ -716,7 +722,8 @@ const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
     fs.writeFileSync(mq20PrerequisitesFile, mq20Prerequisites, 'utf8');
     fs.writeFileSync(mq20MigrationFile, mq20Migration, 'utf8');
     fs.writeFileSync(mq20AssertionsFile, mq20Assertions, 'utf8');
-    fs.writeFileSync(compatibilityMigrationFile, compatibilityMigration, 'utf8');
+    const employeeAccess = require('./helpers/crm-employee-access-fixture.cjs')(mq20Access);
+    fs.writeFileSync(compatibilityMigrationFile, employeeAccess + '\n' + compatibilityMigration, 'utf8');
     const psqlArgs = ['-X', '-v', 'ON_ERROR_STOP=1', '-h', '127.0.0.1', '-p', String(port), '-U', 'postgres', '-d', 'postgres'];
     run(psql, [...psqlArgs, '-f', sqlFile]);
     run(psql, [...psqlArgs, '-f', crmSeedFile]);

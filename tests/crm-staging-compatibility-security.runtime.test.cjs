@@ -18,39 +18,7 @@ assert.ok(rawFixtureSource.includes('-- STAGING_QUEUE_TASK_NOTIFICATION_DEFINITI
 const fixtureSource = rawFixtureSource.replace('-- STAGING_QUEUE_TASK_NOTIFICATION_DEFINITION', `${queueDefinition};`);
 const attachmentHelpersSource = fs.readFileSync(path.join(root, 'tests/fixtures/staging-crm-attachment-helpers.sql'), 'utf8');
 const employeeAccessMigration = fs.readFileSync(path.join(root, 'supabase/migrations/20260908110000_marketing_manager_employee_task_access.sql'), 'utf8');
-const extractFunction = name => {
-  const start = employeeAccessMigration.indexOf(`CREATE OR REPLACE FUNCTION public.${name}(`);
-  assert.notEqual(start, -1, `Authentic Staging source is missing ${name}`);
-  const end = employeeAccessMigration.indexOf('$$;', start);
-  assert.notEqual(end, -1, `Could not extract authentic ${name} definition`);
-  // PostgreSQL preserves function-body line endings in pg_get_functiondef.
-  // The tracked migration is CRLF in this checkout while the reviewed
-  // Staging export is LF; normalize the authentic DDL so the disposable
-  // catalog reproduces the verified Staging definition fingerprints.
-  return employeeAccessMigration.slice(start, end + 3).replace(/\r\n/g, '\n');
-};
-const employeeAccessTable = employeeAccessMigration.match(/CREATE TABLE IF NOT EXISTS public\.task_employee_access_grants\s*\([\s\S]*?\n\);/i)?.[0];
-assert.ok(employeeAccessTable, 'Could not extract the authentic employee-access registry definition');
-const employeeAccessFixture = `
-ALTER TABLE public.profiles
-  ADD COLUMN job_title text,
-  ADD COLUMN department_id uuid,
-  ADD COLUMN full_name text,
-  ADD COLUMN display_name text,
-  ADD COLUMN display_name_ar text;
-ALTER TABLE public.departments ADD COLUMN id uuid, ADD COLUMN name_ar text;
-${employeeAccessTable}
-ALTER TABLE public.task_employee_access_grants ENABLE ROW LEVEL SECURITY;
-GRANT SELECT ON public.task_employee_access_grants TO authenticated;
-${['is_marketing_task_manager', 'is_sales_marketing_employee', 'is_ines_modani_profile', 'get_task_employee_access_grants', 'set_task_employee_access_grant'].map(extractFunction).join('\n')}
-REVOKE ALL ON FUNCTION public.get_task_employee_access_grants() FROM PUBLIC, anon;
-REVOKE ALL ON FUNCTION public.set_task_employee_access_grant(uuid, uuid, boolean) FROM PUBLIC, anon;
-GRANT EXECUTE ON FUNCTION public.get_task_employee_access_grants() TO authenticated, service_role;
-GRANT EXECUTE ON FUNCTION public.set_task_employee_access_grant(uuid, uuid, boolean) TO authenticated, service_role;
--- Reproduce the exact effective and explicit Staging ACL drift from the Nov 11 export.
-GRANT EXECUTE ON FUNCTION public.get_task_employee_access_grants() TO PUBLIC, anon;
-GRANT EXECUTE ON FUNCTION public.set_task_employee_access_grant(uuid, uuid, boolean) TO PUBLIC, anon;
-`;
+const employeeAccessFixture = require('./helpers/crm-employee-access-fixture.cjs')(employeeAccessMigration);
 const mq20Source = fs.readFileSync(path.join(root, 'supabase/migrations/20261109110000_mq20_contact_discussion_execution.sql'), 'utf8');
 const mq20ExecutionFunction = mq20Source.match(/CREATE OR REPLACE FUNCTION public\.execute_crm_contact_discussion_task\([\s\S]*?\$function\$;/i)?.[0];
 assert.ok(mq20ExecutionFunction, 'Could not extract the approved MQ-20 execution RPC from migration 2');
@@ -276,8 +244,9 @@ const acceptsConnections = port => new Promise(resolve => {
     const fixtureFile = path.join(temp, 'fixture.sql');
     const migrationFile = path.join(temp, 'compatibility-migration.sql');
     const assertionsFile = path.join(temp, 'assertions.sql');
-    fs.writeFileSync(fixtureFile, fixture, 'utf8');
-    fs.writeFileSync(migrationFile, migration, 'utf8');
+    // Keep function bodies identical to the reviewed LF SQL on CRLF checkouts.
+    fs.writeFileSync(fixtureFile, fixture.replace(/\r\n/g, '\n'), 'utf8');
+    fs.writeFileSync(migrationFile, migration.replace(/\r\n/g, '\n'), 'utf8');
     fs.writeFileSync(assertionsFile, assertions, 'utf8');
     const psqlArgs = ['-X', '-v', 'ON_ERROR_STOP=1', '-h', '127.0.0.1', '-p', String(port), '-U', 'postgres', '-d', 'postgres'];
     console.log('Importing the synthetic Staging catalog fixture, then capturing the 13 MQ-20 policy definitions.');
