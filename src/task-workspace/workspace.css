@@ -114,6 +114,9 @@ dialog #comment textarea{width:100%;padding:.8rem .9rem;line-height:1.55;text-al
 dialog #comment textarea:focus{border-color:var(--aqua);box-shadow:0 0 0 3px #43cdd52b}
 dialog .task-comment{margin-block:1rem;color:var(--sub);font-size:.94rem}
 dialog .comment-body{margin:.35rem 0 0;font-size:inherit;line-height:1.55;white-space:pre-wrap;text-align:start}
+dialog label:has([data-change=check]){min-height:44px;flex-wrap:nowrap;cursor:pointer;margin:0}
+dialog label:has([data-change=check]:disabled){cursor:default}
+dialog #checkStatus:not(:empty){font-size:.93rem;color:var(--sub);margin-block:.4rem}
 dialog :is(#comment,#upload) button{margin:0;justify-self:end;min-height:44px}
 @media(max-width:560px){
  dialog{padding:1rem}
