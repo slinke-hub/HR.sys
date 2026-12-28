@@ -33,8 +33,8 @@ begin
     k:=gen_random_uuid();
     starting:=jsonb_build_array(jsonb_build_object('text','Inspect','done',true),jsonb_build_object('text','تسليم','done',actor=3));
     perform set_config('request.jwt.claims',claims[1]::text,true);
-    insert into public.tasks(id,created_by,assignee_id,assignee_ids,watchers,supervisor_id,title,sub_type,status,priority,category,visibility,updated_at)
-    values(k,ids[1],ids[2],array[ids[2],ids[3]],array[ids[4]],ids[1],'Synthetic check','Regular Task','todo','medium','Work','private',now()-interval '1 day');
+    insert into public.tasks(id,created_by,assignee_id,assignee_ids,watchers,title,sub_type,status,priority,category,visibility,updated_at)
+    values(k,ids[1],ids[2],array[ids[2],ids[3]],array[ids[4]],'Synthetic check','Regular Task','todo','medium','Work','private',now()-interval '1 day');
     if native then insert into tm2_web.detail(id,checklist) values(k,starting);
     else insert into tm2_web.legacy_checklist(task_id,items) values(k,starting); end if;
     select updated_at,to_jsonb(t)-'updated_at' into stamp,before_task from public.tasks t where id=k;
