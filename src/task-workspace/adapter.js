@@ -18,7 +18,11 @@ function webAdapter(root,signal,bridge) {
  });
  signal?.addEventListener('abort',()=>listener?.data?.subscription?.unsubscribe(),{once:true});
  async function rpc(b){
-    const {data,error,status}=await client.rpc('tm2_web',{b});
+    const {data,error,status}=b.op==='check-item'
+      ? await client.rpc('tm2_set_checklist_item',{
+          p_task_id:b.id,p_version:b.version,p_index:b.index,p_done:b.done
+        })
+      : await client.rpc('tm2_web',{b});
     if(error)deny(error.code==='PT409'?409:error.code==='42501'?403:status||503);
     if(signal?.aborted || (actor && (bridge ? !bridge.live() : !root.document.getElementById('app'))))deny(401);return data;
  }

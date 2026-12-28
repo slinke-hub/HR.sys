@@ -754,12 +754,53 @@ async function stepCard(t,delta){
  }catch(e){prefs.order=before;throw e}
  finally{loading=false;void sync()}
 }
+const mayCheck=t=>t.manage||(t.work_state==='ACTIVE'&&t.people.includes(S.me));
+async function saveCheck(el,t,index){
+ const item=t?.checklist?.[index];
+ if(!item||!mayCheck(t)){el.checked=!!item?.done;return}
+ const checked=el.checked;
+ const checks=$$('dialog [data-change=check]');
+ const status=$('#checkStatus');
+ const focused=root.activeElement===el;
+ loading=true;revision++;
+ checks.forEach(input=>input.disabled=true);
+ status.textContent=tr('Saving…','جارٍ الحفظ…');
+ let saved=false;
+ try{
+  const result=await api({op:'check-item',id:t.id,version:t.updated_at,index,done:checked});
+  if(!result?.updated_at||result.done!==checked)throw Error('unconfirmed');
+  if(!S||task(t.id)!==t)return;
+  saved=true;
+  item.done=checked;
+  t.updated_at=result.updated_at;
+  updates?.postMessage('changed');
+  render();
+  if(!status.isConnected)return;
+  $('#detailProgress').textContent=percent(t)+'%';
+  $('#detailUpdated').textContent=new Date(t.updated_at).toLocaleString(ar?'ar':'en',{timeZone:'Asia/Riyadh'});
+  status.textContent=t.checklist.filter(x=>x.done).length+' / '+t.checklist.length+' '+tr('completed','مكتمل');
+ }catch(e){
+  el.checked=item.done;
+  if(accessFailure(e))return failure(e);
+  status.textContent=e.message==='409'
+   ?tr('Task changed. Close and reopen to refresh the checklist.','تغيّرت المهمة. أغلقها وأعد فتحها لتحديث قائمة التحقق.')
+   :tr('Save not confirmed. Close and reopen to check the latest list.','لم يتم تأكيد الحفظ. أغلق المهمة وأعد فتحها للتحقق من آخر تحديث.');
+  requestSync();
+ }finally{
+  loading=false;
+  if(saved){
+   checks.forEach(input=>input.disabled=false);
+   if(focused&&el.isConnected&&(!root.activeElement||root.activeElement===document.body))el.focus({preventScroll:true});
+  }
+  void sync();
+ }
+}
 function details(t){
  if(!t)return message(tr('Task unavailable','المهمة غير متاحة'));
  const info=[[L('status'),L(t.status)],[L('priority'),L(t.priority)],[L('projects'),projectName(t.project_id)],[L('category'),L(t.category)],[L('start_date'),fmt(t.start_date)],[L('due_date'),fmt(t.due_date)],[L('progress'),percent(t)!=null?percent(t)+'%':'—'],[tr('Estimate','المدة'),t.estimated_time],[L('related'),t.related?name(t.related):'—']];
  popup(t.title,`<p>${esc(t.description)}</p><div class="bar">${avatars(t)} ${t.people.map(id=>esc(name(id))).join(', ')} ${t.manage?btn('assign',tr('Assign','إسناد'),'users','',t.id)+btn('edit',tr('Edit','تعديل'),'pencil','',t.id):''}${scheduleButton(t)}</div><div class="bar actions">${sharedControls(t)}</div>
  <h3>${tr('Task details','تفاصيل المهمة')}</h3>
- <dl>${info.map(([k,v])=>`<div><dt>${esc(k)}</dt><dd>${esc(v||'—')}</dd></div>`).join('')}</dl>
+ <dl>${info.map(([k,v])=>`<div><dt>${esc(k)}</dt><dd${k===L('progress')?' id="detailProgress"':''}>${esc(v||'—')}</dd></div>`).join('')}</dl>
  ${t.operate?'<h3>'+tr('Update progress','تحديث التقدم')+'</h3>':''}
  ${t.operate?`<form id="change" class="bar" data-id="${t.id}">
  <label>${tr('Move to column','نقل إلى عمود')}${select('lane',columns().filter(c=>statuses.includes(c.status)&&(c.status!=='completed'||S.complete||done(t))).map(c=>[c.id,columnLabel(c)]),lane(t))}</label>
@@ -768,7 +809,8 @@ function details(t){
  ${btn('up',tr('Move up','تحريك لأعلى'),'arrow-up','solo',t.id)}${btn('down',tr('Move down','تحريك لأسفل'),'arrow-down','solo',t.id)}</div></form>
  ${t.native_task&&!t.checklist?.length&&!done(t)?`<form id="percent" data-id="${t.id}" class="bar">${input('progress',t.progress??0,'number',`aria-label="${L('progress')}" required min="0" max="100"`)}${submit(L('progress'))}</form>`:''}`:''}
  ${t.checklist?.length?'<h3>'+tr('Checklist','قائمة التحقق')+'</h3>':''}
- ${(t.checklist||[]).map((c,i)=>`<label class="bar"><input data-change="check" data-id="${t.id}" data-n="${i}" type="checkbox" ${c.done?'checked':''} ${t.manage?'':'disabled'}>${esc(c.text)}</label>`).join('')}
+ ${(t.checklist||[]).map((c,i)=>`<label class="bar"><input data-change="check" data-id="${t.id}" data-n="${i}" type="checkbox" ${c.done?'checked':''} ${mayCheck(t)?'':'disabled'}>${esc(c.text)}</label>`).join('')}
+ ${t.checklist?.length?'<div id="checkStatus" role="status"></div>':''}
  <h3>${tr('Subtasks','المهام الفرعية')}</h3>${S.tasks.filter(x=>x.parent_task_id===t.id).map(x=>btn('details',x.title,'','',''+x.id)).join('')}${t.manage&&S.create?btn('subtask',tr('Add subtask','إضافة مهمة فرعية'),'plus','',t.id):''}
  <h3>${tr('Attachments','المرفقات')}</h3>${t.cover?`<img class="cover" src="/${t.cover}.png" alt="${esc(t.title)}">`:''}${t.files.map(f=>(f.local?btn('file',f.name,'download','',f.id):sharedButton('details',f.name,'folder-open',t.id))+(f.local&&['image/png','image/jpeg'].includes(f.type)?btn('preview',tr('Preview image','معاينة الصورة'),'image','solo',f.id):'')).join('')}
  ${t.attach?`<form id="upload" data-id="${t.id}"><input aria-label="${tr('Attach file','إرفاق ملف')}" type="file" name="file" required accept=".txt,.png,.jpg,.jpeg,.pdf">${submit(tr('Attach · 250 KB max','إرفاق · ٢٥٠ كيلوبايت'))}</form>`:''}
@@ -779,7 +821,7 @@ function details(t){
  </div>`).join('')}
  ${t.native_task||t.operate?`<form id="comment" data-id="${t.id}"><textarea name="text" dir="auto" rows="3" aria-label="${tr('Add a comment','إضافة تعليق')}" placeholder="${tr('Write a comment…','اكتب تعليقًا…')}" required maxlength="800"></textarea>${submit(tr('Post comment','إضافة تعليق'))}</form>`:''}
  <h3>${tr('Task history','سجل المهمة')}</h3>
- ${['created_at','updated_at','completed_at'].map((k,i)=>`<p>${[tr('Created','الإنشاء'),tr('Updated','التعديل'),tr('Completed','الإنجاز')][i]} · ${t[k]?new Date(t[k]).toLocaleString(ar?'ar':'en',{timeZone:'Asia/Riyadh'}):'—'}</p>`).join('')}
+ ${['created_at','updated_at','completed_at'].map((k,i)=>`<p>${[tr('Created','الإنشاء'),tr('Updated','التعديل'),tr('Completed','الإنجاز')][i]} · <span${k==='updated_at'?' id="detailUpdated"':''}>${t[k]?new Date(t[k]).toLocaleString(ar?'ar':'en',{timeZone:'Asia/Riyadh'}):'—'}</span></p>`).join('')}
  ${activity([t],true)}`,true);
  if(t.operate)updatePosition(t);
 }
@@ -1054,10 +1096,7 @@ async function change(el){
  if(k==='progress')return mutate({op:'progress',targets:targets([t]),progress:+el.value});
  if(bridge&&k==='status'&&!t.native_task&&el.value==='completed')return finishTask(t);
  if(k==='status')return mutate({op:'move',targets:targets([t]),status:el.value});
- if(k==='check'){
- let f={op:'edit',targets:targets([t]),title:t.title,description:t.description,project:t.project_id,start:t.start_date,due:t.due_date,estimate:t.estimated_time,priority:t.priority,category:t.category,progress:t.progress,related:t.related,checklist:t.checklist.map((x,i)=>i===+n?{...x,done:el.checked}:x)};
- if(await mutate(f))details(task(id))
- }
+ if(k==='check')return saveCheck(el,t,+n);
 }
 root.addEventListener('click',e=>{
  const el=e.target.closest('[data-do]');

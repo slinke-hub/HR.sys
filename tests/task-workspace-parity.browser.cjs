@@ -394,6 +394,61 @@ async function run(){
     return [denied,restricted];
   }),[false,false]);
   console.log('PASS saved V2 preference cannot override page access or restricted profiles');
+  for(const [row,lang] of [[0,'ar'],[1,'en']]){
+   await page.goto(origin+'/?view=tasks');
+   const cardId=await page.evaluate(async(row,lang)=>{
+    currentLang=window.currentLang=lang;
+    currentUserRole=currentUserProfile.role='EMPLOYEE';
+    window.appUserDisabledFeatures=['task_edit'];
+    const record=testData.rows[row], other=crypto.randomUUID();
+    record.created_by=other;record.manage=false;
+    record.people=row?[other,testData.actor]:[testData.actor];
+    record.assignee_id=record.people[0];record.assignee_ids=record.people;
+    record.checklist=[{text:'First',done:false},{text:'Second',done:false}];
+    const rpc=window.supabaseClient.rpc;
+    window.supabaseClient.rpc=async(name,args)=>{
+     if(name!=='tm2_set_checklist_item')return rpc(name,args);
+     testData.writes.push(args);
+     if(testData.conflict||args.p_version!==record.updated_at)return {error:{code:'PT409'},status:409};
+     record.checklist[args.p_index].done=args.p_done;
+     record.updated_at=new Date(Date.parse(record.updated_at)+1000).toISOString();
+     return {data:{updated_at:record.updated_at,done:args.p_done}};
+    };
+    await testStart();
+    return record.id;
+   },row,lang);
+   const card='article.card[data-id="'+cardId+'"]',box='[data-change=check][data-n="1"]';
+   await click(card);
+   assert.equal(await exists('dialog [data-do=edit],dialog [data-action=edit]'),false);
+   await page.type(host+'#comment textarea','Draft');
+   for(const done of [true,false]){
+    await click(box);
+    await page.waitForSelector(host+box+':enabled');
+    assert.equal(await page.$eval(host+box,e=>e.checked),done);
+    assert.equal(await page.$eval(host+'#comment textarea',e=>e.value),'Draft');
+    assert.equal(await page.$eval(host+'#detailProgress',e=>e.textContent),done?'50%':'0%');
+    assert.equal(await page.$eval(host+card,e=>e.textContent.includes('1/2')),done);
+   }
+   const writes=await page.evaluate(()=>testData.writes);
+   assert.deepEqual(writes.map(x=>[x.p_task_id,x.p_index,x.p_done]),[[cardId,1,true],[cardId,1,false]]);
+   assert.deepEqual(Object.keys(writes[0]).sort(),['p_done','p_index','p_task_id','p_version']);
+   assert.notEqual(writes[1].p_version,writes[0].p_version);
+   await page.evaluate(()=>{testData.conflict=true});
+   await click(box);
+   await page.waitForFunction(()=>/Task changed|تغيّرت/.test(document.querySelector('#hrTaskWorkspace').shadowRoot.querySelector('#checkStatus').textContent));
+   assert.equal(await page.$eval(host+box,e=>!e.checked&&e.disabled),true);
+   assert.equal(await page.$eval(host+'#comment textarea',e=>e.value),'Draft');
+   await page.evaluate(row=>{
+    const t=testData.rows[row];
+    t.people=t.assignee_ids=[t.created_by];t.assignee_id=t.created_by;t.watchers=[testData.actor];
+    return testStart();
+   },row);
+   await click(card);
+   assert.equal(await page.$eval(host+box,e=>e.disabled),true);
+   await click(box);
+   assert.equal(await page.evaluate(()=>testData.writes.length),3);
+  }
+  console.log('PASS assigned employees toggle one checklist flag, preserve drafts and detect conflicts. Watchers stay read-only');
   await page.goto(origin+'/?view=tasks');
   await page.evaluate(()=>window.testStart());
   const dashboard='[data-do="nav"][data-id="dashboard"]';
