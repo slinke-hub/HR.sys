@@ -578,7 +578,7 @@ function editor(t={},parent=null,source='create',col='todo'){
  ${field(L('related'),select('related',[['','—'],...S.people.map(p=>[p.id,name(p.id)])],t.related))}</div>
  <h3>${tr('Checklist','قائمة التحقق')}</h3>
  ${field(tr('One per line, [x] for done','سطر لكل بند و [x] للمنجز'),`<textarea name="checklist" maxlength="700">${esc((t.checklist||[]).map(c=>(c.done?'[x] ':'')+c.text).join('\n'))}</textarea>`)}
- ${edit?'':picker()}<div class="bar">${btn('saveTemplate',tr('Save as template','حفظ كقالب'))}${submit(edit?null:tr('Continue','متابعة'))}</div></form>`,true)
+ ${edit?'':picker()}<div class="bar">${btn('saveTemplate',tr('Save as template','حفظ كقالب'))}${submit(edit?null:tr('Continue','متابعة'))}</div><div id="templateStatus" role="status"></div></form>`,true)
 }
 function scheduleOptions(t){
  const rules=(S.rules||[]).filter(r=>r.source===t.id);
@@ -909,7 +909,19 @@ async function click(el){
  if(r)message(tr('Assignment recorded','تم تسجيل الإسناد'));
  return
  }
- if(act==='saveTemplate'){const {title,description,category,priority,checklist}=payload($('#editor'));if(!title)return message(L('title'));prefs.template={title,description,category,priority,checklist:checklist.map(c=>({...c,done:false}))};await savePrefs();return message(tr('Template saved without assignments','تم حفظ القالب دون إسناد'))}
+ if(act==='saveTemplate'){
+  const form=el.form;
+  const {title,description,category,priority,checklist}=payload(form);
+  if(!title){form.elements.title.focus();return message(L('title'))}
+  const status=form.querySelector('#templateStatus');
+  status.textContent='';
+  prefs.template={title,description,category,priority,checklist:checklist.map(c=>({...c,done:false}))};
+  await savePrefs();
+  if(!modal.open||!form.isConnected)return;
+  status.textContent=tr('Template saved without assignments','تم حفظ القالب دون إسناد');
+  status.scrollIntoView({block:'nearest'});
+  return
+ }
  if(act==='template'){
  if(dirty)return message(tr('Save or discard your changes before loading a template.','احفظ أو تجاهل تغييراتك قبل تحميل قالب.'));
  return editor(prefs.template,null,'template')
@@ -1002,6 +1014,7 @@ root.addEventListener('click',e=>{
 root.addEventListener('change',e=>{if(!loading)change(e.target).catch(failure)});
 root.addEventListener('submit',e=>{e.preventDefault();if(!loading)submitForm(e.target).catch(failure)});
 root.addEventListener('input',e=>{
+ if(e.target.form?.id==='editor')e.target.form.querySelector('#templateStatus').textContent='';
  if(e.target.id==='search'){q=e.target.value;const idx=e.target.selectionStart;page=0;selected.clear();render();$('#search').focus();$('#search').setSelectionRange(idx,idx)}
  if(e.target.name==='find')$$('.picks label').forEach(x=>x.hidden=!x.textContent.toLowerCase().includes(e.target.value.toLowerCase()));
  else if(e.target.closest('dialog form'))dirty=true
