@@ -128,7 +128,7 @@ async function call(op,data={}){
 }
 const api=data=>call('v2',data);
 const updates=typeof BroadcastChannel==='function'?new BroadcastChannel('hrsys-task-v2-web'):null;
-let revision=0,waiting=false,syncing=false;
+let revision=0,waiting=false,syncing=false,resolveRecovery=null;
 const busy=()=>bridge?.busy()||modal.open||loading||dragged||selected.size||root.activeElement?.id==='search';
 async function sync(){
  if(!S||!waiting||busy()||syncing)return;
@@ -144,10 +144,13 @@ root.addEventListener('focusout',()=>queueMicrotask(sync));
 root.addEventListener('change',()=>queueMicrotask(sync));
 root.addEventListener('dragend',()=>queueMicrotask(sync));
 async function refresh(background=false){
- const own=++revision;
- const data=await api({op:'read',limit:40});
+ const own=++revision,limit=100;
+ const data=await api({op:'read',limit});
  while(data.next){
-  const batch=await api({op:'read',limit:40,cursor:data.next});
+  // Stop a superseded read before fetching another page. Never publish a partial result.
+  if(own!==revision)return;
+  if(background&&busy()){waiting=true;return}
+  const batch=await api({op:'read',limit,cursor:data.next});
   if(batch.me!==data.me)throw Error('401');
   if(batch.next&&batch.next<=data.next)throw Error('cursor');
   data.tasks.push(...batch.tasks);data.next=batch.next
@@ -164,16 +167,50 @@ async function refresh(background=false){
 }
 function failure(e){
  if(signal.aborted)return;
- const s=e.message==='403'?tr('Permission denied','لا يوجد إذن'):e.message==='409'?tr('Task changed. Review the latest version.','تغيرت المهمة. راجع آخر نسخة'):e.message==='400'?tr('Check the entered fields or file size.','تحقق من الحقول وحجم الملف'):tr('Connection or session unavailable. Sign in again or retry.','الاتصال أو الجلسة غير متاح. أعد المحاولة');
+ const s=e.message==='saved'?tr('Saved. Tasks could not reload. Retry to refresh without saving again.','تم الحفظ وتعذر تحميل المهام. أعد المحاولة للتحديث دون تكرار الحفظ.'):
+  e.message==='403'?tr('Permission denied','لا يوجد إذن'):e.message==='409'?tr('Task changed. Review the latest version.','تغيرت المهمة. راجع آخر نسخة'):['400','422'].includes(e.message)?tr('Check the entered fields or file size.','تحقق من الحقول وحجم الملف'):tr('Connection or session unavailable. Sign in again or retry.','الاتصال أو الجلسة غير متاح. أعد المحاولة');
  if(!S||['401','403','412'].includes(e.message)){revision++;waiting=false;reportReturn=null;S=null;ctx=null;dirty=false;dragged=null;focusId=null;surface.append(toast);toast.hidden=true;selected.clear();pending=null;back=null;prefs={};modal.close();modal.replaceChildren();app.innerHTML=`<div class="panel">${s} <a href="/?view=tasks&workspace=1">HR.sys V1</a> ${btn('retry',tr('Retry','إعادة المحاولة'),'refresh-cw')}</div>`}
  else message(s);
+ if(!S)resolveRecovery?.(false)
 }
 async function boot(){try{await call('me');await refresh()}catch(e){failure(e)}}
 async function savePrefs(){revision++;await api({op:'prefs',prefs});updates?.postMessage('changed');render()}
 const targets=items=>items.map(t=>({id:t.id,version:t.updated_at}));
+const accessFailure=e=>['401','403','412'].includes(e.message);
+function chooseRecovery(){
+ // The save may already have committed. Only the exact request may be retried.
+ const text=tr('The connection was interrupted. The change may already be saved. Retry the same save safely, or refresh to check without sending it again.',
+   'انقطع الاتصال وقد يكون التغيير محفوظًا. أعد محاولة الحفظ نفسها بأمان أو حدّث المهام للتحقق دون إعادة الإرسال.');
+ popup(tr('Save not confirmed','لم يتم تأكيد الحفظ'),`<p role="alert">${text}</p><div class="bar">
+   ${btn('checkSave',tr('Refresh tasks','تحديث المهام'),'refresh-cw')}
+   ${btn('retrySave',tr('Retry same save','إعادة محاولة الحفظ'),'rotate-ccw','primary')}</div>`);
+ surface.removeAttribute('aria-busy');
+ modal.querySelector('[data-do=checkSave]').focus();
+ return new Promise(resolve=>{
+   resolveRecovery=retry=>{
+     resolveRecovery=null;
+     surface.setAttribute('aria-busy','true');
+     resolve(retry);
+   };
+ });
+}
+async function reloadAfterWrite(saved){
+ if(modal.contains(toast))surface.append(toast);
+ pending=null;back=null;dirty=false;selected.clear();modal.close();modal.replaceChildren();
+ if(saved)updates?.postMessage('changed');
+ try{await refresh();return !!S}
+ catch(e){
+   // Never turn a failed read into another write. Retry from the read-only boot screen.
+   S=null;
+   failure(saved&&!accessFailure(e)?Error('saved'):e);
+   return false
+ }
+}
 async function mutate(body){
- if(loading)return;
- loading=true;surface.setAttribute('aria-busy','true');
+ if(loading||!S)return;
+ loading=true;revision++;app.inert=true;surface.setAttribute('aria-busy','true');
+ const forms=[...modal.querySelectorAll('form')];
+ for(const form of forms)form.inert=true;
  try{
   let request;
   if(body.op==='confirm'){
@@ -181,14 +218,39 @@ async function mutate(body){
    review.token??=(await api({op:'prepare',body:review.body})).ticket;
    request={op:'confirm',ticket:review.token,key:review.key}
   }else request={...body,key:crypto.randomUUID()};
-  const result=await api(request);
-  pending=null;
-  updates?.postMessage('changed');dirty=false;modal.close();selected.clear();await refresh();return result
- }catch(e){
-  if(e.message==='409'){pending=null;modal.close();dirty=false}
-  if(!['401','412'].includes(e.message))await refresh().catch(err=>{if(['401','412'].includes(err.message))failure(err)});
-  failure(e)
- }finally{loading=false;surface.removeAttribute('aria-busy');void sync()}
+  let retried=false;
+  while(S&&!signal.aborted){
+   let result;
+   try{result=await api(request)}
+   catch(e){
+     if(!S||signal.aborted)return;
+     if(accessFailure(e))throw e;
+     const interrupted=['408','429'].includes(e.message)||/^5\d\d$/.test(e.message)||e instanceof TypeError;
+     if(!interrupted){
+       // Keep validation errors on the original form and version. Conflicts need a fresh read.
+       if(e.message==='409'||retried){
+         if(!await reloadAfterWrite(false))return;
+       }else if(!modal.open)render();
+       throw e
+     }
+     const retry=await chooseRecovery();
+     if(!S||signal.aborted)return;
+     if(!retry){
+       if(await reloadAfterWrite(false))message(tr('Tasks refreshed. Check your change before submitting again.','تم تحديث المهام. تحقّق من التغيير قبل إرساله مرة أخرى.'));
+       return
+     }
+     retried=true;
+     continue
+   }
+   if(!S||signal.aborted||!await reloadAfterWrite(true))return;
+   if(retried)message(tr('Save confirmed','تم تأكيد الحفظ'));
+   return result
+  }
+ }catch(e){failure(e)}
+ finally{
+  for(const form of forms)form.inert=false;
+  loading=false;app.inert=false;surface.removeAttribute('aria-busy');void sync()
+ }
 }
 function boardSelect(nav=false){
  return `<label class="select ${nav?'current':''}"><select aria-label="${tr('Board','اللوحة')}" data-change="board">${[{id:'',name:L('all')},...S.projects].map(p=>opt(p.id,(nav?tr('Current Board: ','اللوحة الحالية: '):'')+p.name,project)).join('')}</select>${icon('chevron-down')}</label>`
@@ -642,7 +704,7 @@ async function click(el){
  if(act==='revise')return reviseAssignment();
  if(act==='discard'){dirty=false;return modal.close()}
  if(act==='stay')return $('#discard').remove();
- if(act==='reload'){modal.close();return refresh()}
+ if(act==='reload'){modal.close();return requestSync()}
  if(act==='v1')return location.replace('/?view=tasks&workspace=1');
  if(act==='settings'||id==='settings'&&act==='nav')return settings();
  if(act==='lang'&&bridge){modal.close();return bridge.toggleLanguage()}
@@ -739,7 +801,7 @@ async function click(el){
  const review=pending;
  if(!review)return;
  const r=await mutate({op:'confirm',review});
- if(r&&review.col&&!statuses.includes(review.col))await order(task(r.id),review.col,999);
+ if(r&&task(r.id)&&review.col&&!statuses.includes(review.col))await order(task(r.id),review.col,999);
  if(r)message(tr('Assignment recorded','تم تسجيل الإسناد'));
  return
  }
@@ -786,7 +848,7 @@ async function submitForm(form){
  }
  if(form.id==='assign')return message(tr('Choose employees first','اختر الموظفين أولاً'));
  const result=await mutate(body);
- if(result&&form.dataset.col&&!statuses.includes(form.dataset.col))await order(task(result.id),form.dataset.col,999);
+ if(result&&task(result.id)&&form.dataset.col&&!statuses.includes(form.dataset.col))await order(task(result.id),form.dataset.col,999);
  return
  }
  if(form.id==='bulkMove')return mutate({op:'move',status:data.status,targets:targets(back)});
@@ -794,7 +856,12 @@ async function submitForm(form){
  const body={targets:targets([t])};
  if(form.id==='upload'){
  const f=data.file;if(!f.size||f.size>250000)return message(tr('Maximum 250 KB','الحد ٢٥٠ كيلوبايت'));
- const encoded=await new Promise((ok,no)=>{let r=new FileReader();r.onload=()=>ok(r.result.split(',')[1]);r.onerror=no;r.readAsDataURL(f)});
+ if(form.inert)return;
+ form.inert=true;
+ let encoded;
+ try{encoded=await new Promise((ok,no)=>{let r=new FileReader();r.onload=()=>ok(r.result.split(',')[1]);r.onerror=no;r.readAsDataURL(f)})}
+ finally{form.inert=false}
+ if(!form.isConnected||!modal.open||!S)return;
  Object.assign(body,{op:'file-add',type:f.type,name:f.name,data:encoded})
  }else if(form.id==='percent')Object.assign(body,{op:'progress',progress:+data.progress});
  else Object.assign(body,{op:'comment',text:data.text});
@@ -815,15 +882,23 @@ async function change(el){
  if(await mutate(f))details(task(id))
  }
 }
-root.addEventListener('click',e=>{const el=e.target.closest('[data-do]');if(el&&!loading)click(el).catch(failure)});
-root.addEventListener('change',e=>change(e.target).catch(failure));
+root.addEventListener('click',e=>{
+ const el=e.target.closest('[data-do]');
+ if(!el)return;
+ if(resolveRecovery){
+   if(['checkSave','retrySave','close'].includes(el.dataset.do))resolveRecovery(el.dataset.do==='retrySave');
+   return
+ }
+ if(!loading)click(el).catch(failure)
+});
+root.addEventListener('change',e=>{if(!loading)change(e.target).catch(failure)});
 root.addEventListener('submit',e=>{e.preventDefault();if(!loading)submitForm(e.target).catch(failure)});
 root.addEventListener('input',e=>{
  if(e.target.id==='search'){q=e.target.value;const idx=e.target.selectionStart;page=0;selected.clear();render();$('#search').focus();$('#search').setSelectionRange(idx,idx)}
  if(e.target.name==='find')$$('.picks label').forEach(x=>x.hidden=!x.textContent.toLowerCase().includes(e.target.value.toLowerCase()));
  else if(e.target.closest('dialog form'))dirty=true
 });
-modal.addEventListener('cancel',e=>{e.preventDefault();closeModal()});
+modal.addEventListener('cancel',e=>{e.preventDefault();if(resolveRecovery)resolveRecovery(false);else closeModal()});
 root.addEventListener('keydown',e=>{if(e.target.matches('.card')&&['Enter',' '].includes(e.key)){e.preventDefault();e.target.click()}});
 root.addEventListener('dragstart',e=>{if(e.target.tagName==='IMG'&&!e.target.closest('.card'))return e.preventDefault();dragged=task(e.target.closest('.card')?.dataset.id);if(!dragged?.operate)return e.preventDefault();e.dataTransfer.setData('text/plain',dragged.id)});
 root.addEventListener('dragover',e=>{if(dragged&&e.target.closest('.column'))e.preventDefault()});
@@ -831,11 +906,11 @@ root.addEventListener('drop',e=>{const col=e.target.closest('.column');if(!col||
 root.addEventListener('dragend',()=>dragged=null);
 listen(window,'offline',()=>message(tr('Offline · edits need a connection','دون اتصال · التعديل يتطلب الاتصال')));
 // Do not reuse sensitive data from a cached history entry.
-listen(window,'pagehide',()=>{revision++;S=null;modal.replaceChildren();app.replaceChildren()});
+listen(window,'pagehide',()=>{revision++;S=null;resolveRecovery?.(false);modal.replaceChildren();app.replaceChildren()});
 listen(window,'pageshow',e=>{if(e.persisted)location.reload()});
 listen(document,'visibilitychange',()=>{if(!document.hidden&&S)requestSync()});
 const poll=setInterval(async()=>{
- if(!S||document.hidden||loading||syncing)return;
+ if(!S||document.hidden||(loading&&!resolveRecovery)||syncing)return;
  try{if(busy())await call('me');else requestSync()}catch(e){failure(e)}
 },60000);
 const ready=boot().then(()=>{
@@ -852,7 +927,7 @@ return {
   details(t);return true;
  },
  destroy(){
-  revision++;S=null;lifecycle.abort();clearInterval(poll);clearTimeout(notice);
+  revision++;S=null;resolveRecovery?.(false);lifecycle.abort();clearInterval(poll);clearTimeout(notice);
   updates?.close();modal.close();root.replaceChildren();
  }
 };

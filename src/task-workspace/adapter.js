@@ -9,6 +9,8 @@ function webAdapter(root,signal,bridge) {
  const client=root.supabaseClient;
  if(!client||String(client.supabaseUrl).replace(/\/$/,'')!==cfg.supabaseUrl)deny();
  let actor;
+ // Only an acknowledged upload may skip the storage step on the same in-memory retry.
+ const uploaded=new WeakMap();
  const listener=client.auth.onAuthStateChange((event,session)=>{
    if(actor&&(!session||session.user.id!==actor||event==='SIGNED_OUT')){
      actor=null;root.document.body.replaceChildren();root.location.replace('/index.html')
@@ -41,8 +43,11 @@ function webAdapter(root,signal,bridge) {
      const {object,saved}=await rpc(plan);
      if(saved)return saved;
      if(!object?.startsWith(plan.targets[0].id+'/'+actor+'/v2-'+plan.key+'.'))deny();
-     const {error}=await client.storage.from('task-attachments').upload(object,bytes,{contentType:metadata.type,upsert:false});
-     if(error)deny(400);
+     if(uploaded.get(body)!==object){
+       const {error}=await client.storage.from('task-attachments').upload(object,bytes,{contentType:metadata.type,upsert:false});
+       if(error)deny(400);
+       uploaded.set(body,object);
+     }
      return rpc({...plan,op:'file-link'});
    }
    const row=await rpc(body);

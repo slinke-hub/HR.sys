@@ -530,6 +530,127 @@ async function run(){
   assert.equal(await metric('completed'),'—');
   assert.equal(await page.evaluate(()=>testData.writes.length),0);
   console.log('PASS scoped reports, shared tasks, Riyadh completion dates, filter-preserving drill and return');
+  // A synthetic server commits, but its first reply never arrives. Its receipt is keyed by request.
+  await page.goto(origin+'/?view=tasks');
+  await page.evaluate(()=>{
+    document.body.classList.remove('login-screen');
+    document.documentElement.lang=currentLang=window.currentLang='en';
+    document.documentElement.dir='ltr';
+    const rpc=supabaseClient.rpc;
+    const receipts=new Map();
+    Object.assign(testData,{calls:[],commits:0,mode:'lost',uploads:0,failRead:false});
+    supabaseClient.storage={from:()=>({upload:async()=>{testData.uploads++;return {error:null}}})};
+    supabaseClient.rpc=async(name,{b})=>{
+      testData.calls.push(structuredClone(b));
+      if(b.op==='read'&&testData.failRead){
+        testData.failRead=false;
+        return {error:{},status:503};
+      }
+      if(['me','read'].includes(b.op)){
+        const result=await rpc(name,{b});
+        if(b.op==='read'){
+          if(b.cursor)result.data.tasks=result.data.tasks.slice(1);
+          else{result.data.tasks=result.data.tasks.slice(0,1);result.data.next=testData.id}
+        }
+        return result;
+      }
+      if(b.op==='prepare')return {data:{ticket:crypto.randomUUID()}};
+      if(b.op==='file-plan')return {data:{object:b.targets[0].id+'/'+testData.actor+'/v2-'+b.key+'.txt'}};
+      if(testData.mode==='conflict')return {error:{code:'PT409'},status:409};
+      if(testData.mode==='denied')return {error:{code:'42501'},status:403};
+      if(receipts.has(b.key))return {data:receipts.get(b.key)};
+      const data={id:testData.rows[1].id};
+      receipts.set(b.key,data);
+      testData.commits++;
+      if(testData.mode==='lost')return {error:{},status:503};
+      if(testData.mode==='refresh')testData.failRead=true;
+      return {data};
+    };
+    return window.testStart();
+  });
+  const waitFor=selector=>page.waitForSelector(host+selector,{visible:true});
+  const savedCalls=op=>page.evaluate(op=>testData.calls.filter(c=>c.op===op),op);
+  const launchCreate=async(assigned=false)=>{
+    await click('.tools [data-do=new]');
+    await page.$eval(host+'#editor [name=title]',el=>el.value='Retry fixture');
+    if(assigned)await click('#editor [name=assignee]');
+    await click('#editor [type=submit]');
+  };
+  const retryOnce=async(op,total)=>{
+    await waitFor('[data-do=retrySave]');
+    const count=(await savedCalls(op)).length;
+    await click('[data-do=retrySave]');
+    await page.waitForFunction(()=>!document.querySelector('#hrTaskWorkspace').shadowRoot.querySelector('dialog[open]'));
+    const calls=await savedCalls(op);
+    assert.equal(calls.length,count+1);
+    assert.deepEqual(calls.at(-1),calls.at(-2));
+    assert.equal(await page.evaluate(()=>testData.commits),total);
+  };
+  await waitFor('article.card');
+  assert.equal((await state()).rows,2);
+  assert.deepEqual((await savedCalls('read')).map(r=>r.limit),[100,100]);
+  await launchCreate();
+  await retryOnce('create',1);
+  assert.ok(!(await savedCalls('create'))[0].people);
+  await launchCreate(true);
+  assert.equal((await savedCalls('confirm')).length,0);
+  await click('[data-do=confirm]');
+  await retryOnce('confirm',2);
+  assert.equal((await savedCalls('prepare')).length,1);
+  assert.deepEqual((await savedCalls('prepare'))[0].body.people,[await page.evaluate(()=>testData.actor)]);
+  await click('article.card[data-id="44444444-4444-4444-8444-444444444444"]');
+  await page.$eval(host+'#upload input',el=>{
+    const transfer=new DataTransfer();
+    transfer.items.add(new File(['synthetic'],'test.txt',{type:'text/plain'}));
+    el.files=transfer.files;
+  });
+  await click('#upload [type=submit]');
+  await waitFor('[data-do=retrySave]');
+  await click('[data-do=retrySave]');
+  await waitFor('#comment');
+  assert.equal(await page.evaluate(()=>testData.uploads),1);
+  const links=await savedCalls('file-link');
+  assert.equal(links.length,2);
+  assert.deepEqual(links[0],links[1]);
+  await page.$eval(host+'#comment textarea',el=>el.value='Synthetic update');
+  await click('#comment [type=submit]');
+  await waitFor('[data-do=checkSave]');
+  await click('[data-do=checkSave]');
+  await waitFor('.tools [data-do=new]');
+  assert.equal((await savedCalls('comment')).length,1);
+  assert.equal(await page.evaluate(()=>testData.commits),4);
+  console.log('PASS paginated reads, duplicate-safe task, assignment and file retries, refresh-only comment check');
+  // Errors below are expected. Keep asserting the exact instrumented failures.
+  assert.equal(errors.length,0,errors.join('\n').slice(0,740));
+  const expectFailure=async message=>{
+    assert.equal(errors.length,1,errors.join('\n').slice(0,740));
+    assert.equal(errors.shift().split('\n')[0],'Error: '+message);
+  };
+  await page.evaluate(()=>testData.mode='refresh');
+  await launchCreate();
+  await waitFor('[data-do=retry]');
+  assert.match(await page.$eval(host+'#app',el=>el.innerText),/Saved\. Tasks could not reload/);
+  await expectFailure('saved');
+  const creates=(await savedCalls('create')).length;
+  await click('[data-do=retry]');
+  await waitFor('article.card');
+  assert.equal((await savedCalls('create')).length,creates);
+  await page.evaluate(()=>testData.mode='conflict');
+  await click('article.card[data-id="44444444-4444-4444-8444-444444444444"]');
+  await click('dialog [data-do=edit]');
+  await click('#editor [type=submit]');
+  await waitFor('#toast');
+  assert.match(await page.$eval(host+'#toast',el=>el.textContent),/Task changed/);
+  await expectFailure('409');
+  assert.equal((await savedCalls('edit')).length,1);
+  assert.equal(await exists('[data-do=retrySave],dialog[open]'),false);
+  await page.evaluate(()=>testData.mode='denied');
+  await launchCreate();
+  await waitFor('[data-do=retry]');
+  await expectFailure('403');
+  assert.equal(await exists('article.card,[data-do=retrySave],#editor'),false);
+  assert.equal(await page.evaluate(()=>testData.commits),5);
+  console.log('PASS failed refresh never repeats a write, conflicts require review and denied access clears data');
   assert.equal(errors.length,0,errors.join('\n').slice(0,740));
  }catch(e){console.error(errors.slice(-6));throw e}
  }finally{await browser.close()}
