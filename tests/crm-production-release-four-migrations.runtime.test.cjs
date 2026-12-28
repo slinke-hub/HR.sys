@@ -9,7 +9,8 @@ const schemaFile = process.env.HRSYS_PRODUCTION_SCHEMA_FILE;
 const workflowCompatibility = path.join(root, 'supabase', 'migrations', '20261111100000_crm_workflow_kind_constraint_compatibility.sql');
 const migrations = [
   ['20261112100000_crm_production_release_foundation.sql', 'D9B5934102B646589B2A20B17BC4BC4EF3D03B2CA788D25B7AC88AB57FA308B9'],
-  ['20261112110000_mq20_production_release_execution.sql', '43220CFA78B8877F55D288831D1D712D5E96E6F5D16D3147371627DCE21D1294'],
+  // 3365536e updated record_task_activity's guard to canonicalize line endings.
+  ['20261112110000_mq20_production_release_execution.sql', '2BE3EB030F05CCFF6F1FC5B793A668C9D9871A91BCAB6B0A364C0059A9E538CE'],
   ['20261112120000_crm_production_security_compatibility.sql', '6A4F642A5FD612F74C77800E1CBECD6FC0FBF179AEBA7BFCC7627F3A5B63B7EB'],
   ['20261113100000_crm_production_authorized_read_policy_hardening.sql', 'B3DF3213109F78D37E0F9E099948204DDD82E270A53CC91ED9535A46D0F7EE26'],
 ];
