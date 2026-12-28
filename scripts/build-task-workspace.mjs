@@ -38,7 +38,7 @@ export function mount(host,bridge){
      const bottom=viewport?.scale===1?viewport.height:window.innerHeight;
      const bar=nav?.getBoundingClientRect();
      const docked=bar?.width>window.innerWidth*.8&&bar.top>top&&getComputedStyle(nav).position==='fixed';
-     height=Math.max(160,Math.min(bottom,panel?.getBoundingClientRect().bottom??bottom,docked?bar.top:bottom)-top-8);
+     height=Math.max(112,Math.min(bottom,panel?.getBoundingClientRect().bottom??bottom,docked?bar.top:bottom)-top-8);
    }
    host.style.setProperty('--workspace-height',height+'px');
  };
