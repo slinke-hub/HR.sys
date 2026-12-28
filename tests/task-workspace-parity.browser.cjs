@@ -651,6 +651,109 @@ async function run(){
   assert.equal(await exists('article.card,[data-do=retrySave],#editor'),false);
   assert.equal(await page.evaluate(()=>testData.commits),5);
   console.log('PASS failed refresh never repeats a write, conflicts require review and denied access clears data');
+  // Keyboard navigation never changes workflow state. Reordering is a personal preference.
+  for(const [width,height,lang] of [[1062,804,'en'],[820,1100,'ar'],[390,844,'en'],[360,780,'ar']]){
+    await page.setViewport({width,height,isMobile:width<1000,hasTouch:width<1000});
+    await page.goto(origin+'/?view=tasks');
+    await page.evaluate(lang=>{
+      document.body.classList.remove('login-screen');
+      document.documentElement.lang=currentLang=window.currentLang=lang;
+      document.documentElement.dir=lang==='ar'?'rtl':'ltr';
+      const {rows,writes}=testData;
+      const base=rows[1];
+      rows.splice(0);
+      for(let i=0;i<10;i++)rows.push({...base,id:crypto.randomUUID(),title:'Card '+i,position:i,
+        people:[],due_date:'2026-02-28',status:i===9?'in_progress':'todo',operate:i!==9,
+        files:[{id:crypto.randomUUID(),name:'test.txt',by:testData.actor,time:base.created_at}]});
+      const rpc=supabaseClient.rpc;
+      supabaseClient.rpc=async(name,{b})=>{
+        if(b.op==='prefs'){writes.push(structuredClone(b));return {data:{}}}
+        const r=await rpc(name,{b});
+        if(b.op==='read'){
+          r.data.complete=false;
+          r.data.prefs.light=lang==='ar';
+          r.data.prefs.columns=[];
+        }
+        return r;
+      };
+      return testStart();
+    },lang);
+    await waitFor('#kanban .card');
+    const focused=()=>page.evaluate(()=>{
+      const root=document.querySelector('#hrTaskWorkspace').shadowRoot;
+      const el=root.activeElement,col=el?.closest('.column');
+      if(!col)return null;
+      const rect=el.getBoundingClientRect(),board=root.querySelector('#kanban').getBoundingClientRect();
+      return {title:el.querySelector('h3')?.textContent,lane:col.dataset.lane,outline:getComputedStyle(el).outlineStyle,
+        visible:rect.left>=board.left-2&&rect.right<=board.right+2&&rect.bottom<=board.bottom+2&&
+          rect.top>=col.querySelector('.lane').getBoundingClientRect().bottom-1};
+    });
+    const press=key=>page.keyboard.press(key);
+    const forward=lang==='ar'?'ArrowLeft':'ArrowRight',backward=lang==='ar'?'ArrowRight':'ArrowLeft';
+    assert.equal(await page.$$eval(host+'#kanban article[tabindex="0"]',els=>els.length),2);
+    assert.ok(await page.$$eval(host+'#kanban .column',els=>els.every(c=>c.scrollWidth<=c.clientWidth+1)));
+    assert.ok(await page.$$eval(host+'footer .badge',els=>els.every(b=>b.clientHeight<34)));
+    const minimumContrast=await page.$eval(host+'#kanban .card',card=>{
+      const rgb=color=>color.match(/[\d.]+/g).map(Number);
+      const luminance=values=>values.slice(0,3).reduce((sum,x,i)=>{
+        const c=x/255;
+        return sum+[.2126,.7152,.0722][i]*(c<=.04045?c/12.92:((c+.055)/1.055)**2.4);
+      },0);
+      return Math.min(...[...card.querySelectorAll('footer .badge,h3,.card-people')].map(el=>{
+        const style=getComputedStyle(el),fg=luminance(rgb(style.color));
+        const below=rgb(getComputedStyle(card).backgroundColor);
+        const layers=rgb(style.backgroundColor),alpha=layers[3]??1;
+        const bg=luminance(below.map((v,i)=>layers[i]*alpha+v*(1-alpha)));
+        return (Math.max(fg,bg)+.05)/(Math.min(fg,bg)+.05);
+      }));
+    });
+    assert.ok(minimumContrast>=4.5,'Card text contrast '+minimumContrast+' at '+width);
+    await page.focus(host+'#kanban');
+    await press('ArrowDown');
+    assert.equal((await focused()).title,'Card 0');
+    await press('End');
+    assert.deepEqual(await focused(),{lane:'todo',title:'Card 8',outline:'solid',visible:true});
+    await press('Home');
+    await press('ArrowDown');
+    assert.equal((await focused()).title,'Card 1');
+    await press('ArrowUp');
+    await press(forward);
+    assert.equal((await focused()).title,'Card 9');
+    assert.equal((await focused()).visible,true,'First card cleared the sticky header at '+width);
+    await press('Space');
+    await waitFor('dialog[open]');
+    assert.equal(await exists('#change'),false);
+    await press('Escape');
+    await press(forward);
+    assert.equal((await focused()).lane,'review');
+    await press(backward);
+    await press(backward);
+    assert.equal((await focused()).title,'Card 0');
+    await press('Enter');
+    await waitFor('#change');
+    assert.equal(await exists('#change option[value=completed]'),false);
+    assert.equal(await page.$eval(host+'#change [data-do=up]',el=>el.disabled),true);
+    assert.equal(await page.$eval(host+'#change [type=submit]',el=>el.disabled),true);
+    assert.equal(await page.evaluate(()=>testData.writes.length),0);
+    assert.ok(await page.$eval(host+'#change',el=>el.scrollWidth<=el.clientWidth+1&&
+      [...el.querySelectorAll('button,select')].every(b=>b.offsetHeight>=44&&b.offsetWidth>=44)));
+    if(width<1000)await page.tap(host+'#change [data-do=down]');
+    else{await page.focus(host+'#change [data-do=down]');await press('Enter')}
+    await page.waitForFunction(()=>/2 (of|من) 9/.test(document.querySelector('#hrTaskWorkspace').shadowRoot.querySelector('#change output').textContent));
+    assert.deepEqual(await page.evaluate(()=>testData.writes.map(w=>[w.op,Object.keys(w.prefs).includes('lanes')])),[['prefs',false]]);
+    await press('Escape');
+    await page.waitForFunction(()=>document.querySelector('#hrTaskWorkspace').shadowRoot.activeElement?.matches('article.card'));
+    assert.equal((await focused()).title,'Card 0');
+    assert.equal((await focused()).visible,true);
+    await press('ArrowUp');
+    assert.equal((await focused()).title,'Card 1');
+    await page.select(picker,'list');
+    await click('td [data-do=details]');
+    await waitFor('#change');
+    assert.match(await page.$eval(host+'#change output',e=>e.textContent),/2 (of|من) 9/);
+    await press('Escape');
+  }
+  console.log('PASS focused card and dialog return, LTR/RTL keys, touch reorder, read-only and completion restrictions');
   assert.equal(errors.length,0,errors.join('\n').slice(0,740));
  }catch(e){console.error(errors.slice(-6));throw e}
  }finally{await browser.close()}

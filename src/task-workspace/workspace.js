@@ -97,7 +97,7 @@ const fmt=(s,options={month:'short',day:'numeric'})=>s?dateObj(s).toLocaleDateSt
 const dayOf=s=>dateObj(s).getUTCDay();
 const done=t=>t.status==='completed',late=t=>!!t.due_date&&!done(t)&&t.due_date<S.today;
 const percent=t=>done(t)?100:t.checklist?.length?Math.round(100*t.checklist.filter(x=>x.done).length/t.checklist.length):t.progress;
-const meter=p=>`<div class="meter" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${p}"><i style="width:${p}%"></i></div>`;
+const meter=p=>`<div class="meter" role="progressbar" aria-label="${L('progress')}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${p}"><i style="width:${p}%"></i></div>`;
 const localDate=time=>time&&Number.isFinite(Date.parse(time))?new Date(time).toLocaleDateString('sv-SE',{timeZone:'Asia/Riyadh'}):'';
 function cycleMs(t){
  const ms=Date.parse(t.completed_at)-Date.parse(t.started_at);
@@ -139,7 +139,14 @@ async function sync(){
 function requestSync(){waiting=true;void sync()}
 updates?.addEventListener('message',requestSync);
 listen(window,'online',requestSync);
-modal.addEventListener('close',()=>void sync());
+modal.addEventListener('close',()=>{
+ if(!modal.open&&focusId){
+   const source=focusId;
+   focusId=null;
+   if(!source.isConnected&&!app.inert)restoreControl(source);
+ }
+ void sync()
+});
 root.addEventListener('focusout',()=>queueMicrotask(sync));
 root.addEventListener('change',()=>queueMicrotask(sync));
 root.addEventListener('dragend',()=>queueMicrotask(sync));
@@ -270,7 +277,7 @@ function viewPicker(){
 }
 function toolbar(){
  return `${bridge?'':standaloneHeader()}
- <div class="tools${bridge?' embedded-tools':''}"><label class="search">${icon('search')}<input id="search" type="search" placeholder="${tr('Search tasks...','بحث في المهام...')}" value="${esc(q)}"></label>
+ <div class="tools${bridge?' embedded-tools':''}"><label class="search">${icon('search')}<input id="search" aria-label="${tr('Search tasks','بحث في المهام')}" type="search" placeholder="${tr('Search tasks...','بحث في المهام...')}" value="${esc(q)}"></label>
  ${boardSelect()}${bridge?viewPicker():`<div class="layout">${[['list','list'],['board','table-2'],['calendar','calendar-days']].map(([k,i])=>btn('nav',L(k),i,'solo '+(view===k?'on':''),k)).join('')}</div>`}
  ${btn('filters',tr('Filters','تصفية')+(Object.values(filters).some(Boolean)?' •':''),'filter','filter')}
  ${btn('overview',tr('Overview','نظرة عامة'),'chart-no-axes-column','solo collapse')}
@@ -278,10 +285,14 @@ function toolbar(){
  ${listId?btn("listScope",bridge.tools().lists.find(l=>l.id===listId)?.name||L("all"),"x","list-filter"):""}${bridge?taskToolsButton():''}<span class="grow"></span>${view==='board'?btn('column',tr('Add Column','إضافة عمود'),'','outline'):''}
  ${btn('new',tr('Add Task','إضافة مهمة'),'plus','primary')}${btn('settings',tr('Board Settings','إعدادات اللوحة'),'settings','solo')}</div>`
 }
-function card(t){
+function card(t,index){
  const people=bridge?.people(t.id);
  let ck=t.checklist||[], progress=percent(t);
- return `<article tabindex="0" role="button" data-do="details" data-id="${t.id}" draggable="${!!t.operate}" class="card">
+ const summary=[t.title,L(t.priority),late(t)?L('late'):'',t.due_date?fmt(t.due_date):'',
+   people?.assigned||t.people.map(name).join(', ')||L('unassigned'),
+   t.comments.length?tr('Comments','التعليقات')+' '+t.comments.length:'',
+   t.files.length?tr('Attachments','المرفقات')+' '+t.files.length:''].filter(Boolean).join(' · ');
+ return `<article tabindex="${view==='board'&&index>0?'-1':'0'}" role="button" aria-label="${esc(summary)}" ${view==='board'?'aria-describedby="boardKeys"':''} data-do="details" data-id="${t.id}" draggable="${!!t.operate}" class="card">
  <h3><bdi>${esc(t.title)}</bdi>${['high','urgent'].includes(t.priority)&&!done(t)?`<span title="${L(t.priority)}" class="${esc(t.priority)}">${icon('flag')}</span>`:''}</h3>
  ${t.description?`<p><bdi>${esc(t.description)}</bdi></p>`:''}
  ${t.cover?`<img draggable="false" class="cover ${t.cover}" alt="${esc(t.title)}" src="/${t.cover==='stage'?'stage':'booth'}.png">`:''}
@@ -289,7 +300,7 @@ function card(t){
  ${ck.length?`<p>${icon('square-check')} ${ck.filter(x=>x.done).length}/${ck.length} ${tr('completed','مكتمل')}</p>`:progress!=null&&!done(t)?meter(progress):''}
  ${t.badge?`<span class="badge ${t.badge.startsWith('Ready')?'green':''}">${esc(ar?(t.badge.startsWith('Ready')?'جاهز للموافقة':'بانتظار ملاحظات العميل'):t.badge)}</span>`:''}
  ${people?`<small class="card-people">${tr('Created by','أنشأها')} <bdi>${esc(people.creator)}</bdi><br>${tr('Assigned to','المكلفون')} <bdi>${esc(people.assigned)}</bdi></small>`:''}
- <footer>${avatars(t)}<span class="grow"></span>${t.comments.length?icon('message-circle')+' '+t.comments.length:''} ${t.files.length?icon('paperclip')+' '+t.files.length:''} ${t.due_date?`<time class="badge ${late(t)?'red':''}">${fmt(t.due_date)}</time>`:''}</footer></article>`
+ <footer>${avatars(t)}<span class="grow"></span>${t.comments.length?'<span class="task-count">'+icon('message-circle')+' '+t.comments.length+'</span>':''} ${t.files.length?'<span class="task-count">'+icon('paperclip')+' '+t.files.length+'</span>':''} ${t.due_date?`<time class="badge ${late(t)?'red':''}">${fmt(t.due_date)}</time>`:''}</footer></article>`
 }
 function columns(){
  const known=[...new Set([...statuses,...S.tasks.map(t=>t.status)])];
@@ -297,11 +308,12 @@ function columns(){
  return [...cols,...known.filter(k=>!cols.some(c=>c.id===k)).map(k=>({id:k,status:k}))];
 }
 const lane=t=>columns().find(c=>c.id===prefs.lanes?.[t.id]&&c.status===t.status)?.id||t.status;
+const laneItems=(rows,id)=>rows.filter(t=>lane(t)===id).sort((a,b)=>(prefs.order?.[a.id]??a.position)-(prefs.order?.[b.id]??b.position));
 function board(rows){
  const lanes=columns();
- return `<div id="kanban" tabindex="0" role="region" aria-label="${tr('Task columns','أعمدة المهام')}">${lanes.map((c,i)=>{
- const list=rows.filter(t=>lane(t)===c.id).sort((a,b)=>(prefs.order?.[a.id]??a.position)-(prefs.order?.[b.id]??b.position));
- return `<section class="column" data-lane="${esc(c.id)}"><div class="lane"><h2>${esc(columnLabel(c))}</h2><b>${list.length}</b>
+ return `<span hidden id="boardKeys">${tr('Use arrow keys to browse tasks and columns. Press Enter or Space to open a task.','استخدم الأسهم للتنقل بين المهام والأعمدة. اضغط مفتاح الإدخال أو المسافة لفتح المهمة.')}</span><div aria-describedby="boardKeys" id="kanban" tabindex="0" role="region" aria-label="${tr('Task columns','أعمدة المهام')}">${lanes.map((c,i)=>{
+ const list=laneItems(rows,c.id);
+ return `<section class="column" aria-labelledby="lane-${i}" data-lane="${esc(c.id)}"><div class="lane"><h2 id="lane-${i}" tabindex="-1">${esc(columnLabel(c))}</h2><b>${list.length}</b>
  <span class="lane-steps">
  ${btn('previousLane',tr('Previous column','العمود السابق'),ar?'chevron-right':'chevron-left','solo','',i?'':'disabled')}
  ${btn('nextLane',tr('Next column','العمود التالي'),ar?'chevron-left':'chevron-right','solo','',i+1<lanes.length?'':'disabled')}
@@ -335,7 +347,62 @@ function activity(rows,all=false){
  return `<div class="panel feed"><h2>${tr('Team Activity','نشاط الفريق')}</h2>${entries.slice(0,all?entries.length:3).map(e=>`<button data-do="details" data-id="${e.t.id}">${face(e.by)}<span><b>${esc(name(e.by))}</b> ${esc(e.to==='completed'?tr('completed','أكمل'):verbs()[e.event]||tr(e.event,'حدّث'))} “${esc(e.t.title)}” ${Array.isArray(e.people)?esc(e.people.map(name).join(', ')):''}<time>${ago(e.time)}</time></span></button>`).join('')||'—'}</div>`
 }
 function quick(all=false){return `<div class="panel quick"><h2>${tr('Quick Filters','تصفية سريعة')}</h2>${(all?['mine','important','week','late','unassigned']:['mine','important','week']).map(k=>`<button type="button" role="switch" aria-checked="${!!filters[k]}" data-do="toggle" data-id="${k}">${L(k)}<i></i></button>`).join('')}</div>`}
+// Arrow keys only move focus. Opening a card is always a separate action.
+function focusBoard(target){
+ if(!target)return;
+ target.focus({preventScroll:true});
+ const column=target.closest('.column'),board=$('#kanban');
+ const bounds=board.getBoundingClientRect(),box=column.getBoundingClientRect();
+ const dx=box.left<bounds.left?box.left-bounds.left:box.right>bounds.right?box.right-bounds.right:0;
+ if(dx)board.scrollBy({left:dx,behavior:'instant'});
+ const scroll=column.scrollHeight>column.clientHeight+1?column:board;
+ const rect=target.getBoundingClientRect(),area=scroll.getBoundingClientRect();
+ const heading=column.querySelector('.lane');
+ const inset=parseFloat(getComputedStyle(scroll).paddingTop)||0;
+ const top=area.top+inset+(getComputedStyle(heading).position==='sticky'?heading.offsetHeight:0)+4;
+ const bottom=area.top+scroll.clientHeight-4;
+ if(target.matches('.lane h2'))scroll.scrollTop=0;
+ else if(rect.top<top||rect.height>bottom-top)scroll.scrollTop+=rect.top-top;
+ else if(rect.bottom>bottom)scroll.scrollTop+=rect.bottom-bottom;
+}
+function boardKeys(e){
+ const el=e.target;
+ if(e.altKey||e.ctrlKey||e.metaKey||e.shiftKey||e.isComposing)return;
+ if(el.matches('.card')&&['Enter',' '].includes(e.key)){
+   e.preventDefault();if(!e.repeat)el.click();return
+ }
+ if(!el.closest('#kanban')||!el.matches('#kanban,.card,.lane h2')||!['ArrowLeft','ArrowRight','ArrowUp','ArrowDown','Home','End'].includes(e.key))return;
+ e.preventDefault();
+ let column=el.closest('.column')||$('#kanban .column');
+ const cards=[...column.querySelectorAll('.card')];
+ let index=cards.indexOf(el);
+ if(el.id==='kanban')index=0;
+ else if(e.key==='ArrowLeft'||e.key==='ArrowRight'){
+   const next=(e.key==='ArrowRight')!==ar;
+   column=next?column.nextElementSibling:column.previousElementSibling;
+   if(!column)return;
+ }else if(e.key==='Home')index=0;
+ else if(e.key==='End')index=cards.length-1;
+ else index+=e.key==='ArrowDown'?1:-1;
+ const dest=column.querySelectorAll('.card');
+ focusBoard(dest[Math.max(0,Math.min(index,dest.length-1))]||column.querySelector('.lane h2'))
+}
+function restoreControl(el){
+ if(!el||modal.open||app.inert||!S)return;
+ if(el.matches('article.card')&&view==='board'){
+   const target=$$('#kanban .card').find(c=>c.dataset.id===el.dataset.id);
+   if(target)focusBoard(target);
+   else $('#kanban')?.focus({preventScroll:true});
+   return
+ }
+ const key=el.dataset.change?'change':'do';
+ if(!el.dataset[key])return;
+ const target=$$('[data-'+key+']').find(other=>other.dataset[key]===el.dataset[key]&&other.dataset.id===el.dataset.id&&
+   other.tagName===el.tagName&&other.className===el.className&&other.getClientRects().length);
+ target?.focus({preventScroll:true})
+}
 function render(){
+ const previous=app.contains(root.activeElement)?root.activeElement:null;
  if(!S.pipeline&&view==='board')view='list';
  let old=$('#kanban'),offset=[old?.scrollLeft||0,old?.scrollTop||0],scroll=$('.scroll')?.scrollTop||0;
  const laneScroll=new Map($$('.column').map(c=>[c.dataset.lane,c.scrollTop]));
@@ -351,6 +418,7 @@ function render(){
  if(!S.create)app.querySelectorAll('[data-do="new"]').forEach(e=>e.remove());
  if(!S.pipeline)app.querySelectorAll('[data-id="board"][data-do="nav"]').forEach(e=>e.remove());
  if(!S.complete)app.querySelectorAll('[data-lane="completed"] [data-do="new"]').forEach(e=>e.remove());
+ if(previous)restoreControl(previous);
  icons();
 }
 
@@ -597,6 +665,36 @@ async function sharedAction(action,id){
  if(action==='finish')return finishTask(task(id));
  await bridge.run(action,id);
 }
+function updatePosition(t){
+ const form=$('#change');
+ if(!form||form.dataset.id!==t.id)return;
+ const items=laneItems(visible(),lane(t)),i=items.findIndex(x=>x.id===t.id);
+ const position=form.querySelector('.task-position');
+ position.hidden=i<0;
+ position.querySelector('output').textContent=tr('Board position · '+(i+1)+' of '+items.length,
+   'الترتيب في اللوحة · '+(i+1)+' من '+items.length);
+ position.querySelector('[data-do=up]').disabled=i<=0;
+ position.querySelector('[data-do=down]').disabled=i<0||i===items.length-1;
+}
+async function stepCard(t,delta){
+ if(!t?.operate||loading)return;
+ const l=lane(t),visibleItems=laneItems(visible(),l);
+ const index=visibleItems.findIndex(x=>x.id===t.id),neighbor=visibleItems[index+delta];
+ if(index<0||!neighbor)return;
+ // Swap only the two visible cards in the personal order. Keep hidden cards in their slots.
+ const all=laneItems(S.tasks,l),i=all.indexOf(t),j=all.indexOf(neighbor);
+ [all[i],all[j]]=[all[j],all[i]];
+ const before=prefs.order;
+ loading=true;
+ try{
+   prefs.order={...before,...Object.fromEntries(all.map((item,n)=>[item.id,n]))};
+   await savePrefs();
+   updatePosition(t);
+   const button=$('#change [data-do='+(delta<0?'up':'down')+']');
+   if(button?.disabled)$('#change .task-position button:enabled')?.focus({preventScroll:true})
+ }catch(e){prefs.order=before;throw e}
+ finally{loading=false;void sync()}
+}
 function details(t){
  if(!t)return message(tr('Task unavailable','المهمة غير متاحة'));
  const info=[[L('status'),L(t.status)],[L('priority'),L(t.priority)],[L('projects'),projectName(t.project_id)],[L('category'),L(t.category)],[L('start_date'),fmt(t.start_date)],[L('due_date'),fmt(t.due_date)],[L('progress'),percent(t)!=null?percent(t)+'%':'—'],[tr('Estimate','المدة'),t.estimated_time],[L('related'),t.related?name(t.related):'—']];
@@ -604,13 +702,17 @@ function details(t){
  <h3>${tr('Task details','تفاصيل المهمة')}</h3>
  <dl>${info.map(([k,v])=>`<div><dt>${esc(k)}</dt><dd>${esc(v||'—')}</dd></div>`).join('')}</dl>
  ${t.operate?'<h3>'+tr('Update progress','تحديث التقدم')+'</h3>':''}
- ${t.operate?`<form id="change" class="bar" data-id="${t.id}">${select('lane',columns().filter(c=>statuses.includes(c.status)).map(c=>[c.id,columnLabel(c)]),lane(t))}${submit(tr('Move','نقل'))}${btn('up',tr('Move up','تحريك لأعلى'),'arrow-up','solo',t.id)}${btn('down',tr('Move down','تحريك لأسفل'),'arrow-down','solo',t.id)}</form>
- ${t.native_task&&!t.checklist?.length&&!done(t)?`<form id="percent" data-id="${t.id}" class="bar">${input('progress',t.progress??0,'number','required min="0" max="100"')}${submit(L('progress'))}</form>`:''}`:''}
+ ${t.operate?`<form id="change" class="bar" data-id="${t.id}">
+ <label>${tr('Move to column','نقل إلى عمود')}${select('lane',columns().filter(c=>statuses.includes(c.status)&&(c.status!=='completed'||S.complete||done(t))).map(c=>[c.id,columnLabel(c)]),lane(t))}</label>
+ <button type="submit" disabled>${tr('Move','نقل')}</button>
+ <div class="task-position"><output aria-live="polite"></output>
+ ${btn('up',tr('Move up','تحريك لأعلى'),'arrow-up','solo',t.id)}${btn('down',tr('Move down','تحريك لأسفل'),'arrow-down','solo',t.id)}</div></form>
+ ${t.native_task&&!t.checklist?.length&&!done(t)?`<form id="percent" data-id="${t.id}" class="bar">${input('progress',t.progress??0,'number',`aria-label="${L('progress')}" required min="0" max="100"`)}${submit(L('progress'))}</form>`:''}`:''}
  ${t.checklist?.length?'<h3>'+tr('Checklist','قائمة التحقق')+'</h3>':''}
  ${(t.checklist||[]).map((c,i)=>`<label class="bar"><input data-change="check" data-id="${t.id}" data-n="${i}" type="checkbox" ${c.done?'checked':''} ${t.manage?'':'disabled'}>${esc(c.text)}</label>`).join('')}
  <h3>${tr('Subtasks','المهام الفرعية')}</h3>${S.tasks.filter(x=>x.parent_task_id===t.id).map(x=>btn('details',x.title,'','',''+x.id)).join('')}${t.manage&&S.create?btn('subtask',tr('Add subtask','إضافة مهمة فرعية'),'plus','',t.id):''}
  <h3>${tr('Attachments','المرفقات')}</h3>${t.cover?`<img class="cover" src="/${t.cover}.png" alt="${esc(t.title)}">`:''}${t.files.map(f=>(f.local?btn('file',f.name,'download','',f.id):sharedButton('details',f.name,'folder-open',t.id))+(f.local&&['image/png','image/jpeg'].includes(f.type)?btn('preview',tr('Preview image','معاينة الصورة'),'image','solo',f.id):'')).join('')}
- ${t.attach?`<form id="upload" data-id="${t.id}"><input type="file" name="file" required accept=".txt,.png,.jpg,.jpeg,.pdf">${submit(tr('Attach · 250 KB max','إرفاق · ٢٥٠ كيلوبايت'))}</form>`:''}
+ ${t.attach?`<form id="upload" data-id="${t.id}"><input aria-label="${tr('Attach file','إرفاق ملف')}" type="file" name="file" required accept=".txt,.png,.jpg,.jpeg,.pdf">${submit(tr('Attach · 250 KB max','إرفاق · ٢٥٠ كيلوبايت'))}</form>`:''}
  <h3>${tr("What's New","آخر المستجدات")}</h3>
  ${t.comments.map(c=>`<div class="task-comment">
    <div><b><bdi>${esc(name(c.by))}</bdi></b> · <bdi>${ago(c.time)}</bdi></div>
@@ -619,7 +721,8 @@ function details(t){
  ${t.native_task||t.operate?`<form id="comment" data-id="${t.id}"><textarea name="text" dir="auto" rows="3" aria-label="${tr('Add a comment','إضافة تعليق')}" placeholder="${tr('Write a comment…','اكتب تعليقًا…')}" required maxlength="800"></textarea>${submit(tr('Post comment','إضافة تعليق'))}</form>`:''}
  <h3>${tr('Task history','سجل المهمة')}</h3>
  ${['created_at','updated_at','completed_at'].map((k,i)=>`<p>${[tr('Created','الإنشاء'),tr('Updated','التعديل'),tr('Completed','الإنجاز')][i]} · ${t[k]?new Date(t[k]).toLocaleString(ar?'ar':'en',{timeZone:'Asia/Riyadh'}):'—'}</p>`).join('')}
- ${activity([t],true)}`,true)
+ ${activity([t],true)}`,true);
+ if(t.operate)updatePosition(t);
 }
 
 let pending,back;
@@ -693,6 +796,7 @@ async function click(el){
  if(act==='previousLane'||act==='nextLane'){
    const lane=el.closest('.column');
    const target=act==='nextLane'?lane.nextElementSibling:lane.previousElementSibling;
+   if(target&&el.matches(':focus-visible'))target.querySelector('.lane h2').focus({preventScroll:true});
    if(target)$('#kanban').scrollBy({left:target.getBoundingClientRect().left-lane.getBoundingClientRect().left,
      behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'});
    return;
@@ -796,7 +900,7 @@ async function click(el){
  const c=columns().find(c=>c.id===id);
  return popup(tr('Personal column','عمود شخصي'),`<form id="column" data-id="${id}">${field(tr('Name','الاسم'),input('label',c?columnLabel(c):'','text','required maxlength="25"'))}${field(L('status'),select('status',c?[c.status]:statuses,c?.status,c?'disabled':''))}${field(tr('Position','الترتيب'),input('position',c?columns().indexOf(c)+1:columns().length+1,'number','min="1" required'))}${submit()}</form>`)
  }
- if(act==='up'||act==='down')return order(t,lane(t),$$('.column[data-lane="'+lane(t)+'"] .card').findIndex(el=>el.dataset.id===id)+(act==='up'?-1:1));
+ if(act==='up'||act==='down')return stepCard(t,act==='up'?-1:1);
  if(act==='confirm'){
  const review=pending;
  if(!review)return;
@@ -852,7 +956,7 @@ async function submitForm(form){
  return
  }
  if(form.id==='bulkMove')return mutate({op:'move',status:data.status,targets:targets(back)});
- if(form.id==='change')return move(t,data.lane);
+ if(form.id==='change')return data.lane&&data.lane!==lane(t)?move(t,data.lane):undefined;
  const body={targets:targets([t])};
  if(form.id==='upload'){
  const f=data.file;if(!f.size||f.size>250000)return message(tr('Maximum 250 KB','الحد ٢٥٠ كيلوبايت'));
@@ -869,6 +973,7 @@ async function submitForm(form){
 }
 async function change(el){
  const {change:k,id,n}=el.dataset,t=task(id);
+ if(el.form?.id==='change'&&el.name==='lane'){el.form.querySelector('[type=submit]').disabled=el.value===lane(task(el.form.dataset.id));return}
  if(el.form?.id==='filterForm')return previewFilters();
  if(k==='view')return navigate(el.value);
  if(k==='sort'){sort=el.value;page=0;return render()}
@@ -889,7 +994,10 @@ root.addEventListener('click',e=>{
    if(['checkSave','retrySave','close'].includes(el.dataset.do))resolveRecovery(el.dataset.do==='retrySave');
    return
  }
- if(!loading)click(el).catch(failure)
+ if(loading)return;
+ const opener=!modal.open&&app.contains(el);
+ click(el).catch(failure);
+ if(opener)focusId=modal.open?el:null
 });
 root.addEventListener('change',e=>{if(!loading)change(e.target).catch(failure)});
 root.addEventListener('submit',e=>{e.preventDefault();if(!loading)submitForm(e.target).catch(failure)});
@@ -899,7 +1007,13 @@ root.addEventListener('input',e=>{
  else if(e.target.closest('dialog form'))dirty=true
 });
 modal.addEventListener('cancel',e=>{e.preventDefault();if(resolveRecovery)resolveRecovery(false);else closeModal()});
-root.addEventListener('keydown',e=>{if(e.target.matches('.card')&&['Enter',' '].includes(e.key)){e.preventDefault();e.target.click()}});
+root.addEventListener('keydown',boardKeys);
+root.addEventListener('focusin',e=>{
+ if(!e.target.matches('#kanban .card'))return;
+ const old=e.target.closest('.column').querySelector('.card[tabindex="0"]');
+ if(old&&old!==e.target)old.tabIndex=-1;
+ e.target.tabIndex=0;
+});
 root.addEventListener('dragstart',e=>{if(e.target.tagName==='IMG'&&!e.target.closest('.card'))return e.preventDefault();dragged=task(e.target.closest('.card')?.dataset.id);if(!dragged?.operate)return e.preventDefault();e.dataTransfer.setData('text/plain',dragged.id)});
 root.addEventListener('dragover',e=>{if(dragged&&e.target.closest('.column'))e.preventDefault()});
 root.addEventListener('drop',e=>{const col=e.target.closest('.column');if(!col||!dragged)return;e.preventDefault();let idx=[...col.querySelectorAll('.card')].filter(x=>x.dataset.id!==dragged.id&&x.getBoundingClientRect().top+x.offsetHeight/2<e.clientY).length;move(dragged,col.dataset.lane,idx).catch(failure);dragged=null});
