@@ -20,6 +20,7 @@ const app=$('#app'),modal=$('#popup'),toast=$('#toast');
 let listId="",S,ctx,project,view='board',q='',filters={},focusId,dirty=false,loading=false,notice,dragged,selected=new Set(),page=0,sort='title',asc=1,period='month',date,menu,inspect=false;
 // The app remounts this workspace on language changes. Only standalone V2 owns a locale preference.
 let prefs={},ar=bridge?.language==='ar',light=false;
+let insightsOpen=false;
 const tr=(en,arabic)=>ar?arabic:en;
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const icon=n=>`<i data-lucide="${n}" aria-hidden="true"></i>`;
@@ -94,11 +95,11 @@ const dayOf=s=>dateObj(s).getUTCDay();
 const done=t=>t.status==='completed',late=t=>!!t.due_date&&!done(t)&&t.due_date<S.today;
 const percent=t=>done(t)?100:t.checklist?.length?Math.round(100*t.checklist.filter(x=>x.done).length/t.checklist.length):t.progress;
 const meter=p=>`<div class="meter" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${p}"><i style="width:${p}%"></i></div>`;
-const matches=(t,k)=>({mine:t.people.includes(S.me),important:['high','urgent'].includes(t.priority),week:t.due_date&&t.due_date>=add(S.today,-dayOf(S.today))&&t.due_date<=add(S.today,6-dayOf(S.today)),late:late(t),unassigned:!t.people.length,completed:done(t),person:t.people.includes(filters.person),status:t.status===filters.status,priority:t.priority===filters.priority,category:t.category===filters.category,from:t.due_date&&t.due_date>=filters.from,to:t.due_date&&t.due_date<=filters.to,finished:done(t)&&localDate(t.completed_at).startsWith(filters.finished)})[k];
+const matches=(t,k,criteria=filters)=>({mine:t.people.includes(S.me),important:['high','urgent'].includes(t.priority),week:t.due_date&&t.due_date>=add(S.today,-dayOf(S.today))&&t.due_date<=add(S.today,6-dayOf(S.today)),late:late(t),unassigned:!t.people.length,completed:done(t),person:t.people.includes(criteria.person),status:t.status===criteria.status,priority:t.priority===criteria.priority,category:t.category===criteria.category,from:t.due_date&&t.due_date>=criteria.from,to:t.due_date&&t.due_date<=criteria.to,finished:done(t)&&localDate(t.completed_at).startsWith(criteria.finished)})[k];
 const localDate=time=>time?new Date(time).toLocaleDateString('sv-SE',{timeZone:'Asia/Riyadh'}):'';
-function visible(){
+function visible(criteria=filters){
  const ids=listId?new Set(bridge.tools().lists.find(l=>l.id===listId)?.ids):null;
- return S.tasks.filter(t=>(!ids||ids.has(t.id))&&(!project||t.project_id===project)&&(!q||[t.title,t.description,t.category,L(t.category),t.id,...t.people.map(name)].join(' ').toLowerCase().includes(q.toLowerCase()))&&Object.keys(filters).every(k=>!filters[k]||matches(t,k)))}
+ return S.tasks.filter(t=>(!ids||ids.has(t.id))&&(!project||t.project_id===project)&&(!q||[t.title,t.description,t.category,L(t.category),t.id,...t.people.map(name)].join(' ').toLowerCase().includes(q.toLowerCase()))&&Object.keys(criteria).every(k=>!criteria[k]||matches(t,k,criteria)))}
 function message(s){(modal.open?modal:surface).append(toast);toast.textContent=s;toast.hidden=false;clearTimeout(notice);notice=setTimeout(()=>toast.hidden=true,4000)}
 let webCall;
 async function call(op,data={}){
@@ -192,6 +193,7 @@ function toolbar(){
  ${boardSelect()}${bridge?viewPicker():`<div class="layout">${[['list','list'],['board','table-2'],['calendar','calendar-days']].map(([k,i])=>btn('nav',L(k),i,'solo '+(view===k?'on':''),k)).join('')}</div>`}
  ${btn('filters',tr('Filters','تصفية')+(Object.values(filters).some(Boolean)?' •':''),'filter','filter')}
  ${btn('overview',tr('Overview','نظرة عامة'),'chart-no-axes-column','solo collapse')}
+ ${bridge&&view==='board'?btn('insights',tr('Board overview','نظرة عامة على اللوحة'),'chart-no-axes-column','solo insights-toggle','',`aria-controls="boardInsights" aria-expanded="${insightsOpen}"`):''}
  ${listId?btn("listScope",bridge.tools().lists.find(l=>l.id===listId)?.name||L("all"),"x","list-filter"):""}${bridge?taskToolsButton():''}<span class="grow"></span>${view==='board'?btn('column',tr('Add Column','إضافة عمود'),'','outline'):''}
  ${btn('new',tr('Add Task','إضافة مهمة'),'plus','primary')}${btn('settings',tr('Board Settings','إعدادات اللوحة'),'settings','solo')}</div>`
 }
@@ -216,7 +218,7 @@ function columns(){
 const lane=t=>columns().find(c=>c.id===prefs.lanes?.[t.id]&&c.status===t.status)?.id||t.status;
 function board(rows){
  const lanes=columns();
- return `<div id="kanban">${lanes.map((c,i)=>{
+ return `<div id="kanban" tabindex="0" role="region" aria-label="${tr('Task columns','أعمدة المهام')}">${lanes.map((c,i)=>{
  const list=rows.filter(t=>lane(t)===c.id).sort((a,b)=>(prefs.order?.[a.id]??a.position)-(prefs.order?.[b.id]??b.position));
  return `<section class="column" data-lane="${esc(c.id)}"><div class="lane"><h2>${esc(columnLabel(c))}</h2><b>${list.length}</b>
  <span class="lane-steps">
@@ -252,10 +254,13 @@ function render(){
  if(!S.pipeline&&view==='board')view='list';
  let old=$('#kanban'),offset=[old?.scrollLeft||0,old?.scrollTop||0],scroll=$('.scroll')?.scrollTop||0;
  const laneScroll=new Map($$('.column').map(c=>[c.dataset.lane,c.scrollTop]));
+ const overviewScroll=$('#boardInsights')?.scrollTop;
  locale.dir=ar?'rtl':'ltr';locale.lang=ar?'ar':'en';surface.classList.toggle('light',light);
  const rows=visible();
- app.innerHTML=toolbar()+`<main>${view==='board'?board(rows)+`<aside>${overview(rows)}${activity(rows)}${quick()}</aside>`:`<div class="scroll">${({list,calendar,day,projects,reports})[view](rows)}</div>`}</main>`;
+ app.innerHTML=toolbar()+filterBar(rows)+`<main>${view==='board'?board(rows)+`<aside id="boardInsights">${overview(rows)}${activity(rows)}${quick()}</aside>`:`<div class="scroll">${({list,calendar,day,projects,reports})[view](rows)}</div>`}</main>`;
  app.querySelector('main').className=view;
+ app.querySelector('main').classList.toggle('insights-open',view==='board'&&insightsOpen);
+ if(overviewScroll&&view==='board')$('#boardInsights').scrollTop=overviewScroll;
  if($('#kanban'))$('#kanban').scrollTo(...offset);if($('.scroll'))$('.scroll').scrollTop=scroll;
  for(const c of $$('.column'))if(laneScroll.get(c.dataset.lane))c.scrollTop=laneScroll.get(c.dataset.lane);
  if(!S.create)app.querySelectorAll('[data-do="new"]').forEach(e=>e.remove());
@@ -321,8 +326,32 @@ function popup(title,body,drawer=false){
  if(modal.contains(toast))surface.append(toast);dirty=false;modal.className=drawer?'drawer':'';modal.innerHTML=`<div class="bar"><h2 id="heading">${esc(title)}</h2><span class="grow"></span>${btn('close',tr('Close','إغلاق'),'x','solo')}</div>${body}`;modal.setAttribute('aria-labelledby','heading');if(!modal.open)modal.showModal();modal.scrollTop=0;icons()
 }
 const submit=s=>`<button class="primary" type="submit">${s||tr('Save','حفظ')}</button>`;
+function matchingCount(rows){
+ const count=view==='day'?rows.filter(t=>t.people.includes(S.me)&&!done(t)).length:rows.length;
+ return tr('Matching tasks','المهام المطابقة')+' · '+count;
+}
+function previewFilters(){
+ const form=$('#filterForm');
+ const criteria={...filters,...Object.fromEntries(new FormData(form))};
+ form.querySelector('output').textContent=matchingCount(visible(criteria));
+}
+function filterBar(rows){
+ const entries=Object.entries(filters).filter(([,value])=>value);
+ if(q)entries.unshift(['search',q]);
+ if(!entries.length)return '';
+ const captions={search:tr('Search','بحث'),person:L('people'),from:tr('Due from','الاستحقاق من'),
+   to:tr('Due through','الاستحقاق حتى'),finished:tr('Completed in','اكتملت في')};
+ const chips=entries.map(([key,value])=>{
+   const label=Object.hasOwn(captions,key)?captions[key]:L(key);
+   const text=value===true?label:label+' · '+(key==='person'?name(value):['category','priority','status'].includes(key)?L(value):value);
+   const remove=tr('Remove filter','إزالة التصفية')+' · '+text;
+   return `<button type="button" data-do="removeFilter" data-id="${esc(key)}" aria-label="${esc(remove)}" title="${esc(remove)}"><bdi>${esc(text)}</bdi>${icon('x')}</button>`;
+ }).join('');
+ return `<div class="filter-bar"><strong>${matchingCount(rows)}</strong>${chips}</div>`;
+}
 function filtersUI(){
- popup(tr('Filters','تصفية'),quick(true)+`<form id="filterForm"><div class="fields">${[['status',columns().map(c=>c.status)],['priority',priorities],['category',[...new Set(S.tasks.map(t=>t.category))]],['person',S.people.map(p=>[p.id,name(p.id)])]].map(([k,opts])=>field(k==='person'?L('people'):L(k),select(k,[['','—'],...opts],filters[k]))).join('')}${field(tr('Due from','الاستحقاق من'),input('from',filters.from,'date'))}${field(tr('Due through','الاستحقاق حتى'),input('to',filters.to,'date'))}</div><div class="bar">${btn('reset',tr('Reset','إعادة ضبط'))}${btn('remember',tr('Save filter','حفظ التصفية'))}${prefs.saved?btn('restore',tr('Load saved','تحميل المحفوظ')):''}${submit(tr('Apply','تطبيق'))}</div></form>`)
+ popup(tr('Filters','تصفية'),quick(true)+`<form id="filterForm"><div class="fields">${[['status',[...new Set(columns().map(c=>c.status))]],['priority',priorities],['category',[...new Set(S.tasks.map(t=>t.category))]],['person',S.people.map(p=>[p.id,name(p.id)])]].map(([k,opts])=>field(k==='person'?L('people'):L(k),select(k,[['','—'],...opts],filters[k]))).join('')}${field(tr('Due from','الاستحقاق من'),input('from',filters.from,'date'))}${field(tr('Due through','الاستحقاق حتى'),input('to',filters.to,'date'))}</div><output class="filter-count"></output><div class="bar">${btn('reset',tr('Reset','إعادة ضبط'))}${btn('remember',tr('Save filter','حفظ التصفية'))}${prefs.saved?btn('restore',tr('Load saved','تحميل المحفوظ')):''}${submit(tr('Apply','تطبيق'))}</div></form>`)
+ previewFilters();
 }
 function picker(){
  return `<fieldset><legend>${L('people')}</legend>${input('find','','search',`aria-label="${tr('Search employees','بحث عن موظف')}" placeholder="${tr('Search employees','بحث عن موظف')}"`)}<div class="picks">${S.people.map(p=>`<label>${input('assignee',p.id,'checkbox')} ${face(p.id)} ${esc(name(p.id))}</label>`).join('')}</div></fieldset>`
@@ -553,13 +582,37 @@ async function click(el){
  if(act==='edit')return editor(t);
  if(act==='details')return details(t);
  if(act==='filters')return filtersUI();
+ if(act==='insights'){
+   insightsOpen=!insightsOpen;
+   $('main.board').classList.toggle('insights-open',insightsOpen);
+   el.setAttribute('aria-expanded',String(insightsOpen));
+   return;
+ }
+ if(act==='removeFilter'){
+   if(id==='search')q='';else delete filters[id];
+   page=0;selected.clear();render();
+   ($('.filter-bar button')||$('.tools .filter'))?.focus({preventScroll:true});
+   return;
+ }
  if(act==='overview')return popup(tr('Overview','نظرة عامة'),overview(visible())+activity(visible())+quick(true));
  if(act==='profile')return popup(name(S.me),`<p>${esc(person(S.me).name)} · ${tr('Task Manager V2','مدير المهام ٢')}</p>${btn('settings',L('settings'),'settings')}${btn('v1','HR.sys V1','external-link')}`);
  if(act==='inbox')return popup(tr('Notifications','الإشعارات'),S.inbox.map(n=>{
   const text=['Task assigned','Task deadline reminder'].includes(n.text)?L(n.text):bridge?.notificationText(n.text)??n.text;
   return n.task?btn('details',text,'bell','',n.task):`<p>${esc(text)}</p>`;
  }).join('')||'—');
- if(act==='toggle'){filters[id]=!filters[id];page=0;selected.clear();render();if(modal.open)modal.querySelector('[data-id="'+id+'"]').setAttribute('aria-checked',String(filters[id]));return}
+ if(act==='toggle'){
+   filters[id]=!filters[id];page=0;selected.clear();render();
+   if(modal.open){
+     el.setAttribute('aria-checked',String(filters[id]));
+     if($('#filterForm'))previewFilters();
+     else{
+       const rows=visible();
+       modal.querySelector('.stats').outerHTML=overview(rows);
+       modal.querySelector('.feed').outerHTML=activity(rows);
+     }
+   }else $('aside .quick [data-id="'+id+'"]')?.focus();
+   return;
+ }
  if(act==='metric'||act==='drill'||act==='reset'){
  if(id==='cycle')return message(tr('Average from first start to completion, for finished tasks with both dates.','متوسط المدة من البداية إلى الإنجاز للمهام ذات التاريخين.'));
  if(act==='reset'||id==='reset')reset();else if(act==='drill'){const [k,v]=id.split('|');filters[k]=v}else filters[id]=true;
@@ -653,6 +706,7 @@ async function submitForm(form){
 }
 async function change(el){
  const {change:k,id,n}=el.dataset,t=task(id);
+ if(el.form?.id==='filterForm')return previewFilters();
  if(k==='view')return navigate(el.value);
  if(k==='sort'){sort=el.value;page=0;return render()}
  if(k==='board'){reset();project=el.value;return navigate(view==='projects'?'board':view)}

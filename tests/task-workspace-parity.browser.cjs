@@ -351,8 +351,12 @@ async function run(){
   const phones=[[430,932,'en'],[440,956,'ar'],[393,750,'en'],[932,430,'ar'],[956,440,'en']];
   const android=[[320,640,'ar'],[360,740,'en'],[384,824,'ar'],[412,915,'en'],
     [640,320,'ar'],[740,360,'en'],[800,360,'ar'],[915,412,'en']];
-  for(const [width,height,lang,isAndroid] of [...phones,...android.map(size=>[...size,true])]){
-    if(isAndroid)await page.setUserAgent('Mozilla/5.0 (Linux; Android 14; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36');
+  const tablets=[[600,960,'ar','android'],[768,1024,'en','ipad'],[800,1280,'ar','android'],
+    [820,1180,'en','ipad'],[1024,768,'ar','ipad'],[1180,820,'en','ipad'],[1280,800,'en','android'],[1366,1024,'ar','ipad']];
+  for(const [width,height,lang,device] of [...phones,...android.map(size=>[...size,'android']),...tablets]){
+    const tablet=width>=600&&height>540;
+    if(device==='android')await page.setUserAgent('Mozilla/5.0 (Linux; Android 14; '+(tablet?'Tablet':'Pixel 7')+') AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 '+(tablet?'':'Mobile ')+'Safari/537.36');
+    if(device==='ipad')await page.setUserAgent('Mozilla/5.0 (iPad; CPU OS 17_4 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Mobile/15E148 Safari/604.1');
     const portrait=width<height;
     await page.setViewport({width,height,isMobile:true,hasTouch:true,isLandscape:!portrait});
     await page.goto(origin+'/?view=tasks');
@@ -377,7 +381,9 @@ async function run(){
         rows:new Set([...el.querySelectorAll('.tools button,.tools label')].filter(b=>b.offsetWidth).map(b=>Math.round(b.getBoundingClientRect().top))).size
       };
     });
-    assert.deepEqual(layout,{contained:true,fits:true,lanes:portrait?1:width<=780?2:3,search:'16px',rows:portrait?2:1},width+' '+lang+' '+JSON.stringify(layout));
+    const lanes=tablet?(width<=800?2:width<=1024?3:4):portrait?1:width<=780?2:3;
+    const rows=tablet?(width<=940?2:1):portrait?2:1;
+    assert.deepEqual(layout,{contained:true,fits:true,lanes,search:'16px',rows},width+' '+lang+' '+JSON.stringify(layout));
     const visibleTitle=()=>page.$eval(host+'.column .card h3',el=>{
       const title=el.getBoundingClientRect(),column=el.closest('.column').getBoundingClientRect();
       return title.bottom<=column.bottom&&title.top>=column.top&&title.left>=column.left-1&&title.right<=column.right+1;
@@ -385,6 +391,12 @@ async function run(){
     assert.ok(await visibleTitle(),width+' first task title must be fully visible');
     if(width===360){
       assert.equal(await page.evaluate(()=>document.documentElement.dataset.platform),'android');
+      await page.tap(host+'.tools [data-do=overview]');
+      await click('dialog .quick [data-id=important]');
+      assert.equal(await page.$eval(host+'dialog .stats button b',el=>el.textContent),'0');
+      await click('dialog .quick [data-id=important]');
+      assert.equal(await page.$eval(host+'dialog .stats button b',el=>el.textContent),'11');
+      await click('[data-do=close]');
       // Simulate the reduced height from Chrome's interactive-widget=resizes-content.
       const full=page.viewport();
       await page.focus(host+'#search');
@@ -396,7 +408,32 @@ async function run(){
       assert.ok(await page.$eval(host+'dialog[open] #editor',fits));
       await click('[data-do=close]');
     }
-    if(portrait){
+    if(tablet){
+      const panel=host+'#boardInsights',toggle=host+'.insights-toggle';
+      assert.ok(await page.$eval(panel,el=>!el.offsetWidth));
+      await page.tap(toggle);
+      assert.ok(await page.$eval(panel,el=>el.offsetWidth>=240&&el.scrollWidth<=el.clientWidth+1));
+      assert.ok(await page.$eval(host+'.column',el=>el.clientWidth>=220&&el.scrollWidth<=el.clientWidth+1));
+      await page.tap(host+'aside [data-id=important]');
+      assert.equal(await page.$eval(panel+' .stats button b',b=>b.textContent),'0');
+      await page.tap(host+'[data-do=removeFilter][data-id=important]');
+      assert.equal(await page.$eval(panel+' .stats button b',b=>b.textContent),'11');
+      await page.tap(toggle);
+      assert.ok(await page.$eval(panel,el=>!el.offsetWidth));
+      await page.tap(host+'.tools .filter');
+      await page.select(host+'#filterForm select[name=priority]','high');
+      assert.match(await page.$eval(host+'.filter-count',el=>el.textContent),/· 0$/);
+      await click('dialog [data-do=toggle][data-id=mine]');
+      await click('#filterForm [type=submit]');
+      assert.equal((await page.$$(host+'.filter-bar button')).length,2);
+      await page.tap(host+'[data-do=removeFilter][data-id=priority]');
+      assert.match(await page.$eval(host+'.filter-bar strong',el=>el.textContent),/· 11$/);
+      await page.tap(host+'[data-do=removeFilter][data-id=mine]');
+      assert.equal(await page.$(host+'.filter-bar'),null);
+      await page.tap(host+'.tools [data-do=new]');
+      assert.ok(await page.$eval(host+'dialog[open] #editor',fits));
+      await click('[data-do=close]');
+    }else if(portrait){
       await page.$eval(host+'.column',el=>el.scrollTop=120);
       for(const [from,action,to] of [[1,'nextLane',2],[2,'previousLane',1]]){
         await page.tap(host+'.column:nth-child('+from+') [data-do='+action+']');
@@ -429,7 +466,7 @@ async function run(){
     }
     assert.equal(await page.evaluate(()=>testData.writes.length),0);
   }
-  console.log('PASS phone portrait and landscape, RTL/LTR column paging, lists, calendars and task details');
+  console.log('PASS phone and tablet layouts, RTL/LTR column paging, collapsible overview, live filters and six views');
   assert.equal(errors.length,0,errors.join('\n').slice(0,740));
  }catch(e){console.error(errors.slice(-6));throw e}
  }finally{await browser.close()}

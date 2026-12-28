@@ -29,11 +29,11 @@ export function mount(host,bridge){
  root.innerHTML='<div class="workspace-body"><div id="app" aria-live="polite"></div><dialog id="popup"></dialog><div id="toast" role="status" hidden></div>';
  root.prepend(style);
  const panel=host.closest('#viewContainer'),nav=document.querySelector('.sidebar');
- const phone=matchMedia('(max-width:780px), (max-width:1000px) and (max-height:540px)');
+ const compact=matchMedia('(max-width:1024px), (max-width:1366px) and (any-pointer:coarse)');
  const size=()=>{
    const top=Math.max(0,host.getBoundingClientRect().top+(panel?.scrollTop||0));
    let height=Math.max(430,window.innerHeight-top-24);
-   if(phone.matches){
+   if(compact.matches){
      const viewport=window.visualViewport;
      const bottom=viewport?.scale===1?viewport.height:window.innerHeight;
      const bar=nav?.getBoundingClientRect();
