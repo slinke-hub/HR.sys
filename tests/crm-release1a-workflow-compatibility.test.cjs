@@ -22,7 +22,11 @@ for (const raw of ['PITCH','PROPOSAL','PRESENTATION','DISCUSSION','NEGOTIATION']
 assert.match(dashboard, /key: 'WON', dbStage: 'WON'/);
 assert.match(dashboard, /key: 'LOST', dbStage: 'LOST'/);
 assert.match(stageMigration, /'NEGOTIATION', 'WON', 'LOST'/);
-assert.deepEqual(pipeline.destinations('NEGOTIATION'), ['WON', 'LOST']);
+// Both underlying Discussion states allow the one-step return to Qualification.
+for (const raw of ['DISCUSSION', 'NEGOTIATION']) {
+  assert.deepEqual(pipeline.destinations(raw), ['QUALIFICATION', 'WON', 'LOST']);
+}
+for (const raw of ['WON', 'LOST']) assert.deepEqual(pipeline.destinations(raw), []);
 
 // Release 1a functions are historical. The current handoff uses the guarded
 // quote and proposal RPC and the order form, never a direct Won stage write.

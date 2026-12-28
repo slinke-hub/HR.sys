@@ -1,10 +1,10 @@
 const fs = require('fs');
 const path = require('path');
 
+const test = require('node:test');
+const { checkStaging } = require('./staging-fixtures.cjs');
 const root = path.resolve(__dirname, '..');
 const migration = fs.readFileSync(path.join(root, 'supabase', 'migrations', '20260928120000_notification_backend_services.sql'), 'utf8');
-const staging = process.env.HR_STAGING_FIXTURES || path.join(root, 'supabase', 'staging');
-const applyScript = fs.readFileSync(path.join(staging, 'apply-notification-backend-services.ps1'), 'utf8');
 const db = fs.readFileSync(path.join(root, 'js', 'db.js'), 'utf8');
 const shared = fs.readFileSync(path.join(root, 'src', 'shared', 'notification-contract.ts'), 'utf8');
 const services = fs.readFileSync(path.join(root, 'src', 'shared', 'domain-services.ts'), 'utf8');
@@ -31,8 +31,6 @@ must(migration.includes('REVOKE INSERT, UPDATE, DELETE ON public.notifications F
 must(migration.includes('REVOKE INSERT, UPDATE, DELETE, SELECT ON public.push_subscriptions FROM authenticated'), 'push table access is not revoked');
 must(migration.includes("target_type', 'TASK"), 'task target metadata missing');
 must(migration.includes("normalized_platform NOT IN ('web', 'ios', 'android')"), 'device platform allow-list missing');
-must(applyScript.includes("$TargetRef = 'jcfyyxsuspukcmybyhjj'"), 'staging target guard missing');
-must(applyScript.includes("$ProductionRef = 'bbbetcdioiaozdjkvwxu'"), 'production guard missing');
 must(db.includes("rpc('list_my_notifications'"), 'web notification list does not use the authoritative RPC');
 must(db.includes("rpc('get_my_notification'"), 'web notification detail does not use the authoritative RPC');
 must(db.includes("rpc('mark_notification_read'"), 'web mark-read does not use the authoritative RPC');
@@ -42,8 +40,16 @@ must(shared.includes('NotificationListQuery'), 'shared notification pagination c
 must(shared.includes('unreadCount'), 'shared unread-count contract missing');
 must(services.includes('markAllRead'), 'shared mark-all-read service missing');
 must(realtime.includes("ALTER PUBLICATION supabase_realtime ADD TABLE public.notifications"), 'notifications are not in realtime publication');
-must(pushFunction.includes('auth.getUser'), 'push dispatcher does not authenticate bearer tokens');
-must(emailFunction.includes('auth.getUser'), 'task email dispatcher does not authenticate bearer tokens');
-must(expiryFunction.includes('auth.getUser'), 'document expiry notifier does not authenticate bearer tokens');
-must(signedUrlFunction.includes('auth.getUser'), 'signed-url function does not authenticate bearer tokens');
-console.log('Notification backend static checks passed.');
+test('Backend notification functions authenticate the caller', () => {
+  must(pushFunction.includes('auth.getUser'), 'push dispatcher does not authenticate bearer tokens');
+  must(emailFunction.includes('auth.getUser'), 'task email dispatcher does not authenticate bearer tokens');
+  must(expiryFunction.includes('auth.getUser'), 'document expiry notifier does not authenticate bearer tokens');
+  must(signedUrlFunction.includes('auth.getUser'), 'signed-url function does not authenticate bearer tokens');
+});
+
+
+checkStaging('Notification', readFixture => {
+  const applyScript = readFixture('apply-notification-backend-services.ps1');
+  must(applyScript.includes("$TargetRef = 'jcfyyxsuspukcmybyhjj'"), 'staging target guard missing');
+  must(applyScript.includes("$ProductionRef = 'bbbetcdioiaozdjkvwxu'"), 'production guard missing');
+});

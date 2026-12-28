@@ -39,7 +39,13 @@ assert.match(app, /localized\('Business', 'الأعمال'\)/, 'Business group l
 assert.match(app, /filter\(group => group\.items\.length\)/, 'Empty navigation groups are omitted');
 assert.match(app, /views: new Set\(\['dashboard', 'my-day', 'tasks', 'projects'/, 'Projects remains in Workspace navigation');
 assert.match(app, /key: 'people-hr',[^\n]*views: new Set\(\['time', 'requests'/, 'People & HR contains time and requests without misplacing Contracts');
-assert.match(app, /key: 'business',[^\n]*views: new Set\(\['employees', 'clients', 'crm', 'documents', 'approvals'/, 'Contracts route is grouped with business destinations');
+// Membership is independent of the ordering of destinations in the drawer.
+const navigationGroups = [...app.matchAll(/key: '([^']+)',[^\n]*?views: new Set\(\[([^\]]+)\]\)/g)];
+for (const route of ['warehouse', 'employees', 'clients', 'crm', 'documents', 'approvals']) {
+  const owners = navigationGroups.filter(([, , views]) => views.includes(`'${route}'`));
+  assert.deepEqual(owners.map(([, key]) => key), ['business'], `${route} belongs only to Business`);
+}
+assert.match(html, /data-view="employees"[^>]*>[^\n]*data-i18n="nav_people_contracts"/);
 assert.match(app, /navigation-drawer-brand-logo-light[\s\S]*navigation-drawer-brand-logo-dark/, 'Drawer header includes the approved light/dark brand assets');
 assert.match(app, /navigation-drawer-item\$\{active \? ' active' : ''\}/, 'Current route receives selected styling');
 assert.match(app, /const active = currentView === item\.dataset\.view/, 'Active route is calculated from the current view');
