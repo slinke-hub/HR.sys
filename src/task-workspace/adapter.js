@@ -39,10 +39,11 @@ function webAdapter(root,signal,bridge) {
      actor=me.id;return me;
    }
    if(!actor||op!=='v2')deny(401);
-   if(body.op==='file-add'){
+   if(body.op==='file-add'||body.op==='file-check'){
      const {data,...metadata}=body;
      const bytes=Uint8Array.from(atob(data),x=>x.charCodeAt(0));
      bytesOK(bytes,metadata.type);
+     if(body.op==='file-check')return true;
      const plan={...metadata,size:bytes.length,op:'file-plan'};
      const {object,saved}=await rpc(plan);
      if(saved)return saved;
