@@ -64,6 +64,25 @@ export function mount(host,bridge){
    bundle=bundle.replace(needle,()=>replacement);
  }
  function after(needle,extra){patch(needle,needle+'\n'+extra)}
+ // Web-only entry points. V1 retains its own form and picker.
+ after('window.openTaskAssigneePicker = function (taskId) {',
+    '    if(taskWorkspaceHost.allowed())return taskWorkspaceHost.replace(taskId);');
+ const preferred="    const preferredAssigneeId = selectedAssigneeId || (prefix === 'new' ? currentUser?.id : '');";
+ patch(preferred,"    const preferredAssigneeId = prefix==='new'&&taskWorkspaceHost.allowed()?'':selectedAssigneeId || (prefix === 'new' ? currentUser?.id : '');");
+ after("    const title = document.getElementById('taskTitle').value;",
+   "    if(taskWorkspaceHost.allowed()&&!title.trim())return showToast(taskDetailText('Enter a title','أدخل عنواناً'),'warning');");
+ const sidebar="    const activeSelection = String(window.taskV2SelectedProject || 'all');";
+ patch(sidebar,"    const activeSelection = taskWorkspaceHost.allowed()?'all':String(window.taskV2SelectedProject || 'all');");
+ after("    const repeatInterval = document.getElementById('taskRepeatInterval')?.value || 1;",`    if(taskWorkspaceHost.allowed()){
+        if(repeatType!=='NONE'||!assigneeObj||assigneeObj.is_active===false||(taskListId&&!selectedTaskList))
+            return showToast(taskDetailText('Check the list and assignee','تحقق من القائمة والمكلّف'),'warning');
+        const projectLabel=projectId?document.getElementById('taskProject').selectedOptions[0]?.textContent:'';
+        if(!await taskWorkspaceHost.reviewCreate(title,assigneeObj,selectedTaskList,projectLabel))return;
+    }`);
+ const links='            if (uploadedUrls.length > 0) {\n                const combinedLinks = [...new Set([...(createdTask.submission_links';
+ patch(links,`            if(taskWorkspaceHost.allowed() && uploadedUrls.length!==createFileInput.files.length)
+                showToast(taskDetailText('Task created. Check missing files in task details before retrying.','تم إنشاء المهمة. تحقق من المرفقات الناقصة في التفاصيل قبل إعادة الرفع.'),'warning');
+`+links);
  after(anchor,'                        '+link);
  // The fallback pipeline is rendered before the V2 mount. Never pass an
  // unsupported date to Intl or silently clear it during an unrelated edit.

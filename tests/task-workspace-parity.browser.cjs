@@ -43,7 +43,7 @@ function fixture(){
    }
    if(b.op!=='read')throw Error('Unexpected workspace write');
    return {data:structuredClone({me:me.id,people:[{id:me.id,name:me.full_name},...(testData.extraPeople||[])],create:true,complete:true,pipeline:true,today:'2026-03-04',scheduling:true,
-     tasks:rows.filter(t=>t.can_open_task),prefs:{ar:window.testData.ar??true,columns:[
+     tasks:rows.filter(t=>t.can_open_task),prefs:{layout:"board",advancedList:true,ar:window.testData.ar??true,columns:[
        {id:'todo',status:'todo',label:'Backlog'},{id:'in_progress',status:'in_progress',label:'قيد التنفيذ'},
        {id:'11111111-1111-4111-8111-222222222222',status:'todo',label:'My custom lane'}
      ]},inbox:[{task:id,text:'Task deadline reminder'}],rules:[],projects:[{id:list,name:'Example project',status:'ACTIVE'}]})};
@@ -57,10 +57,7 @@ function fixture(){
    deleteTask:async()=>{throw Error('Unexpected delete')}
  },{get:(obj,name)=>name in obj?obj[name]:async()=>[]});
 }
-async function run(){
- const errors=[];
- const browser=await puppeteer.launch({headless:true,pipe:true,args:['--disable-background-networking','--no-proxy-server','--host-resolver-rules=MAP * ~NOTFOUND']});
- try{
+async function offlinePage(browser,errors){
  const page=await browser.newPage();page.setDefaultTimeout(4000);
  page.on('pageerror',e=>errors.push(e.stack?.slice(0,350)||e.message));
  page.on('console',m=>{if(m.type()==='error')errors.push(m.text().slice(0,460))});
@@ -86,6 +83,13 @@ async function run(){
    `);
    return r.respond({status:200,contentType:({'.js':'text/javascript','.mjs':'text/javascript','.html':'text/html','.css':'text/css'})[type]||'application/octet-stream',body});
  });
+ return page;
+}
+async function run(){
+ const errors=[];
+ const browser=await puppeteer.launch({headless:true,pipe:true,args:['--disable-background-networking','--no-proxy-server','--host-resolver-rules=MAP * ~NOTFOUND']});
+ try{
+ const page=await offlinePage(browser,errors);
  try{
   await page.goto(origin+'/?view=tasks');
   await page.evaluate(()=>window.testStart());
@@ -167,7 +171,7 @@ async function run(){
   assert.deepEqual(await boardLabels(),{
     lang:'ar',dir:'rtl',search:'بحث في المهام...',
     columns:['قائمة الانتظار','قيد التنفيذ','My custom lane','قيد المراجعة','مكتمل'],
-    controls:['كل المهام','اللوحة','تصفية','إضافة عمود','إضافة مهمة','نظرة عامة']
+    controls:['القوائم والمشاريع','اللوحة','تصفية','إضافة عمود','إضافة مهمة','نظرة عامة']
   });
   assert.equal(await page.$eval(host+'article.card .badge',el=>el.textContent),'عام');
   assert.match(await page.$eval(host+'.feed',el=>el.textContent),/عدّل تعليقًا على/);
@@ -294,8 +298,9 @@ async function run(){
   assert.deepEqual(await page.evaluate(()=>Object.keys(testData.writes[0]).sort()),['title','title_i18n']);
   await click('article.card');
   await click('[data-action=assign]');
-  await page.waitForSelector('#taskAssigneePickerModal.show');
-  await page.evaluate(()=>document.querySelector('[data-assignee-cancel]').click());
+  await page.waitForSelector(host+'#assign');
+  assert.equal(await page.$$eval(host+'#assign input:checked',els=>els.length),0);
+  await click('[data-do=close]');
   assert.equal(await page.evaluate(()=>testData.writes.length),1);
   await click('article.card');
   await click('[data-action=remove]');
@@ -529,6 +534,7 @@ async function run(){
       document.querySelector('.topbar').style.display='flex';
       document.documentElement.lang=currentLang=window.currentLang=language;
       document.documentElement.dir=language==='ar'?'rtl':'ltr';
+      localStorage.removeItem('hr.tasks.layout.'+testData.actor);
       for(let i=0;i<9;i++)testData.rows.push({...testData.rows[0],id:crypto.randomUUID()});
       return window.testStart();
     },lang);
@@ -701,6 +707,7 @@ async function run(){
     document.documentElement.lang=currentLang=window.currentLang='en';
     document.documentElement.dir='ltr';
     const rpc=supabaseClient.rpc;
+    localStorage.removeItem('hr.tasks.layout.'+testData.actor);
     const receipts=new Map();
     Object.assign(testData,{calls:[],commits:0,mode:'lost',uploads:0,failRead:false});
     supabaseClient.storage={from:()=>({upload:async()=>{testData.uploads++;return {error:null}}})};
@@ -847,6 +854,7 @@ async function run(){
       document.body.classList.remove('login-screen');
       document.documentElement.lang=currentLang=window.currentLang=lang;
       document.documentElement.dir=lang==='ar'?'rtl':'ltr';
+      localStorage.removeItem('hr.tasks.layout.'+testData.actor);
       const {rows,writes}=testData;
       const base=rows[1];
       rows.splice(0);
@@ -920,6 +928,7 @@ async function run(){
     await press(backward);
     assert.equal((await focused()).title,'Card 0');
     await press('Enter');
+    await click('details.context-actions summary');
     await waitFor('#change');
     assert.equal(await exists('#change option[value=completed]'),false);
     assert.equal(await page.$eval(host+'#change [data-do=up]',el=>el.disabled),true);
@@ -939,6 +948,7 @@ async function run(){
     assert.equal((await focused()).title,'Card 1');
     await page.select(picker,'list');
     await click('td [data-do=details]');
+    await click('details.context-actions summary');
     await waitFor('#change');
     assert.match(await page.$eval(host+'#change output',e=>e.textContent),/2 (of|من) 9/);
     await press('Escape');
@@ -994,4 +1004,5 @@ async function run(){
  }catch(e){console.error(errors.slice(-6));throw e}
  }finally{await browser.close()}
 }
-run().catch(e=>{console.error(e.stack);process.exitCode=1});
+module.exports={offlinePage,origin};
+if(require.main===module)run().catch(e=>{console.error(e.stack);process.exitCode=1});

@@ -19,6 +19,8 @@ const taskWorkspaceHost = (() => {
         try { return sessionStorage.getItem(key()) !== '1'; } catch { return true; }
     }
     function dispose() {
+        document.getElementById('reviewScopedTask')?.close('back');
+        if (running&&document.querySelector('#createTaskModal.active'))window.closeCreateTaskModal();
         if (running) document.getElementById('taskAssigneePickerModal')?.classList.remove('show');
         endEdit();
         running?.destroy();
@@ -41,6 +43,8 @@ const taskWorkspaceHost = (() => {
         const list = (window.taskListsCache || []).find(l => l.id === task.task_list_id);
         return {
             details: true,
+            approve: !task.dependency_blocked && !isMq20Profile() && task.status==='Pending Approval'
+                && (isTaskAdmin() || (!task.task_list_id && window.taskDepartmentManagerByName?.[task.department]===currentUser?.id)),
             finish: !!task.crm_workflow_kind && task.work_state==='ACTIVE' && ['todo','in_progress','review'].includes(task.status)
                 && canChangeTaskStageRecord(task) && canCurrentUserUseFeature('task_complete'),
             edit: canCurrentUserUseFeature('task_edit') && canEditTaskRecord(task),
@@ -154,7 +158,11 @@ const taskWorkspaceHost = (() => {
             ids:visible.filter(t => t.task_list_id === l.id).map(t => t.id)
         }));
         return {
-            locked:visible.filter(t=>t.can_open_task===false).map(t=>({title:t.displayTitle,...taskCardPeople(t)})),
+            locked:visible.filter(t=>t.can_open_task===false).map(t=>({
+                id:t.id,title:t.displayTitle,priority:t.priority,status:t.status,due_date:t.due_date,
+                project_id:t.project_id,created_by:t.created_by,...taskCardPeople(t)
+            })),
+            scoped:!!document.getElementById('standardTaskForm'),
             lists, watched:watched.filter(t=>validId(t.id)).map(({id,title})=>({id,title})),
             bulk:visible.filter(canBulkRemoveTransfer).length,
             createList:!!document.getElementById('taskListModal'),
@@ -168,18 +176,85 @@ const taskWorkspaceHost = (() => {
         const live = () => epoch === viewSessionEpoch && currentUser?.id === actor && host.isConnected && allowed();
         const bridge = {
             actor, live, actions, tools,
+            reloadContext:()=>live()&&renderTasks(),
+            createScoped(list,project){
+                if(!live()||!canCurrentUserUseFeature('task_create')||!tools().scoped||list&&!tools().lists.some(l=>l.id===list)){
+                    showToast(taskDetailText('This list is unavailable','القائمة غير متاحة'),'warning');return;
+                }
+                const form=document.getElementById('standardTaskForm');
+                form.reset();
+                document.getElementById('taskParentId').value='';
+                const repeat=form.querySelector('.task-repeat-field');
+                repeat.hidden=true;repeat.style.display='none';
+                const old=window.taskV2SelectedProject;
+                window.taskV2SelectedProject=list?'list_'+list:project||'all';
+                try{window.toggleTaskV2Create()}finally{window.taskV2SelectedProject=old}
+                const projectInput=document.getElementById('taskProject');
+                if(project&&!list&&projectInput.value!==project){
+                    window.closeCreateTaskModal();
+                    showToast(taskDetailText('Project unavailable','المشروع غير متاح'),'warning');
+                }
+            },
+            directory:()=>new Set(live()?getTaskAssignmentDirectory().map(p=>p.id):[]),
+            reasons: mode=>mode==='blocked'?MY_DAY_BLOCKED_CATEGORIES:MY_DAY_WAITING_CATEGORIES,
+            context(id) {
+                const t=live()&&permitted(id);
+                if(!t)return null;
+                const prefix=t.work_state==='BLOCKED'?'blocked':'waiting';
+                return {
+                    watching:t.watchers?.includes(actor)===true,
+                    list:(window.taskListsCache||[]).find(l=>l.id===t.task_list_id)?.name,
+                    dependency:!!t.dependency_blocked, predecessor:t.blocking_task_title,
+                    assigned:t.assignee_id===actor||t.assignee_ids?.includes(actor),
+                    category:t[prefix+'_category'],note:t[prefix+'_note'],since:t[prefix+'_since'],
+                    related:t[prefix+'_related_user_id'], department:t.department
+                };
+            },
+            async dependencies(id){
+                if(!live()||!permitted(id)||!db.fetchTaskDependencies)return [];
+                const rows=await db.fetchTaskDependencies(id);
+                return live()&&permitted(id)?rows:[];
+            },
+            async perform(t,action,values={}){
+                if(!live())return false;
+                await renderTasks();
+                const row=live()&&permitted(t.id);
+                if(!row||row.updated_at!==t.updated_at||row.status!==t.status||(row.dependency_blocked&&action!=='replace'))return false;
+                if(action==='approve'&&actions(t.id).approve){
+                    await window.approveTaskCompletion(t.id);
+                    return true;
+                }
+                if(action==='replace'&&!t.native_task&&actions(t.id).edit&&values.people?.length){
+                    const eligible=bridge.directory();
+                    if(!values.people.every(id=>eligible.has(id)))return false;
+                    const result=await db.assignTask(t.id,values.people);
+                    if(result?.success&&live())await renderTasks();
+                    return !!result?.success;
+                }
+                if(!bridge.context(t.id)?.assigned||!['todo','in_progress','review'].includes(row.status)
+                    ||row.work_state!==t.work_state)return false;
+                const args=[t.id,values.reason,values.related||null,values.note?.trim()||null];
+                let result;
+                if(action==='resume'&&['BLOCKED','WAITING'].includes(row.work_state))result=await db.resumeTaskProductivity(t.id);
+                else if(row.work_state==='ACTIVE'&&t.operate&&bridge.reasons(action).some(([code])=>code===values.reason)){
+                    if(action==='waiting')result=await db.markTaskWaiting(...args);
+                    if(action==='blocked')result=await db.markTaskBlocked(...args);
+                }
+                if(result?.success&&live())await renderTasks();
+                return !!result?.success;
+            },
             language: currentLang,
             toggleLanguage: () => { if (live()) window.toggleLanguage(); },
             notificationText: localizeNotificationMessage,
             projectStatus: projectStatusLabel,
             people: id => permitted(id) ? taskCardPeople(permitted(id)) : null,
-            busy: () => !!document.querySelector('#taskSidePanel.active,#editTaskModal.active,#taskListModal.active,#taskAssigneePickerModal.show,#transferSelection[open],#updatesDialog[open]'),
+            busy: () => !!document.querySelector('#createTaskModal.active,#taskSidePanel.active,#editTaskModal.active,#taskListModal.active,#taskAssigneePickerModal.show,#transferSelection[open],#updatesDialog[open]'),
             async finish(t) {
                 if (!live()) return;
                 await renderTasks();
                 if (!live()) return;
                 const task=permitted(t.id);
-                if (!task || task.updated_at!==t.updated_at || !canChangeTaskStageRecord(task) ||
+                if (!task || task.dependency_blocked || task.updated_at!==t.updated_at || !canChangeTaskStageRecord(task) ||
                     !canCurrentUserUseFeature('task_complete') || task.status!==t.status) {
                     showToast(taskDetailText('Task unavailable or changed','تغيرت المهمة أو لم تعد متاحة'),'warning');
                     return;
@@ -212,13 +287,6 @@ const taskWorkspaceHost = (() => {
                     const record = permitted(id);
                     if (record && (action === 'details' || record.updated_at === version)) {
                         if (action === 'details') return window.openTaskDetailsModal(id);
-                        if (action === 'assign' && actions(id).edit) {
-                            window.openTaskAssigneePicker(id);
-                            const picker=document.getElementById('taskAssigneePickerModal');
-                            const save=picker?.querySelector('#taskAssigneePickerSave');
-                            if(save)save.textContent=taskDetailText('Confirm assignment','تأكيد الإسناد');
-                            return;
-                        }
                         if (action === 'edit' && actions(id).edit) return window.openEditTaskModal(id);
                         if (action === 'remove' && actions(id).remove) return window.handleDeleteTask(id);
                     }
@@ -257,7 +325,32 @@ const taskWorkspaceHost = (() => {
         })().catch(()=>{}).finally(()=>{if(active===running) pending=null;});
         return pending;
     }
-    return {editSession:()=>editing,startEdit,acceptEdit,limitPatch,saveChecklist,selected,allowed,dispose,container,mount,refresh,
+    // The existing department workflow owns the actual insert. Snapshot the
+    // explicit selection for review and invalidate it on navigation.
+    async function reviewCreate(title,user,list,project) {
+        const form=document.getElementById('standardTaskForm');
+        if(!allowed()||!user||user.is_active===false||!title.trim()||!form||form.inert)return false;
+        const epoch=viewSessionEpoch, owner=currentUser.id;
+        const dialog=document.createElement('dialog');
+        dialog.className='modal-content';
+        dialog.id='reviewScopedTask';
+        dialog.innerHTML='<h2></h2><p dir="auto"></p><p></p><p></p><form method="dialog"><button value="back" class="btn btn-secondary" autofocus></button> <button value="yes" class="btn btn-primary"></button></form>';
+        const [header,subject,recipient,scope]=dialog.children;
+        header.textContent=taskDetailText('Review assignment','مراجعة الإسناد');
+        subject.textContent=title;
+        recipient.textContent=window.formatEmployeeName(user)||user.id;
+        scope.textContent=list?.name||project||'';
+        dialog.querySelector('[value=back]').textContent=taskDetailText('Back','عودة');
+        dialog.querySelector('[value=yes]').textContent=taskDetailText('Confirm assignment','تأكيد الإسناد');
+        form.inert=true;
+        document.body.append(dialog);
+        try{
+            dialog.showModal();
+            await new Promise(resolve=>dialog.onclose=resolve);
+            return dialog.returnValue==='yes'&&epoch===viewSessionEpoch&&owner===currentUser?.id&&allowed()&&form.isConnected;
+        }finally{form.inert=false;dialog.remove()}
+    }
+    return {reviewCreate,replace:id=>running?.replace(id),editSession:()=>editing,startEdit,acceptEdit,limitPatch,saveChecklist,selected,allowed,dispose,container,mount,refresh,
         open: id => validId(id) && running?.open(id)
     };
 })();
