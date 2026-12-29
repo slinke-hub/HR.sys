@@ -1,13 +1,13 @@
-name: January 3 Task Manager review
+name: January 5 Task Manager review
 on:
   schedule:
-    # UTC. A late or repeated start cannot authorize a release outside January 3.
-    - cron: '15 15 3 1 *'
-    - cron: '35 17 3 1 *'
-    - cron: '31 19 3 1 *'
+    # UTC. No release before the full 168 hours or outside January 5, 2027.
+    - cron: '45 11 5 1 *'
+    - cron: '35 14 5 1 *'
+    - cron: '31 18 5 1 *'
   workflow_dispatch:
   push:
-    branches: [codex/v2-jan3-review]
+    branches: [codex/v2-fresh-week]
 
 concurrency:
   group: task-v2-january-2027
@@ -33,7 +33,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - name: Test the decision and recovery rules offline
+      - name: Test the seven-day decision and recovery rules offline
         run: node --test tests/task-monitor-coverage.test.mjs tests/task-retirement.test.mjs
       - name: Check the existing live release
         run: node scripts/check-task-workspace.mjs
