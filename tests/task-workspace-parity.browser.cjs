@@ -753,6 +753,30 @@ async function run(){
   await waitFor('article.card');
   assert.equal((await state()).rows,2);
   assert.deepEqual((await savedCalls('read')).map(r=>r.limit),[100,100]);
+  const dates=async(start,due)=>page.$eval(host+'#editor',(form,[start,due])=>{
+    form.elements.start.value=start;
+    form.elements.due.value=due;
+    form.elements.start.dispatchEvent(new Event('input',{bubbles:true}));
+    form.elements.due.dispatchEvent(new Event('change',{bubbles:true}));
+  },[start,due]);
+  await click('.tools [data-do=new]');
+  await page.$eval(host+'#editor [name=title]',el=>el.value='Check schedule');
+  await click('#editor [name=assignee]');
+  await dates('2027-01-02','2026-12-31');
+  await click('#editor [type=submit]');
+  assert.ok(await page.$(host+'#editor'),'Invalid dates should keep the editor open before assignment review');
+  assert.match(await page.$eval(host+'#taskDateError',el=>el.innerText),/due date.*start date/i);
+  assert.equal((await savedCalls('prepare')).length+(await savedCalls('create')).length,0);
+  assert.deepEqual(await page.$eval(host+'#editor',form=>[form.elements.title.value,form.querySelector('[name=assignee]').checked,form.elements.due.min]),['Check schedule',true,'2027-01-02']);
+  await dates('2027-01-02','2027-01-02');
+  assert.ok(await page.$eval(host+'#editor',form=>form.checkValidity()&&!form.querySelector('#taskDateError').textContent));
+  await click('#editor [type=submit]');
+  await click('[data-do=revise]');
+  await dates('','2026-12-31');
+  assert.ok(await page.$eval(host+'#editor',form=>form.checkValidity()&&!form.elements.due.min));
+  await click('[data-do=close]');
+  await click('[data-do=discard]');
+  console.log('PASS reversed dates blocked before review, same-day and optional dates accepted without losing assignments');
   await launchCreate();
   await retryOnce('create',1);
   assert.ok(!(await savedCalls('create'))[0].people);
@@ -832,6 +856,8 @@ async function run(){
       const rpc=supabaseClient.rpc;
       supabaseClient.rpc=async(name,{b})=>{
         if(b.op==='prefs'){writes.push(structuredClone(b));return {data:{}}}
+        if(b.op==='prepare'){testData.prepared=structuredClone(b.body);return {data:{ticket:crypto.randomUUID()}}}
+        if(b.op==='confirm'){testData.confirmed=true;return {data:{id:base.id}}}
         const r=await rpc(name,{b});
         if(b.op==='read'){
           r.data.complete=false;
@@ -921,6 +947,20 @@ async function run(){
     await waitFor('#editor');
     await page.type(host+'#editor [name=title]','Template test');
     await click('#editor [name=assignee]');
+    const fillList=items=>page.$eval(host+'#editor textarea[name=checklist]',(el,items)=>{
+      el.value=items.join('\n');
+      el.dispatchEvent(new Event('input',{bubbles:true}));
+    },items);
+    await fillList(Array(31).fill('Check'));
+    await click('#editor [data-do=saveTemplate]');
+    assert.match(await page.$eval(host+'#checklistError',el=>el.textContent),/30/);
+    assert.equal(await page.evaluate(()=>testData.writes.some(w=>w.prefs?.template)),false);
+    await fillList(Array(30).fill('Check'));
+    assert.ok(await page.$eval(host+'#editor',form=>form.checkValidity()));
+    await fillList(['[x] Inspect','','تسليم']);
+    await dates('2026-12-30','2026-12-29');
+    assert.match(await page.$eval(host+'#taskDateError',el=>el.innerText),lang==='ar'?/تاريخ الاستحقاق.*تاريخ البدء/:/due date.*start date/i);
+    await dates('2026-12-29','2026-12-30');
     await page.click(host+'#editor [data-do=saveTemplate]');
     await waitFor('#templateStatus:not(:empty)');
     assert.match(await page.$eval(host+'#templateStatus',el=>el.textContent),lang==='ar'?/دون إسناد/:/without assignments/);
@@ -929,7 +969,25 @@ async function run(){
     if(width<1000)await page.tap(next);
     else await page.click(next);
     await waitFor('[data-do=confirm]');
+    await click('[data-do=revise]');
+    await click('[data-do=close]');
+    await click('[data-do=discard]');
+    await click('.tools [data-do=new]');
+    await click('#editor [data-do=template]');
+    assert.equal(await page.$eval(host+'#editor textarea[name=checklist]',el=>el.value),'Inspect\nتسليم');
+    await click('#editor [name=assignee]');
+    await dates('2026-12-30','2026-12-29');
+    await click('#editor [type=submit]');
+    assert.ok(await page.$(host+'#editor [name=assignee]:checked'));
+    await dates('2026-12-30','2026-12-31');
+    await click('#editor [type=submit]');
+    await click('[data-do=confirm]');
+    await page.waitForFunction(()=>testData.confirmed);
+    const draft=await page.evaluate(()=>testData.prepared);
+    assert.deepEqual([draft.op,draft.start,draft.due],['create','2026-12-30','2026-12-31']);
+    assert.deepEqual(draft.checklist,[{text:'Inspect',done:false},{text:'تسليم',done:false}]);
   }
+  console.log('PASS checklist limits, saved template reuse and corrected assignment dates in both languages');
   console.log('PASS template confirmation leaves Continue usable by mouse and touch in English and Arabic');
   console.log('PASS focused card and dialog return, LTR/RTL keys, touch reorder, read-only and completion restrictions');
   assert.equal(errors.length,0,errors.join('\n').slice(0,740));
