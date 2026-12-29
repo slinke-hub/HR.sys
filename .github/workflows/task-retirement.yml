@@ -1,0 +1,98 @@
+name: January 3 Task Manager review
+on:
+  schedule:
+    # UTC. A late or repeated start cannot authorize a release outside January 3.
+    - cron: '15 15 3 1 *'
+    - cron: '35 17 3 1 *'
+    - cron: '31 19 3 1 *'
+  workflow_dispatch:
+  push:
+    branches: [codex/v2-jan3-review]
+
+concurrency:
+  group: task-v2-january-2027
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  review:
+    if: github.repository == 'slinke-hub/HR.sys' && github.event.repository.visibility == 'public'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+      checks: read
+      statuses: read
+    outputs:
+      ready: ${{ steps.audit.outputs.ready }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Test the decision and recovery rules offline
+        run: node --test tests/task-monitor-coverage.test.mjs tests/task-retirement.test.mjs
+      - name: Check the existing live release
+        run: node scripts/check-task-workspace.mjs
+      - name: Verify scheduled observations and the pinned PR
+        id: audit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/task-retirement.mjs review
+
+  rehearse:
+    needs: review
+    if: needs.review.outputs.ready == 'true' || github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    env:
+      PUPPETEER_EXECUTABLE_PATH: /usr/bin/google-chrome
+      VERCEL_ENV: production
+      VERCEL_TARGET_ENV: production
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 1da1a0def30459c500bcc2bc630de03bc9d0ff5a
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Build the reviewed web tree and run offline tests
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          node scripts/build-vercel.mjs
+          node -e "require('node:assert/strict').equal(require('./www-vercel/release.json').release,'140c1e18cd77ffe2d989dd2f')"
+          node tests/task-workspace-web.test.cjs
+          node --test tests/web-updates.test.mjs
+          node tests/task-workspace-parity.browser.cjs --expect-retired
+          node tests/task-simple.browser.cjs
+          node tests/task-workspace-retirement.browser.mjs
+
+  release:
+    needs: [review, rehearse]
+    if: >-
+      github.repository == 'slinke-hub/HR.sys' && github.event_name == 'schedule' &&
+      github.ref == 'refs/heads/main' && github.run_attempt == 1 &&
+      needs.review.outputs.ready == 'true' && needs.rehearse.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+      actions: read
+      pull-requests: read
+      checks: read
+      statuses: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            scripts
+      - name: Recheck gates, merge only the approved revision, verify or restore
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/task-retirement.mjs release
