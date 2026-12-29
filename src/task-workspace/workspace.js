@@ -95,6 +95,8 @@ const dateObj=s=>new Date(s+'T12:00:00Z');
 function add(s,n){let d=dateObj(s);d.setUTCDate(d.getUTCDate()+n);return d.toISOString().slice(0,10)}
 const fmt=(s,options={month:'short',day:'numeric'})=>s?dateObj(s).toLocaleDateString(ar?'ar-EG':'en-US',{timeZone:'Asia/Riyadh',...options}):'—';
 const dayOf=s=>dateObj(s).getUTCDay();
+const dueWarning=()=>tr('Check due date','تحقق من تاريخ الاستحقاق');
+const dueText=t=>t.invalidDue?dueWarning():fmt(t.due_date);
 const done=t=>t.status==='completed',late=t=>!!t.due_date&&!done(t)&&t.due_date<S.today;
 const percent=t=>done(t)?100:t.checklist?.length?Math.round(100*t.checklist.filter(x=>x.done).length/t.checklist.length):t.progress;
 const meter=p=>`<div class="meter" role="progressbar" aria-label="${L('progress')}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${p}"><i style="width:${p}%"></i></div>`;
@@ -165,7 +167,8 @@ async function refresh(background=false){
  if(own!==revision)return;
  if(background&&busy()){waiting=true;return}
  // A task can move between pages during a multi-page read.
- data.tasks=[...new Map(data.tasks.map(t=>[t.id,t])).values()];
+ data.tasks=[...new Map(data.tasks.map(t=>[t.id,t])).values()].map(t=>
+  t.due_date&&!validTaskDay(t.due_date)?{...t,invalidDue:t.due_date,due_date:null}:t);
  data.tasks.sort((a,b)=>(a.position??Infinity)-(b.position??Infinity)||a.created_at.localeCompare(b.created_at)||a.id.localeCompare(b.id));
  S=data;if(!S.pipeline&&view==='board')view='list';prefs=S.prefs;light=!!prefs.light;
  if(!bridge)ar=!!prefs.ar;
@@ -288,7 +291,7 @@ function toolbar(){
 function card(t,index){
  const people=bridge?.people(t.id);
  let ck=t.checklist||[], progress=percent(t);
- const summary=[t.title,L(t.priority),late(t)?L('late'):'',t.due_date?fmt(t.due_date):'',
+ const summary=[t.title,L(t.priority),late(t)?L('late'):'',t.due_date||t.invalidDue?dueText(t):'',
    people?.assigned||t.people.map(name).join(', ')||L('unassigned'),
    t.comments.length?tr('Comments','التعليقات')+' '+t.comments.length:'',
    t.files.length?tr('Attachments','المرفقات')+' '+t.files.length:''].filter(Boolean).join(' · ');
@@ -300,7 +303,7 @@ function card(t,index){
  ${ck.length?`<p>${icon('square-check')} ${ck.filter(x=>x.done).length}/${ck.length} ${tr('completed','مكتمل')}</p>`:progress!=null&&!done(t)?meter(progress):''}
  ${t.badge?`<span class="badge ${t.badge.startsWith('Ready')?'green':''}">${esc(ar?(t.badge.startsWith('Ready')?'جاهز للموافقة':'بانتظار ملاحظات العميل'):t.badge)}</span>`:''}
  ${people?`<small class="card-people">${tr('Created by','أنشأها')} <bdi>${esc(people.creator)}</bdi><br>${tr('Assigned to','المكلفون')} <bdi>${esc(people.assigned)}</bdi></small>`:''}
- <footer>${avatars(t)}<span class="grow"></span>${t.comments.length?'<span class="task-count">'+icon('message-circle')+' '+t.comments.length+'</span>':''} ${t.files.length?'<span class="task-count">'+icon('paperclip')+' '+t.files.length+'</span>':''} ${t.due_date?`<time class="badge ${late(t)?'red':''}">${fmt(t.due_date)}</time>`:''}</footer></article>`
+ <footer>${avatars(t)}<span class="grow"></span>${t.comments.length?'<span class="task-count">'+icon('message-circle')+' '+t.comments.length+'</span>':''} ${t.files.length?'<span class="task-count">'+icon('paperclip')+' '+t.files.length+'</span>':''} ${t.invalidDue?`<span class="badge red">${dueWarning()}</span>`:t.due_date?`<time class="badge ${late(t)?'red':''}">${fmt(t.due_date)}</time>`:''}</footer></article>`
 }
 function columns(){
  const known=[...new Set([...statuses,...S.tasks.map(t=>t.status)])];
@@ -433,7 +436,7 @@ function list(rows){
  const ordered=rows.slice().sort((a,b)=>String(a[sort]??'').localeCompare(String(b[sort]??'')) * asc);
  page=Math.max(0,Math.min(page,Math.ceil(rows.length/12)-1));
  const current=ordered.slice(page*12,page*12+12);
- const cell=(t,k)=>({title:`<button data-do="details" data-id="${t.id}" class="plain">${esc(t.title)}</button><small>${t.id.slice(0,8)}</small>`,people:avatars(t),related:t.related?esc(name(t.related)):'—',progress:t.native_task&&t.operate&&!done(t)&&!t.checklist?.length?input('progress',t.progress??'','number',`aria-label="${L(k)}" min="0" max="100" data-change="progress" data-id="${t.id}"`):percent(t)!=null?percent(t)+'%':'—',status:t.operate&&statuses.includes(t.status)?select('status',statuses,t.status,`aria-label="${L(k)}" data-change="status" data-id="${t.id}"`):esc(L(t.status))})[k]??esc(L(t[k])||'—');
+ const cell=(t,k)=>({due_date:t.invalidDue?dueWarning():undefined,title:`<button data-do="details" data-id="${t.id}" class="plain">${esc(t.title)}</button><small>${t.id.slice(0,8)}</small>`,people:avatars(t),related:t.related?esc(name(t.related)):'—',progress:t.native_task&&t.operate&&!done(t)&&!t.checklist?.length?input('progress',t.progress??'','number',`aria-label="${L(k)}" min="0" max="100" data-change="progress" data-id="${t.id}"`):percent(t)!=null?percent(t)+'%':'—',status:t.operate&&statuses.includes(t.status)?select('status',statuses,t.status,`aria-label="${L(k)}" data-change="status" data-id="${t.id}"`):esc(L(t.status))})[k]??esc(L(t[k])||'—');
  return `${reportReturn?btn('backReports',tr('Back to Reports','العودة إلى التقارير'),ar?'arrow-right':'arrow-left','report-back'):''}<div class="bar"><h2>${L('list')} · ${rows.length}</h2>${btn('columns',tr('Columns','الأعمدة'),'columns-3')}${btn('assignMany',tr('Assign selected','إسناد المحدد')+' ('+selected.size+')','users','','',selected.size?'':'disabled')}${btn('moveMany',tr('Move','نقل'),'move-right','','',selected.size?'':'disabled')}<span class="grow"></span><span class="pager">${btn('prev',tr('Previous','السابق'),'chevron-left','solo','',page?'':'disabled')} ${page+1} / ${Math.max(1,Math.ceil(rows.length/12))} ${btn('next',tr('Next','التالي'),'chevron-right','solo','',(page+1)*12>=rows.length?'disabled':'')}</span></div>
  ${rows.length?`<div class="table"><table><thead><tr><th><input aria-label="${tr('Select page','تحديد الصفحة')}" type="checkbox" data-change="all" ${current.every(t=>selected.has(t.id)||!t.manage)?'checked':''}><span class="phone-sort">
  <select data-change="sort" aria-label="${tr('Sort by','ترتيب حسب')}">${shown.map(k=>opt(k,L(k),sort)).join('')}</select>
@@ -626,7 +629,7 @@ function editor(t={},parent=null,source='create',col='todo'){
  ${!edit?field(L('status'),select('status',statuses,columns().find(c=>c.id===col)?.status)):''}
  ${field(L('projects'),select('project',[['','—'],...S.projects.map(p=>[p.id,p.name])],parent?.project_id||t.project_id||(edit?'':project),parent||t.parent_task_id?'disabled':''))}
  </div><h3>${tr('Dates & progress','التواريخ والتقدم')}</h3><div class="fields">
- ${field(L('start_date'),input('start',t.start_date,'date'))}${field(L('due_date'),input('due',t.due_date,'date'))}
+ ${field(L('start_date'),input('start',t.start_date,'date','max="9999-12-31"'))}${field(t.invalidDue?dueWarning():L('due_date'),input('due',t.due_date,'date','max="9999-12-31"'))}
  ${field(L('progress')+' %',input('progress',t.progress,'number','min="0" max="100"'))}${field(tr('Estimate (minutes)','الوقت المتوقع بالدقائق'),input('estimate',t.estimated_time,'number','min="0" max="525600"'))}
  ${field(L('related'),select('related',[['','—'],...S.people.map(p=>[p.id,name(p.id)])],t.related))}</div>
  <h3>${tr('Checklist','قائمة التحقق')}</h3>
@@ -797,7 +800,7 @@ async function saveCheck(el,t,index){
 }
 function details(t){
  if(!t)return message(tr('Task unavailable','المهمة غير متاحة'));
- const info=[[L('status'),L(t.status)],[L('priority'),L(t.priority)],[L('projects'),projectName(t.project_id)],[L('category'),L(t.category)],[L('start_date'),fmt(t.start_date)],[L('due_date'),fmt(t.due_date)],[L('progress'),percent(t)!=null?percent(t)+'%':'—'],[tr('Estimate','المدة'),t.estimated_time],[L('related'),t.related?name(t.related):'—']];
+ const info=[[L('status'),L(t.status)],[L('priority'),L(t.priority)],[L('projects'),projectName(t.project_id)],[L('category'),L(t.category)],[L('start_date'),fmt(t.start_date)],[L('due_date'),dueText(t)],[L('progress'),percent(t)!=null?percent(t)+'%':'—'],[tr('Estimate','المدة'),t.estimated_time],[L('related'),t.related?name(t.related):'—']];
  popup(t.title,`<p>${esc(t.description)}</p><div class="bar">${avatars(t)} ${t.people.map(id=>esc(name(id))).join(', ')} ${t.manage?btn('assign',tr('Assign','إسناد'),'users','',t.id)+btn('edit',tr('Edit','تعديل'),'pencil','',t.id):''}${scheduleButton(t)}</div><div class="bar actions">${sharedControls(t)}</div>
  <h3>${tr('Task details','تفاصيل المهمة')}</h3>
  <dl>${info.map(([k,v])=>`<div><dt>${esc(k)}</dt><dd${k===L('progress')?' id="detailProgress"':''}>${esc(v||'—')}</dd></div>`).join('')}</dl>
@@ -1045,7 +1048,7 @@ function payload(form){
  const data=Object.fromEntries(new FormData(form)),t=task(form.dataset.id),parent=task(form.dataset.parent);
  return {op:form.dataset.op,title:data.title.trim(),priority:data.priority,description:data.description,category:data.category,
  status:data.status,project:data.project||parent?.project_id||(t?.parent_task_id?t.project_id:null),parent:parent?.id||null,related:data.related||null,
- progress:data.progress||null,estimate:data.estimate||null,start:data.start||null,due:data.due||null,
+ progress:data.progress||null,estimate:data.estimate||null,start:data.start||null,due:data.due||t?.invalidDue||null,
  checklist:form.readChecklist?form.readChecklist():data.checklist.split('\n').map(x=>x.trim()).filter(Boolean).map(x=>({text:x.replace(/^\[x\]\s*/i,''),done:/^\[x\]/i.test(x)})),targets:t?targets([t]):undefined}
 }
 async function submitForm(form){

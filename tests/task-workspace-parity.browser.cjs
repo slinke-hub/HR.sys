@@ -394,6 +394,53 @@ async function run(){
     return [denied,restricted];
   }),[false,false]);
   console.log('PASS saved V2 preference cannot override page access or restricted profiles');
+  for(const [lang,warning] of [['en','Check due date'],['ar','تحقق من تاريخ الاستحقاق']]){
+   await page.goto(origin+'/?view=tasks&workspace=2');
+   await page.evaluate(lang=>{
+    currentLang=window.currentLang=lang;
+    testData.rows[0].status='in_progress'; // To-do tasks skip the fallback pipeline renderer.
+    testData.rows[0].due_date='20261-12-29';
+    testData.rows[1].due_date='2028-02-29';
+    return testStart();
+   },lang);
+   assert.equal((await state()).rows,2,'A single unsupported year must not prevent V2 mounting');
+   assert.ok((await page.$eval(host+'article.card[data-id^="22222222"]',el=>el.innerText)).includes(warning));
+   assert.doesNotMatch(await page.$eval(host+newCard+' time',el=>el.textContent),/Invalid|Check|تحقق/);
+   await click(newCard);
+   await click('[data-do=edit]');
+   assert.deepEqual(await page.$eval(host+'#editor [name=due]',el=>{
+    const value=el.value;
+    el.value='20261-12-29';
+    return [value,el.max,el.checkValidity()];
+   }),['2028-02-29','9999-12-31',false]);
+   await page.goto(origin+'/?view=tasks&workspace=1');
+   await page.evaluate(lang=>{
+    currentLang=window.currentLang=lang;
+    testData.rows[0].status=testData.rows[1].status='in_progress';
+    testData.rows[0].due_date='20261-12-29';
+    testData.rows[1].due_date=null;
+    return testStart();
+   },lang);
+   const labels=await page.$$eval('.task-item-card .task-due-date',els=>els.map(el=>el.textContent.trim()));
+   assert.equal(labels.filter(s=>s===warning).length,1,JSON.stringify(labels));
+   assert.equal(await page.evaluate(()=>window.taskCache[testData.id].due_date),'20261-12-29');
+  }
+  for(const corrected of [false,true]){
+   await page.goto(origin+'/?view=tasks&workspace=2');
+   await page.evaluate(()=>{
+    testData.editFixture=true;
+    testData.rows[1].due_date='20300-01-01';
+    return testStart();
+   });
+   await click(newCard);
+   await click('[data-do=edit]');
+   await page.$eval(host+'#editor [name=title]',el=>el.value='Revised title');
+   if(corrected)await page.$eval(host+'#editor [name=due]',el=>el.value='2030-01-01');
+   await click('#editor [type=submit]');
+   await page.waitForFunction(()=>testData.nativeEdit);
+   assert.equal(await page.evaluate(()=>testData.nativeEdit.due),corrected?'2030-01-01':'20300-01-01');
+  }
+  console.log('PASS unsupported due dates isolated in V1 and V2, leap day and missing dates preserved in both languages');
   for(const [row,lang] of [[0,'ar'],[1,'en']]){
    await page.goto(origin+'/?view=tasks');
    const cardId=await page.evaluate(async(row,lang)=>{

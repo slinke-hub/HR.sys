@@ -16,15 +16,15 @@ export async function buildTaskWorkspace(root) {
  const link='<a class="btn btn-secondary" href="/?view=tasks&amp;workspace=2"><i data-lucide="panels-top-left"></i> ${taskDetailText("Task Manager V2","مدير المهام ٢")}</a>';
  // Default authorized web visits to V2. Keep the standalone URL valid
  // for bookmarks and isolate all board CSS and delegated form events.
- const [adapter,workspace,style,host]=await Promise.all([
-  ...['adapter.js','workspace.js','workspace.css'].map(file=>readFile(resolve(target,file),'utf8')),
+ const [dates,adapter,workspace,style,host]=await Promise.all([
+  ...['task-date.js','adapter.js','workspace.js','workspace.css'].map(file=>readFile(resolve(target,file),'utf8')),
   readFile(resolve(import.meta.dirname,'task-workspace-host.js'),'utf8')
  ]);
  // Scope the page selector only. A word boundary also matches the hyphen in .comment-body.
  const css=style.replace(/^(\s*)body(?=[.{])/gm,'$1.workspace-body').replaceAll(':root','.workspace-body')
   + '\n:host{display:block;min-width:0;max-width:100%;isolation:isolate}.workspace-body{border-radius:12px;overflow:hidden}#app{height:var(--workspace-height,80dvh)}'
   + '\nheader,.tools{flex-wrap:wrap;height:auto;min-height:3.6rem;padding-block:.45rem}nav{overflow-x:auto;max-width:100%}.tools .search{min-width:9rem}.tools .select{max-width:100%}.tools button{flex-shrink:0}';
- const embedded=adapter+'\n'+workspace+'\n'+`
+ const embedded=dates+'\n'+adapter+'\n'+workspace+'\n'+`
 export function mount(host,bridge){
  const root=host.attachShadow({mode:'open'});
  const style=document.createElement('style');
@@ -65,6 +65,18 @@ export function mount(host,bridge){
  }
  function after(needle,extra){patch(needle,needle+'\n'+extra)}
  after(anchor,'                        '+link);
+ // The fallback pipeline is rendered before the V2 mount. Never pass an
+ // unsupported date to Intl or silently clear it during an unrelated edit.
+ patch('    const dueLabel = task.due_date\n',`    const dueLabel = task.due_date && !validTaskDay(task.due_date)
+        ? taskDetailText('Check due date','تحقق من تاريخ الاستحقاق')
+        : task.due_date\n`);
+ patch('id="taskDue" class=', 'id="taskDue" max="9999-12-31" class=');
+ after("    const due = document.getElementById('taskDue')?.value || null;",
+       "    if (due && !validTaskDay(due)) return showToast(taskDetailText('Check due date','تحقق من تاريخ الاستحقاق'),'warning');");
+ patch('        const due = formatDate(task.due_date);',`        const due = validTaskDay(task.due_date) ? task.due_date : '';
+        document.getElementById('editTaskDue').max='9999-12-31';`);
+ after("    const dueDate = document.getElementById('editTaskDue').value || null;",
+       "    if (dueDate && !validTaskDay(dueDate)) return showToast(taskDetailText('Check due date','تحقق من تاريخ الاستحقاق'),'warning');");
  after('function clearSessionViewState() {','    taskWorkspaceHost.dispose();');
  after('const renderSessionEpoch = viewSessionEpoch;',`
     if (!viewId) return;
@@ -87,7 +99,8 @@ export function mount(host,bridge){
  after('    const taskBeingEdited = window.taskCache?.[id];',`    if (!taskWorkspaceHost.acceptEdit(taskBeingEdited)) return;
     const editSession=taskWorkspaceHost.editSession();`);
  patch('    let titleI18n = task.title_i18n || {};','    if (editSession && editSession !== taskWorkspaceHost.editSession()) return;\n    let titleI18n = {...task.title_i18n};');
- after('    updates.title_i18n = titleI18n;','    if (!taskWorkspaceHost.limitPatch(task,updates,replacementAttachmentIds.length)) return;');
+ after('    updates.title_i18n = titleI18n;',`    if (!dueDate && task.due_date && !validTaskDay(task.due_date)) delete updates.due_date;
+    if (!taskWorkspaceHost.limitPatch(task,updates,replacementAttachmentIds.length)) return;`);
  patch('    const { error } = await db.updateTask(id, updates);',`
     const { error } = editSession?.touched.has('checklist')
         ? await taskWorkspaceHost.saveChecklist(editSession,updates)
@@ -111,7 +124,7 @@ export function mount(host,bridge){
  after('window.openEditTaskModal = async function (id) {',"    if (taskWorkspaceHost.allowed() && !canCurrentUserUseFeature('task_edit')) return;");
  const found='    if (!window.taskCache?.[taskId]) {';
  patch(found,'    if (taskWorkspaceHost.open(taskId)) return;\n'+found);
- await writeFile(app,host.replace('__TM2_MODULE__','/tm2/embedded.mjs?asset='+digest)+'\n'+bundle);
+ await writeFile(app,dates+'\n'+host.replace('__TM2_MODULE__','/tm2/embedded.mjs?asset='+digest)+'\n'+bundle);
  const page=resolve(target,'index.html');
  let html=await readFile(page,'utf8');
  for(const [,url] of html.matchAll(/(?:src|href)="([^"]+)"/g)){
