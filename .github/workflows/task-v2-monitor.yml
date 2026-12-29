@@ -15,6 +15,15 @@ on:
     - cron: '31 5,11,17,23 1-2 1 *'
     - cron: '31 5,11 3 1 *'
     - cron: '29 14 3 1 *'
+    # Two more attempts per remaining full slot. Keep submissions away from
+    # the top of the hour and leave the original slot boundaries unchanged.
+    - cron: '43 9,12,15,18,21 29 12 *'
+    - cron: '43 0,3,6,9,12,15,18,21 30-31 12 *'
+    - cron: '43 0,3,6,9,12,15,18,21 1-2 1 *'
+    - cron: '43 0,3,6,9,12 3 1 *'
+    # Extra attempts in the short final slot (14:17 to 14:39:33 UTC).
+    - cron: '23 14 3 1 *'
+    - cron: '34 14 3 1 *'
     # Two independent opportunities to publish the closing report.
     - cron: '47 14 3 1 *'
     - cron: '13 19 3 1 *'
@@ -62,9 +71,11 @@ jobs:
           node scripts/build-vercel.mjs
           node tests/task-workspace-web.test.cjs
           node tests/task-workspace-parity.browser.cjs
+          node tests/task-simple.browser.cjs
       - name: Record observed coverage
         if: always() && steps.window.outputs.active == 'true'
         run: |
+          echo 'Trigger - ${{ github.event.schedule || github.event_name }} (UTC)' >> "$GITHUB_STEP_SUMMARY"
           echo 'Public release check — ${{ steps.live.outcome }}' >> "$GITHUB_STEP_SUMMARY"
           echo 'Synthetic web tests — ${{ steps.synthetic.outcome }}' >> "$GITHUB_STEP_SUMMARY"
           echo 'No live sign-in, employee workflow or device telemetry.' >> "$GITHUB_STEP_SUMMARY"
@@ -76,6 +87,7 @@ jobs:
       always() && !cancelled() && github.repository == 'slinke-hub/HR.sys' &&
       github.event.repository.visibility == 'public' && github.ref == 'refs/heads/main' &&
       (github.event_name == 'workflow_dispatch' || startsWith(github.event.schedule, '31 ') ||
+       startsWith(github.event.schedule, '43 ') ||
        github.event.schedule == '47 14 3 1 *' || github.event.schedule == '13 19 3 1 *')
     runs-on: ubuntu-latest
     permissions:
