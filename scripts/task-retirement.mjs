@@ -26,11 +26,14 @@ export function authorized(c,env,now){
     !c.excluded.length && !c.failures.length && c.supplemental.every(s=>s.passed);
 }
 
-export function approvedPR(pr,base){
+export function approvedPR(pr,base,preview){
   if(pr.number!==number || pr.isDraft || pr.state!=='OPEN' || pr.isCrossRepository ||
      pr.mergeable!=='MERGEABLE' || pr.mergeStateStatus!=='CLEAN' || pr.baseRefName!=='main' ||
-     pr.baseRefOid!==base || pr.headRefName!==branch || pr.headRefOid!==head ||
+     pr.headRefName!==branch || pr.headRefOid!==head ||
      ['CHANGES_REQUESTED','REVIEW_REQUIRED'].includes(pr.reviewDecision)) return false;
+  // A PR can retain the original baseRefOid after workflow-only merges.
+  // Check the two actual parents GitHub used to build the proposed merge.
+  if(!preview || !exactMerge(preview,base,preview.sha))return false;
   const checks=pr.statusCheckRollup||[];
   const names=checks.map(c=>c.name||c.context||'');
   return checks.length>=9 && checks.length<100 &&
@@ -59,7 +62,13 @@ function inspect(base){
   const pr=gh('pr','view',String(number),'--repo',repo,'--json',
     'number,isDraft,state,isCrossRepository,mergeable,mergeStateStatus,baseRefName,baseRefOid,headRefName,headRefOid,reviewDecision,statusCheckRollup');
   console.log('Reviewed checks:',JSON.stringify(pr.statusCheckRollup.map(c=>[c.name||c.context,c.conclusion||c.state])));
-  requireThat(approvedPR(pr,base),'The pinned web PR must be open, unchanged, mergeable and green.');
+  console.log('Candidate state:',pr.state,pr.mergeable,pr.mergeStateStatus,'reported base:',pr.baseRefOid,'main:',base);
+  const proposed=api('pulls/'+number);
+  requireThat(!proposed.merged && proposed.head?.sha===head && proposed.base?.ref==='main' &&
+    /^[0-9a-f]{40}$/.test(proposed.merge_commit_sha),'No current test merge for the approved candidate');
+  const preview=api('commits/'+proposed.merge_commit_sha);
+  requireThat(exactMerge(preview,base,proposed.merge_commit_sha),'Test merge parents do not match current main and the approved candidate');
+  requireThat(approvedPR(pr,base,preview),'The pinned web PR must be open, unchanged, mergeable and green.');
 }
 
 async function asset(path){
