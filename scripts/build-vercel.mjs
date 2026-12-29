@@ -157,7 +157,7 @@ try {
   const reportPath = resolve(sourceRoot,'js/task-reports.js');
   await writeFile(reportPath,reportBundle.outputFiles[0].text+'\n'+await readFile(reportPath,'utf8'));
   await writeAppLinks(sourceRoot, environment);
-  await buildTaskWorkspace(sourceRoot);
+  await buildTaskWorkspace(sourceRoot,{retireV1:true});
   await buildWebRelease(sourceRoot);
   await copySelectedBuild(sourceRoot);
   await verifyOutput(environment);

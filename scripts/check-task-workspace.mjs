@@ -24,14 +24,14 @@ async function check() {
   }
   const app = await get('/' + script.replace('&amp;', '&'), 'Application script');
   const embedded = app.match(/\/tm2\/embedded\.mjs\?asset=[a-f0-9]{16}/)?.[0];
-  if (!embedded || !app.includes('hrTaskWorkspace') || !app.includes('workspace=1'))
-    throw Error('Task workspace or fallback reference missing');
+  if (!embedded || !app.includes('hrTaskWorkspace') || app.includes('workspace=1'))
+    throw Error('Task workspace missing or V1 fallback still active');
   const module = await get(embedded, 'Task workspace');
   for (const [url, source] of [[script, app], [embedded, module]]) {
     if (!url.endsWith(createHash('sha256').update(source).digest('hex').slice(0,16)))
       throw Error('Published JavaScript differs from its release fingerprint');
   }
-  if (!module.includes('mountTaskWorkspace')) throw Error('Task module missing');
+  if (!module.includes('mountTaskWorkspace') || module.includes('workspace=1')) throw Error('Unexpected task module');
   return release;
 }
 
