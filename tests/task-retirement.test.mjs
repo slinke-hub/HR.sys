@@ -55,17 +55,21 @@ test('require the precise open candidate, passing checks and Vercel preview',()=
     headRefOid:head,statusCheckRollup:['security','Analyze (javascript-typescript)','Analyze (actions)','python','java','scan','preview','audit']
       .map(name=>({name,__typename:'CheckRun',status:'COMPLETED',conclusion:'SUCCESS'}))};
   pr.statusCheckRollup.push({context:'Vercel',__typename:'StatusContext',state:'SUCCESS'});
-  assert.ok(approvedPR(pr,base.sha,merged));
-  assert.ok(approvedPR({...pr,baseRefOid:previous},base.sha,merged));
+  const comparison={base_commit:base,merge_base_commit:{sha:previous},commits:[{sha:head}],
+    files:Array.from({length:10},(_,i)=>({filename:'tests/web-'+i}))};
+  assert.ok(approvedPR(pr,base.sha,comparison));
+  assert.ok(approvedPR({...pr,baseRefOid:previous},base.sha,comparison));
   assert.equal(approvedPR(pr,base.sha),false);
-  assert.equal(approvedPR(pr,base.sha,{...merged,parents:[{sha:previous},{sha:head}]}),false);
-  assert.equal(approvedPR(pr,base.sha,{...merged,parents:[base,{sha:merge}]}),false);
+  for(const patch of [{base_commit:{sha:previous}},{merge_base_commit:base},{commits:[{sha:merge}]},
+    {files:[]},{files:[{filename:paths[1]},...comparison.files.slice(1)]}]){
+    assert.equal(approvedPR(pr,base.sha,{...comparison,...patch}),false);
+  }
   for(const patch of [{state:'CLOSED'},{isDraft:true},{isCrossRepository:true},{headRefOid:merge},{baseRefName:'other'},
     {number:0},{mergeStateStatus:'BEHIND'},{reviewDecision:'CHANGES_REQUESTED'},{statusCheckRollup:[]}]){
-    assert.equal(approvedPR({...pr,...patch},base.sha,merged),false);
+    assert.equal(approvedPR({...pr,...patch},base.sha,comparison),false);
   }
   pr.statusCheckRollup[8].state='PENDING';
-  assert.equal(approvedPR(pr,base.sha,merged),false);
+  assert.equal(approvedPR(pr,base.sha,comparison),false);
 });
 const merged={sha:merge,parents:[base,{sha:head}]};
 test('successful verification leaves the candidate and failed verification restores once',async()=>{
