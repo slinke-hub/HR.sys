@@ -94,11 +94,23 @@ test('workflow keeps 28 original slots, backups, two closing triggers and V1 che
     }
   }
   assert.deepEqual(times.filter(ms=>new Date(ms).getUTCMinutes()===17),all().map((_,i)=>firstSlot+i*cadence));
-  for(const {from,until} of coverage([],start).slots.slice(2)){
-    assert.equal(times.filter(ms=>ms>=from&&ms<until).length,2);
+  assert.equal(new Set(times).size,times.length);
+  const slots=coverage([],start).slots;
+  for(const [index,{from,until}] of slots.entries()){
+    const scheduled=times.filter(ms=>ms>=from&&ms<until).sort((a,b)=>a-b);
+    assert.equal(scheduled.length,index===0?1:index<6?2:4);
+    if(index<6)continue; // Never invent replacement checks for elapsed windows.
+    const minute=60000;
+    const short=until===end;
+    // Even losing the first two triggers leaves an attempt with time for delay.
+    const remaining=scheduled.slice(2).map((ms,i)=>check(i+1,ms+(short?5:120)*minute));
+    assert.equal(coverage(remaining,end).slots[index].state,'Covered');
+    assert.ok(scheduled.every(ms=>new Date(ms).getUTCMinutes()>=10));
   }
+  assert.ok(times.length<180,'leave room for manual runs below the 200-run history limit');
   assert.equal(times.filter(ms=>ms>=end).length,2);
   assert.match(yml,/node tests\/task-workspace-parity\.browser\.cjs/);
+  assert.ok(yml.includes('node tests/task-simple.browser.cjs'));
   assert.doesNotMatch(yml,/--expect-retired|retireV1|permissions: write|: write\b/);
   assert.match(readFileSync(new URL('../scripts/check-task-workspace.mjs',import.meta.url),'utf8'),/workspace=1/);
 });
