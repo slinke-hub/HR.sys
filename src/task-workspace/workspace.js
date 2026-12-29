@@ -160,7 +160,8 @@ modal.addEventListener('close',()=>{
  if(!modal.open&&focusId){
    const source=focusId;
    focusId=null;
-   if(!source.isConnected&&!app.inert)restoreControl(source);
+   // The close event may arrive after the user has already focused search.
+   if(!source.isConnected&&!app.inert&&!app.contains(root.activeElement))restoreControl(source);
  }
  void sync()
 });

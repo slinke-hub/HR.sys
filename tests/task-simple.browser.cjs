@@ -134,7 +134,18 @@ async function run(){
    await choice('bucket',key);await same(...expected)
  }
  console.log('PASS four membership scopes and four exact distinct counters');
- await action('filters');await choice('toggle','week');await submit('filterForm');
+ await action('filters');await choice('toggle','week');
+ // Focus search before the queued dialog close event runs. A delayed focus
+ // restoration must not take the next keystroke away from the search input.
+ const retained=await p.$eval(h+'#filterForm',form=>{
+   const root=form.getRootNode(),dialog=form.closest('dialog');
+   return new Promise(resolve=>{
+     dialog.addEventListener('close',()=>resolve(root.activeElement?.id),{once:true});
+     form.querySelector('[type=submit]').click();
+     root.querySelector('#search').focus();
+   });
+ });
+ assert.equal(retained,'search','Closing filters stole search focus');
  await same(0,1);
  await p.type(h+'#search','lighting');await same(0);
  await action('details',0);await action('close');await same(0);
