@@ -12,9 +12,13 @@ export const head='c5cea2a149b902f7868e35fdf5821596338484df';
 export const number=155;
 const before='c3fffc81a4aa5765e02871f9', after='e50f14cac3472421e1be1039';
 const branch='codex/v2-jan3-candidate';
-const earliest=Date.parse('2027-01-03T15:15:00Z');
-const cutoff=Date.parse('2027-01-03T20:30:00Z'); // leave 30 minutes for recovery before midnight in Riyadh
-const files=['.github/workflows/task-retirement.yml','scripts/task-retirement.mjs','tests/task-retirement.test.mjs'];
+const earliest=Date.parse('2027-01-05T11:45:00Z');
+const cutoff=Date.parse('2027-01-05T20:30:00Z'); // leave 30 minutes for recovery before midnight in Riyadh
+const previous='11a9be4cb35dee82263775cbc667a741d2353797';
+const files=['.github/workflows/task-retirement.yml','scripts/task-retirement.mjs','tests/task-retirement.test.mjs',
+  '.github/workflows/task-v2-monitor.yml','scripts/task-monitor-coverage.mjs','tests/task-monitor-coverage.test.mjs'];
+const browserTest='tests/task-simple.browser.cjs';
+const browserBlob='b6a5b9d6e3450fafac171aebbce380a13bc44712';
 function requireThat(ok,message){ if(!ok) throw new Error(message); }
 const summary=text=>appendFileSync(process.env.GITHUB_STEP_SUMMARY,text+'\n\n');
 
@@ -57,8 +61,14 @@ function api(path,method='GET',body){
 }
 const current=()=>api('commits/main');
 export function stableBase(compare){
-  return compare.merge_base_commit?.sha===original && compare.files?.length===files.length &&
-    files.every(name=>compare.files.some(f=>f.filename===name && f.status==='added'));
+  return compare.merge_base_commit?.sha===previous && compare.files?.length===files.length+1 &&
+    files.every(name=>compare.files.some(f=>f.filename===name && f.status==='modified')) &&
+    compare.files.some(f=>f.filename===browserTest && f.status==='modified' && f.sha===browserBlob);
+}
+
+export function completeHistory(attempts,base){
+  return attempts.length>=28 && attempts.every(a=>a.headSha===base && a.job?.conclusion==='success' &&
+    a.job.status==='completed');
 }
 function inspect(base){
   const pr=gh('pr','view',String(number),'--repo',repo,'--json',
@@ -156,22 +166,27 @@ async function run(mode){
   const env=process.env, scheduled=env.GITHUB_EVENT_NAME==='schedule';
   requireThat(['release','review'].includes(mode),'Unknown mode');
   requireThat(env.GITHUB_REPOSITORY===repo,'Unexpected repository');
-  if(scheduled && mode==='review' && new Date().toISOString().slice(0,10)!=='2027-01-03'){
+  if(scheduled && mode==='review' && new Date().toISOString().slice(0,10)!=='2027-01-05'){
     summary('Expired schedule. No release.');
+    return;
+  }
+  const base=current();
+  if(scheduled && mode==='review' && base.parents?.[1]?.sha===head){
+    const pr=api('pulls/'+number);
+    requireThat(pr.merged && pr.merge_commit_sha===base.sha && await live(after),'Check the prior release');
+    summary('The approved candidate is already deployed and verified. No further action.');
     return;
   }
   const attempts=loadAttempts();
   const result=coverage(attempts,Date.now());
   summary(report(result));
-  const eligible=authorized(result,env,Date.now()) &&
-    attempts.every(a=>a.job?.conclusion==='success' && a.job.status==='completed');
+  const eligible=authorized(result,env,Date.now()) && completeHistory(attempts,base.sha);
   if(!eligible){
-    summary('**HOLD — keep V1 available.** Retirement requires all 28 scheduled intervals, no failed or unverified probes and an authorized January 3 run. Manual runs cannot release.');
+    summary('**HOLD — keep V1 available.** Retirement requires all 28 scheduled intervals, one unchanged revision, no failed or unverified probes and an authorized January 5 run. Manual runs cannot release.');
     if(mode==='release')throw Error('Release conditions not met. No merge authorized.');
   }
-  const base=current();
-  const unchanged=(base.sha===original && !scheduled) ||
-    stableBase(api('compare/'+original+'...'+base.sha));
+  const unchanged=(base.sha===previous && !scheduled) ||
+    stableBase(api('compare/'+previous+'...'+base.sha));
   requireThat(unchanged,'Main changed beyond the reviewed automation files');
   requireThat(!scheduled || base.sha===env.GITHUB_SHA,'Workflow no longer matches main');
   requireThat(await live(before),'Could not verify the previous web release and V1 fallback');

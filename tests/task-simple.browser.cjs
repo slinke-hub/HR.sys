@@ -119,7 +119,14 @@ async function run(){
  const choice=(k,id)=>click('[data-do='+k+'][data-id="'+id+'"]');
  const settle=()=>p.waitForFunction(()=>!document.querySelector('#hrTaskWorkspace').shadowRoot.querySelector('dialog[open],#app[inert]'));
  const setField=(k,v)=>p.$eval(h+'[name="'+k+'"]',(el,value)=>{el.value=value;el.dispatchEvent(new Event('input',{bubbles:true}))},v);
- const submit=id=>click('#'+id+' [type=submit]');
+ const submit=async id=>{
+  if(id!=='filterForm')return click('#'+id+' [type=submit]');
+  // Complete the filter interaction before starting the separate search scenario.
+  await p.$eval(h+'#filterForm',form=>new Promise(resolve=>{
+   form.closest('dialog').addEventListener('close',()=>resolve(true),{once:true});
+   form.querySelector('[type=submit]').click();
+  }));
+ };
  const has=async s=>!!await p.$(h+s);
  const row=i=>'[data-row^="1000000'+i+'"]';
  const reload=async()=>{await p.evaluate(()=>testStart());await wait('main')};
@@ -277,7 +284,9 @@ async function run(){
   await p.waitForSelector('#reviewScopedTask[open]');
  };
  await scopedSubmit();assert.equal(await p.evaluate(()=>!!testData.scoped),false);
- await p.click('#reviewScopedTask [value=back]');await p.waitForSelector('#reviewScopedTask',{hidden:true});
+ await p.click('#reviewScopedTask [value=back]');
+ // A closed dialog is hidden before its close handler restores the form.
+ await p.waitForFunction(()=>!document.getElementById('reviewScopedTask')&&document.getElementById('standardTaskForm')?.inert===false);
  assert.equal(await p.evaluate(()=>!!testData.scoped),false);
  await scopedSubmit();await p.click('#reviewScopedTask [value=yes]');
  await p.waitForFunction(()=>!!testData.scoped);

@@ -10,7 +10,7 @@ function check(id,ms,event='schedule') {
 }
 const all=()=>Array.from({length:28},(_,i)=>check(i+1,firstSlot+i*cadence));
 
-test('each original interval needs a distinct scheduled observation',()=>{
+test('each new interval needs a distinct scheduled observation',()=>{
   const checks=all();
   assert.equal(coverage(checks,end).clean,true);
   checks[1]=check(29,firstSlot+1800000);
@@ -23,17 +23,17 @@ test('each original interval needs a distinct scheduled observation',()=>{
 
 test('delayed scheduled runs count when observed and manual checks stay separate',()=>{
   const result=coverage([
-    check(1,Date.parse('2026-12-27T23:59:00Z')),
-    check(2,Date.parse('2026-12-28T09:55:00Z')),
+    check(1,start+50000),
+    check(2,start+cadence*2+3600000),
     check(3,firstSlot+cadence,'workflow_dispatch'),
     check(4,start,'workflow_dispatch'),
     check(5,firstSlot+cadence,'push')
-  ], Date.parse('2026-12-28T11:30:00Z'));
+  ], start+cadence*3-2000);
   assert.equal(result.covered,2);
   assert.equal(result.gaps,1);
   assert.equal(result.supplemental.length,2);
   assert.deepEqual(result.slots.slice(0,4).map(s=>s.state),['Covered','Gap','Covered','Upcoming']);
-  assert.match(report(result),/12-28 05:17 \| 12-28 11:17 \| Gap/);
+  assert.match(report(result),/12-29 20:15 \| 12-30 02:15 \| Gap/);
 });
 
 test('an open interval is not a failure and a backup can cover it only once',()=>{
@@ -74,15 +74,19 @@ test('read each attempt and preserve a failed first attempt even after recovery'
   assert.equal(calls.length,3);
   assert.equal(attempts.length,2);
   const result=coverage([...attempts,...all().slice(1)],end);
-  assert.equal(result.covered,28);
+  assert.equal(result.covered,27);
   assert.equal(result.failures.length,1);
   assert.equal(result.clean,false);
   assert.match(report(result),/42\.1/);
   assert.match(report(result),/42\.2/);
   assert.throws(()=>loadAttempts(()=>Array(200)),/truncated/);
+  assert.ok(calls[0].includes('2026-12-29T11:15:00Z..2027-01-05T11:14:59Z'));
+  const one={databaseId:7,attempt:1,event:'schedule'};
+  assert.throws(()=>loadAttempts(cmd=>cmd==='run'?[one]:{jobs:[]}),/ambiguous/);
+  assert.throws(()=>loadAttempts(cmd=>cmd==='run'?[one,one]:{jobs:[check(1,start).job]}),/duplicate/);
 });
 
-test('workflow keeps 28 original slots, backups, two closing triggers and V1 checks',()=>{
+test('workflow gives each of 28 full intervals four attempts, backups, two closing triggers and V1 checks',()=>{
   const yml=readFileSync(new URL('../.github/workflows/task-v2-monitor.yml',import.meta.url),'utf8');
   for(const name of [live,browser])assert.ok(yml.includes('- name: '+name));
   const times=[];
@@ -93,17 +97,19 @@ test('workflow keeps 28 original slots, backups, two closing triggers and V1 che
       times.push(Date.UTC(month==='12'?2026:2027,Number(month)-1,day,Number(hour),Number(minute)));
     }
   }
-  assert.deepEqual(times.filter(ms=>new Date(ms).getUTCMinutes()===17),all().map((_,i)=>firstSlot+i*cadence));
+  assert.equal(firstSlot,start);
+  assert.equal(end-start,28*cadence);
+  assert.equal(cadence,6*3600000);
+  assert.equal(times.length,114);
+  assert.ok(yml.includes('2026-12-29 11:15:00') && yml.includes('2027-01-05 11:15:00'));
   assert.equal(new Set(times).size,times.length);
   const slots=coverage([],start).slots;
   for(const [index,{from,until}] of slots.entries()){
     const scheduled=times.filter(ms=>ms>=from&&ms<until).sort((a,b)=>a-b);
-    assert.equal(scheduled.length,index===0?1:index<6?2:4);
-    if(index<6)continue; // Never invent replacement checks for elapsed windows.
+    assert.equal(scheduled.length,4);
     const minute=60000;
-    const short=until===end;
     // Even losing the first two triggers leaves an attempt with time for delay.
-    const remaining=scheduled.slice(2).map((ms,i)=>check(i+1,ms+(short?5:120)*minute));
+    const remaining=scheduled.slice(2).map((ms,i)=>check(i+1,ms+90*minute));
     assert.equal(coverage(remaining,end).slots[index].state,'Covered');
     assert.ok(scheduled.every(ms=>new Date(ms).getUTCMinutes()>=10));
   }
@@ -113,4 +119,13 @@ test('workflow keeps 28 original slots, backups, two closing triggers and V1 che
   assert.ok(yml.includes('node tests/task-simple.browser.cjs'));
   assert.doesNotMatch(yml,/--expect-retired|retireV1|permissions: write|: write\b/);
   assert.match(readFileSync(new URL('../scripts/check-task-workspace.mjs',import.meta.url),'utf8'),/workspace=1/);
+});
+
+test('older runs, reruns and manual checks cannot fill any new interval',()=>{
+  const rows=all().slice(1);
+  for(const item of [check(81,start-1),{...check(82,start),attempt:2},check(83,start,'workflow_dispatch')]){
+    const c=coverage([...rows,item],end);
+    assert.equal(c.slots[0].state,'Gap');
+    assert.equal(c.clean,false);
+  }
 });

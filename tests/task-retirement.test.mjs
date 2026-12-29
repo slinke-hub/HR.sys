@@ -2,26 +2,26 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {coverage,firstSlot,cadence,live,browser} from '../scripts/task-monitor-coverage.mjs';
-import {authorized,approvedPR,stableBase,exactMerge,deploy,head,number} from '../scripts/task-retirement.mjs';
+import {authorized,approvedPR,completeHistory,stableBase,exactMerge,deploy,head,number} from '../scripts/task-retirement.mjs';
 
-const now=Date.parse('2027-01-03T15:16:00Z');
+const now=Date.parse('2027-01-05T11:46:00Z');
 const event={GITHUB_EVENT_NAME:'schedule',GITHUB_RUN_ATTEMPT:'1',GITHUB_REF:'refs/heads/main',GITHUB_REPOSITORY:'slinke-hub/HR.sys'};
 const all=()=>Array.from({length:28},(_,i)=>({id:i+1,attempt:1,event:'schedule',job:{
   name:'monitor',status:'completed',conclusion:'success',
   steps:[live,browser].map((name,j)=>({name,started_at:new Date(firstSlot+i*cadence+j*1000).toISOString(),conclusion:'success'}))
 }}));
 const allow=(rows=all(),env=event,time=now)=>authorized(coverage(rows,time),env,time);
-test('only January 3 scheduled first attempts on main are eligible',()=>{
+test('only January 5 scheduled first attempts on main are eligible',()=>{
   assert.equal(allow(),true);
   for(const change of [{GITHUB_EVENT_NAME:'workflow_dispatch'},{GITHUB_EVENT_NAME:'push'},
      {GITHUB_RUN_ATTEMPT:'2'},{GITHUB_REF:'refs/heads/preview'},{GITHUB_REPOSITORY:'test/example'}]){
     assert.equal(allow(all(),{...event,...change}),false);
   }
-  for(const time of ['2027-01-03T14:39:33Z','2027-01-03T20:30:00Z','2028-01-03T15:15:00Z']){
+  for(const time of ['2027-01-03T15:15:00Z','2027-01-05T11:44:59Z','2027-01-05T20:30:00Z','2028-01-05T15:15:00Z']){
     assert.equal(allow(all(),event,Date.parse(time)),false);
   }
 });
-test('every single gap blocks release, including all three known gaps together',()=>{
+test('every single gap blocks release, including three simultaneous gaps',()=>{
   for(let missing=0;missing<28;missing++){
     const rows=all();
     rows[missing].event='workflow_dispatch';
@@ -41,11 +41,16 @@ test('a duplicate cannot mask a failed, missing, cancelled or pending test',()=>
 });
 const base={sha:'a'.repeat(40)},merge='b'.repeat(40);
 const previous='40538fc9b6b25c51d8729f2aa3d71d703ed310e6';
-const paths=['.github/workflows/task-retirement.yml','scripts/task-retirement.mjs','tests/task-retirement.test.mjs'];
+const paths=['.github/workflows/task-retirement.yml','scripts/task-retirement.mjs','tests/task-retirement.test.mjs',
+  '.github/workflows/task-v2-monitor.yml','scripts/task-monitor-coverage.mjs','tests/task-monitor-coverage.test.mjs'];
 test('new app files or changed monitor logic stop the cutover',()=>{
-  const diff={merge_base_commit:{sha:previous},files:paths.map(filename=>({filename,status:'added'}))};
+  const diff={merge_base_commit:{sha:'11a9be4cb35dee82263775cbc667a741d2353797'},files:paths.map(filename=>({filename,status:'modified'}))};
+  diff.files.push({filename:'tests/task-simple.browser.cjs',status:'modified',sha:'b6a5b9d6e3450fafac171aebbce380a13bc44712'});
   assert.ok(stableBase(diff));
   assert.equal(stableBase({...diff,files:[...diff.files,{filename:'js/app.js',status:'modified'}]}),false);
+  diff.files.at(-1).sha=merge;
+  assert.equal(stableBase(diff),false);
+  diff.files.at(-1).sha='b6a5b9d6e3450fafac171aebbce380a13bc44712';
   diff.files[0].filename='scripts/task-monitor-coverage.mjs';
   assert.equal(stableBase(diff),false);
 });
@@ -99,4 +104,19 @@ test('no write permission or credentials in test jobs and no candidate checkout 
   assert.match(release,/needs.rehearse.result == 'success'/);
   assert.match(release,/contents: write/);
   assert.doesNotMatch(release,/npm |secrets\.|ref: /);
+});
+
+test('scheduled decisions are confined to the fresh window and one unchanged release',()=>{
+  const yaml=readFileSync(new URL('../.github/workflows/task-retirement.yml',import.meta.url),'utf8');
+  const entries=[...yaml.matchAll(/- cron: '([^']+)'/g)].map(m=>m[1]);
+  assert.deepEqual(entries,['45 11 5 1 *','35 14 5 1 *','31 18 5 1 *']);
+  for(const expr of entries){
+    const [minute,hour]=expr.split(' ').map(Number);
+    assert.ok(allow(all(),event,Date.UTC(2027,0,5,hour,minute)));
+  }
+  const history=all().map(a=>({...a,headSha:base.sha}));
+  assert.ok(completeHistory(history,base.sha));
+  history[12].headSha=previous;
+  assert.equal(completeHistory(history,base.sha),false);
+  assert.equal(completeHistory([],base.sha),false);
 });
