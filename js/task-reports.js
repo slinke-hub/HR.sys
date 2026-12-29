@@ -529,5 +529,11 @@ window.taskReports = (() => {
         load();
     }
 
-    return { allowed, mount };
+    return { allowed, mount,
+        // Reuse the same task visibility, co-assignees and date boundaries for Performance.
+        adminRows: async (filter,valid) => {
+            if (!valid() || !isAdminRole(currentUserRole) || !allowed()) throw Error('Access changed');
+            return readRows(window.supabaseClient,{...filter,active:true,archive:true},valid);
+        }
+    };
 })();

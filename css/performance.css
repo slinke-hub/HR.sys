@@ -93,3 +93,26 @@
   .pf-list article { grid-template-columns:minmax(0,1fr) }
   .pf-list article > div:nth-child(2) { text-align:start }
 }
+
+#pfPdf {
+  padding:1rem; border:1px solid var(--border-default); border-inline-start:4px solid var(--brand-primary);
+  border-radius:1rem; margin-block-end:1.4rem; background:var(--bg-subtle)
+}
+#pfPdf h3 { margin:0 0 .2rem }
+#pfPdf .pf-pdf-fields {
+  display:grid; align-items:end; gap:.8rem; margin-block-start:.9rem;
+  grid-template-columns:minmax(0,1.2fr) repeat(3,minmax(0,1fr)) auto
+}
+#pfPdf label { display:grid; font-weight:600; gap:.35rem; min-width:0 }
+#pfPdf :is(input,select) { width:100%; min-width:0; box-sizing:border-box; height:44px; padding:.5rem }
+#pfPdf input[type=date] { text-align:center; appearance:none }
+#pfPdf :disabled, #pfPdf [inert] { opacity:.65 }
+#pfPdf [role=status]:not(:empty) { margin-block-start:.65rem }
+@container (max-width: 66rem) {
+  #pfPdf .pf-pdf-fields { grid-template-columns:repeat(2,minmax(0,1fr)) }
+  #pfPdf button { grid-column:1/-1 }
+}
+@container (max-width: 32rem) {
+  #pfPdf .pf-pdf-fields { grid-template-columns:minmax(0,1fr) }
+  #pfPdf :is(input,select) { font-size:1rem }
+}

@@ -1,3 +1,4 @@
+export { adminPdf } from './admin-report.mjs';
 import { pageReport } from './expense-pages.mjs';
 import { styledWorkbook, palette } from './expense-reports.mjs';
 

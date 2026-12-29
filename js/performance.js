@@ -226,8 +226,113 @@ const performanceCenter = (() => {
         for (const r of rows) r.score=r.tasks?Math.max(0,Math.round(100*r.done/r.tasks-5*r.late)):null;
         return rows.sort((a,b)=>(b.score??-1)-(a.score??-1)||a.name.localeCompare(b.name));
     }
+    const pdfKinds=()=>({
+        all:L('All three reports','التقارير الثلاثة'),
+        attendance:L('Attendance','الحضور والانصراف'),
+        tasks:L('Tasks','المهام'),
+        overall:L('Overall performance','الأداء العام')
+    });
+    const taskDates=()=>({
+        created_at:L('Created date','تاريخ الإنشاء'),
+        due_date:L('Due date','تاريخ الاستحقاق'),
+        completed_at:L('Completion date','تاريخ الإنجاز')
+    });
+    function adminAccess(s,profile=currentUserProfile) {
+        return active(s) && s.tab==='report' && s.scope==='company' && profile?.id===s.user &&
+            profile.is_active===true && isAdminRole(profile.role) && !isMq20Profile(profile) &&
+            canCurrentUserUseFeature('reports') && hasExplicitPageGrant('time') && window.taskReports?.allowed();
+    }
+    function pdfPanel(s) {
+        if (!adminAccess(s) || s.rosterError) return '';
+        const {from,to,kind,field:dateField}=s.pdf??={
+            from:s.today.slice(0,8)+'01',to:s.today,kind:'all',field:'created_at'
+        };
+        const choices=(items,selected)=>Object.entries(items).map(([value,title])=>
+            `<option value="${value}" ${value===selected?'selected':''}>${title}</option>`).join('');
+        return `<form id="pfPdf" onchange="performanceCenter.pdfOptions()" onsubmit="event.preventDefault();performanceCenter.pdf()">
+            <h3>${L('Admin PDF reports','تقارير الإدارة بصيغة PDF')}</h3>
+            <small>${L('Both dates included · Riyadh time · Uses the employee selection above. Overall performance covers active employees.',
+                'يشمل تاريخي البداية والنهاية بتوقيت الرياض ويعتمد اختيار الموظف أعلاه. يشمل الأداء العام الموظفين النشطين.')}</small>
+            <div class="pf-pdf-fields">
+            ${field(L('Report','التقرير'),`<select name="kind">${choices(pdfKinds(),kind)}</select>`)}
+            ${field(L('From','من'),`<input name="from" dir="ltr" type="date" required min="0001-01-01" max="9999-12-30" value="${safe(from)}">`)}
+            ${field(L('To','إلى'),`<input name="to" dir="ltr" type="date" required min="0001-01-01" max="9999-12-30" value="${safe(to)}">`)}
+            ${field(L('Tasks by','المهام حسب'),`<select name="field" ${kind==='attendance'?'disabled':''}>${choices(taskDates(),dateField)}</select>`)}
+            <button type="submit" class="pf-btn pf-primary">${L('Download PDF','تنزيل PDF')}</button>
+            </div>
+            <div role="status" aria-live="polite"></div>
+        </form>`;
+    }
+    function pdfOptions() {
+        const s=state,form=$('pfPdf');
+        if (!s || !form || !adminAccess(s) || s.busy) return;
+        const {kind,from,to,field}=form.elements;
+        field.disabled=kind.value==='attendance';
+        s.pdf={kind:kind.value,from:from.value,to:to.value,field:field.value};
+        form.querySelector('[role=status]').textContent='';
+    }
+    async function pdf() {
+        const s=state,form=$('pfPdf');
+        if (!s || !form || s.busy || !adminAccess(s) || !form.reportValidity()) return;
+        pdfOptions();
+        const filter={...s.pdf,person:s.person};
+        const {kind,from,to,person,field}=filter;
+        const notice=form.querySelector('[role=status]');
+        if (!Object.hasOwn(pdfKinds(),kind) || !Object.hasOwn(taskDates(),field) ||
+            ![from,to].every(d=>/^\d{4}-\d{2}-\d{2}$/.test(d)) || from>to || to>'9999-12-30') {
+            notice.textContent=L('Choose valid dates. The end date cannot precede the start date.','اختر تاريخين صحيحين بحيث لا تسبق النهاية البداية.');
+            return;
+        }
+        const lang=currentLang,client=window.supabaseClient;
+        const valid=()=>adminAccess(s) && currentLang===lang && form===$('pfPdf') &&
+            client===window.supabaseClient && person===s.person && form.isConnected;
+        async function verify() {
+            const session=await db.getCurrentUserProfile();
+            if (!valid() || !acceptsSessionProfile(session,s.user) || !adminAccess(s,session.profile)) throw Error('Access changed');
+        }
+        const picker=$('pfPerson');
+        s.busy=true;
+        picker.disabled=true;
+        form.querySelector('.pf-pdf-fields').inert=true;
+        notice.textContent=L('Preparing your report…','جارٍ إعداد التقرير…');
+        try {
+            await verify();
+            const roster=await db.fetchPerformanceRows('people',[s.user],'company');
+            if (!valid()) return;
+            if (!Array.isArray(roster?.rows)) throw Error('Roster unavailable');
+            const people=new Map();
+            for (const p of roster.rows) {
+                if (p.id && p.is_active!==false && (!person || p.id===person))
+                    people.set(p.id,name(p)+(p.emp_index==null?'':' · '+directoryId(p)));
+            }
+            if (!people.size) throw Error('Employee unavailable');
+            const file=await TaskReportFiles.adminPdf({
+                client,filter,people,active:valid,ar:lang==='ar',t:L,today:getRiyadhDateISO(),
+                scope:person?people.get(person):scopeLabel(s),basis:taskDates()[field],
+                attendance:attendanceLog,readTasks:()=>window.taskReports.adminRows(filter,valid)
+            });
+            if (!valid() || !file) return;
+            await verify();
+            if (!valid()) return;
+            const link=document.createElement('a');
+            const url=URL.createObjectURL(file);
+            link.href=url;
+            link.download='HRsys-'+kind+'-'+from+'-'+to+'.pdf';
+            document.body.append(link);
+            try { link.click(); } finally { link.remove(); setTimeout(()=>URL.revokeObjectURL(url),60000); }
+            notice.textContent=L('PDF prepared.','تم إعداد ملف PDF.');
+        } catch {
+            if (form.isConnected) notice.textContent=L('Could not prepare a complete PDF. Check access and refresh to retry.',
+                'تعذّر إعداد تقرير PDF كامل. تحقق من صلاحياتك وحدّث الصفحة للمحاولة مجددًا.');
+        } finally {
+            s.busy=false;
+            picker.disabled=false;
+            form.querySelector('.pf-pdf-fields').inert=false;
+        }
+    }
     function report(s) {
-        if (s.missing.length || s.rosterError) return notice(L('Refresh the missing data before generating a report.','حدّث البيانات غير المتاحة قبل إنشاء التقرير.'));
+        const panel=pdfPanel(s);
+        if (s.missing.length || s.rosterError) return panel+notice(L('Refresh the missing data before generating a report.','حدّث البيانات غير المتاحة قبل إنشاء التقرير.'));
         const data=summary(s);
         const heads=[L('Employee','الموظف'),L('Goals met','الأهداف المحققة'),L('Tasks done','المهام المنجزة'),
             L('Late tasks','المهام المتأخرة'),L('Task score','مؤشر المهام')];
@@ -236,7 +341,7 @@ const performanceCenter = (() => {
         const ratio=(a,b)=>b?`${a} / ${b}`:'—';
         const total=data.reduce((n,r)=>n+r.goals,0);
         const done=data.reduce((n,r)=>n+r.achieved,0);
-        return `<div class="pf-head"><h3>${L('Goal completion','إنجاز الأهداف')} · ${percent(pct(done,total))}</h3>
+        return panel+`<div class="pf-head"><h3>${L('Goal completion','إنجاز الأهداف')} · ${percent(pct(done,total))}</h3>
             <div class="pf-actions">${button('print()',L('Print','طباعة'))}${button('download()',L('Export Excel','تصدير إكسل'),true)}</div></div>
             <div id="pfReport"><p>${L('All dates · Visible tasks only. Task score equals completion percentage minus 5 points per overdue task, with a minimum of zero. Appraisal ratings are separate.',
                 'جميع التواريخ · المهام المتاحة فقط. مؤشر المهام هو نسبة الإنجاز مطروحًا منها ٥ نقاط لكل مهمة متأخرة وبحد أدنى صفر. تقدير التقييم مستقل.')}</p>
@@ -407,7 +512,7 @@ const performanceCenter = (() => {
         tab(k);
         showToast(L('Saved','تم الحفظ'),'success');
     }
-    return {render,reset,tab,person,filter,open,
+    return {render,reset,tab,person,filter,open,pdf,pdfOptions,
         refresh:()=>{if(active(state) && !state.busy) return renderView(state.view,true);},
         close:()=>{if(!state?.busy) $('pfDialog')?.close();},
         print:()=>output(true),download:()=>output(false)};
