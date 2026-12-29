@@ -146,6 +146,9 @@ nav button{flex:none}
 @media(max-width:560px){.tools .filter{font-size:0}.tools .filter svg{height:1.25rem}nav{display:grid;grid-template-columns:repeat(3,1fr);gap:0 5px}nav button{font-size:.9rem;min-height:2.4rem}.tools .search{min-width:38%}}
 dialog #toast:not(:empty){position:sticky;inset:auto;bottom:0;transform:none}
 dialog #templateStatus:not(:empty){border-inline-start:3px solid var(--aqua);padding:.5rem .75rem;line-height:1.5}
+#editor .field-error{grid-column:1/-1}
+#editor .field-error:not(:empty){border-inline-start:3px solid var(--red);background:#ff596618;padding:.5rem .75rem;margin-bottom:.6rem;line-height:1.5}
+#editor input[aria-invalid=true]{border-color:var(--red)}
 .attachment-preview{display:block;margin-block:.7rem;max-width:100%;max-height:44vh;object-fit:contain;border-radius:.5rem}
 .review ul{padding:0;margin:0;list-style:none;max-height:24dvh;overflow:auto}
 .review li{display:flex;align-items:center;gap:.65rem;padding:.65rem .8rem;background:var(--bar);border-radius:.5rem;margin:.25rem 0;overflow-wrap:anywhere}

@@ -618,6 +618,35 @@ function checklistEditor(items,changed){
  box.addEventListener('input',e=>{if(e.target.type==='checkbox')update();changed()});
  return {box,read};
 }
+// Match the date comparison in tm2_web before the editor is detached for
+// assignment review. Both dates are optional and may be the same day.
+function checkTaskDates(form){
+ const {start,due}=form.elements;
+ const message=form.querySelector('#taskDateError');
+ due.min=validTaskDay(start.value)?start.value:'';
+ const reversed=due.validity.rangeUnderflow;
+ const warning=reversed?tr('The due date cannot be earlier than the start date. Change either date.',
+   'لا يمكن أن يسبق تاريخ الاستحقاق تاريخ البدء. عدّل أحد التاريخين.'):'';
+ if(message.textContent!==warning)message.textContent=warning;
+ due.setCustomValidity(warning);
+ if(reversed)due.setAttribute('aria-invalid','true');
+ else due.removeAttribute('aria-invalid');
+ return !reversed;
+}
+function checklistLines(value){
+ return value.split('\n').map(x=>x.trim()).filter(Boolean).map(x=>({text:x.replace(/^\[x\]\s*/i,''),done:/^\[x\]/i.test(x)}));
+}
+function checkTaskInputs(form){
+ const {title,checklist}=form.elements;
+ title.setCustomValidity(title.value&&!title.value.trim()?tr('Enter a task title.','أدخل عنوان المهمة.'):'');
+ if(checklist){
+  const count=checklistLines(checklist.value).length;
+  const warning=count>30?tr('Use up to 30 checklist items.','الحد الأقصى 30 بندًا في قائمة التحقق.'):'';
+  checklist.setCustomValidity(warning);
+  const hint=form.querySelector('#checklistError');
+  if(hint.textContent!==warning)hint.textContent=warning;
+ }
+}
 function editor(t={},parent=null,source='create',col='todo'){
  const edit=!!t.id,category=t.category||'Work';
  popup(edit?tr('Edit task','تعديل المهمة'):parent?tr('New subtask','مهمة فرعية'):tr('Add Task','إضافة مهمة'),`<form id="editor" data-id="${t.id||''}" data-parent="${parent?.id||''}" data-op="${edit?'edit':source}" data-col="${col}">
@@ -629,14 +658,23 @@ function editor(t={},parent=null,source='create',col='todo'){
  ${!edit?field(L('status'),select('status',statuses,columns().find(c=>c.id===col)?.status)):''}
  ${field(L('projects'),select('project',[['','—'],...S.projects.map(p=>[p.id,p.name])],parent?.project_id||t.project_id||(edit?'':project),parent||t.parent_task_id?'disabled':''))}
  </div><h3>${tr('Dates & progress','التواريخ والتقدم')}</h3><div class="fields">
- ${field(L('start_date'),input('start',t.start_date,'date','max="9999-12-31"'))}${field(t.invalidDue?dueWarning():L('due_date'),input('due',t.due_date,'date','max="9999-12-31"'))}
+ ${field(L('start_date'),input('start',t.start_date,'date','max="9999-12-31"'))}${field(t.invalidDue?dueWarning():L('due_date'),input('due',t.due_date,'date','max="9999-12-31" aria-describedby="taskDateError"'))}
+ <div id="taskDateError" class="field-error" role="alert"></div>
  ${field(L('progress')+' %',input('progress',t.progress,'number','min="0" max="100"'))}${field(tr('Estimate (minutes)','الوقت المتوقع بالدقائق'),input('estimate',t.estimated_time,'number','min="0" max="525600"'))}
  ${field(L('related'),select('related',[['','—'],...S.people.map(p=>[p.id,name(p.id)])],t.related))}</div>
  <h3>${tr('Checklist','قائمة التحقق')}</h3>
- ${edit?'<div id="editChecklist"></div>':field(tr('One per line, [x] for done','سطر لكل بند و [x] للمنجز'),`<textarea name="checklist" maxlength="700">${esc((t.checklist||[]).map(c=>(c.done?'[x] ':'')+c.text).join('\n'))}</textarea>`)}
+ ${edit?'<div id="editChecklist"></div>':field(tr('One per line, [x] for done','سطر لكل بند و [x] للمنجز'),`<textarea name="checklist" maxlength="700" aria-describedby="checklistError">${esc((t.checklist||[]).map(c=>(c.done?'[x] ':'')+c.text).join('\n'))}</textarea>`)}
+ ${edit?'':'<div id="checklistError" class="field-error" role="alert"></div>'}
  ${edit?'':picker()}<div class="bar">${btn('saveTemplate',tr('Save as template','حفظ كقالب'))}${submit(edit?null:tr('Continue','متابعة'))}</div><div id="templateStatus" role="status"></div></form>`,true)
+ const form=$('#editor');
+ checkTaskDates(form);
+ checkTaskInputs(form);
+ form.elements.title.oninput=()=>checkTaskInputs(form);
+ if(!edit)form.elements.checklist.oninput=()=>checkTaskInputs(form);
+ for(const field of [form.elements.start,form.elements.due]){
+  field.oninput=field.onchange=()=>checkTaskDates(form);
+ }
  if(edit){
-  const form=$('#editor');
   const list=checklistEditor(t.checklist||[],()=>{dirty=true;form.querySelector('#templateStatus').textContent=''});
   form.querySelector('#editChecklist').append(list.box);
   form.readChecklist=list.read;
@@ -1015,7 +1053,8 @@ async function click(el){
  }
  if(act==='saveTemplate'){
   const form=el.form;
-  if(form.readChecklist&&!form.reportValidity())return;
+  checkTaskInputs(form);
+  if(!form.reportValidity())return;
   const {title,description,category,priority,checklist}=payload(form);
   if(!title){form.elements.title.focus();return message(L('title'))}
   const status=form.querySelector('#templateStatus');
@@ -1049,9 +1088,14 @@ function payload(form){
  return {op:form.dataset.op,title:data.title.trim(),priority:data.priority,description:data.description,category:data.category,
  status:data.status,project:data.project||parent?.project_id||(t?.parent_task_id?t.project_id:null),parent:parent?.id||null,related:data.related||null,
  progress:data.progress||null,estimate:data.estimate||null,start:data.start||null,due:data.due||t?.invalidDue||null,
- checklist:form.readChecklist?form.readChecklist():data.checklist.split('\n').map(x=>x.trim()).filter(Boolean).map(x=>({text:x.replace(/^\[x\]\s*/i,''),done:/^\[x\]/i.test(x)})),targets:t?targets([t]):undefined}
+ checklist:form.readChecklist?form.readChecklist():checklistLines(data.checklist),targets:t?targets([t]):undefined}
 }
 async function submitForm(form){
+ if(form.id==='editor'){
+  checkTaskDates(form);
+  checkTaskInputs(form);
+  if(!form.reportValidity())return;
+ }
  const fd=new FormData(form),data=Object.fromEntries(fd),id=form.dataset.id,t=task(id);
  if(form.id==='schedule')return saveSchedule(form);
  if(form.id==='filterForm'){filters={...filters,...data};selected.clear();page=0;dirty=false;modal.close();return render()}
