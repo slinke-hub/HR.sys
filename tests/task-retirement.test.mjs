@@ -1,0 +1,94 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {coverage,firstSlot,cadence,live,browser} from '../scripts/task-monitor-coverage.mjs';
+import {authorized,approvedPR,stableBase,exactMerge,deploy,head,number} from '../scripts/task-retirement.mjs';
+
+const now=Date.parse('2027-01-03T15:16:00Z');
+const event={GITHUB_EVENT_NAME:'schedule',GITHUB_RUN_ATTEMPT:'1',GITHUB_REF:'refs/heads/main',GITHUB_REPOSITORY:'slinke-hub/HR.sys'};
+const all=()=>Array.from({length:28},(_,i)=>({id:i+1,attempt:1,event:'schedule',job:{
+  name:'monitor',status:'completed',conclusion:'success',
+  steps:[live,browser].map((name,j)=>({name,started_at:new Date(firstSlot+i*cadence+j*1000).toISOString(),conclusion:'success'}))
+}}));
+const allow=(rows=all(),env=event,time=now)=>authorized(coverage(rows,time),env,time);
+test('only January 3 scheduled first attempts on main are eligible',()=>{
+  assert.equal(allow(),true);
+  for(const change of [{GITHUB_EVENT_NAME:'workflow_dispatch'},{GITHUB_EVENT_NAME:'push'},
+     {GITHUB_RUN_ATTEMPT:'2'},{GITHUB_REF:'refs/heads/preview'},{GITHUB_REPOSITORY:'test/example'}]){
+    assert.equal(allow(all(),{...event,...change}),false);
+  }
+  for(const time of ['2027-01-03T14:39:33Z','2027-01-03T20:30:00Z','2028-01-03T15:15:00Z']){
+    assert.equal(allow(all(),event,Date.parse(time)),false);
+  }
+});
+test('every single gap blocks release, including all three known gaps together',()=>{
+  for(let missing=0;missing<28;missing++){
+    const rows=all();
+    rows[missing].event='workflow_dispatch';
+    assert.equal(allow(rows),false);
+  }
+  const gaps=all().filter((_,i)=>![1,3,5].includes(i));
+  assert.equal(coverage(gaps,now).covered,25);
+  assert.equal(allow([...gaps,...gaps]),false);
+});
+test('a duplicate cannot mask a failed, missing, cancelled or pending test',()=>{
+  for(const state of ['failure','skipped','cancelled','in_progress']){
+    const row=all()[3];
+    row.job.steps[1].conclusion=state;
+    assert.equal(allow([...all(),row]),false);
+  }
+  assert.equal(allow([...all(),{event:'schedule',id:55,attempt:1}]),false);
+});
+const base={sha:'a'.repeat(40)},merge='b'.repeat(40);
+const previous='40538fc9b6b25c51d8729f2aa3d71d703ed310e6';
+const paths=['.github/workflows/task-retirement.yml','scripts/task-retirement.mjs','tests/task-retirement.test.mjs'];
+test('new app files or changed monitor logic stop the cutover',()=>{
+  const diff={merge_base_commit:{sha:previous},files:paths.map(filename=>({filename,status:'added'}))};
+  assert.ok(stableBase(diff));
+  assert.equal(stableBase({...diff,files:[...diff.files,{filename:'js/app.js',status:'modified'}]}),false);
+  diff.files[0].filename='scripts/task-monitor-coverage.mjs';
+  assert.equal(stableBase(diff),false);
+});
+test('require the precise open candidate, passing checks and Vercel preview',()=>{
+  const pr={number,isDraft:false,state:'OPEN',isCrossRepository:false,mergeable:'MERGEABLE',
+    mergeStateStatus:'CLEAN',baseRefName:'main',baseRefOid:base.sha,headRefName:'codex/v2-jan3-candidate',
+    headRefOid:head,statusCheckRollup:['security','Analyze (javascript-typescript)','Analyze (actions)','python','java','scan','preview','audit']
+      .map(name=>({name,__typename:'CheckRun',status:'COMPLETED',conclusion:'SUCCESS'}))};
+  pr.statusCheckRollup.push({context:'Vercel',__typename:'StatusContext',state:'SUCCESS'});
+  assert.ok(approvedPR(pr,base.sha));
+  for(const patch of [{state:'CLOSED'},{isDraft:true},{isCrossRepository:true},{headRefOid:merge},{baseRefOid:merge},
+    {number:0},{mergeStateStatus:'BEHIND'},{reviewDecision:'CHANGES_REQUESTED'},{statusCheckRollup:[]}]){
+    assert.equal(approvedPR({...pr,...patch},base.sha),false);
+  }
+  pr.statusCheckRollup[8].state='PENDING';
+  assert.equal(approvedPR(pr,base.sha),false);
+});
+const merged={sha:merge,parents:[base,{sha:head}]};
+test('successful verification leaves the candidate and failed verification restores once',async()=>{
+  for(const state of ['success','timeout','error']){
+    const history=[];
+    const ops={current:()=>merged,merge:async()=>{history.push('merge');return merge},
+      observe:async()=>{history.push('verify');if(state==='error')throw Error('offline');return state==='success'},
+      restore:async(old,id)=>{assert.equal(old,base);assert.equal(id,merge);history.push('restore')}};
+    if(state==='success')assert.equal(await deploy(base,ops),merge);
+    else await assert.rejects(deploy(base,ops));
+    assert.deepEqual(history,state==='success'?['merge','verify']:['merge','verify','restore']);
+  }
+});
+test('never replace concurrent work',async()=>{
+  assert.equal(exactMerge({...merged,parents:[base,base]},base.sha,merge),false);
+  let restored=false;
+  await assert.rejects(deploy(base,{current:()=>base,merge:async()=>merge,restore:()=>{restored=true}}),/Unexpected merge/);
+  assert.equal(restored,false);
+});
+test('no write permission or credentials in test jobs and no candidate checkout in release',()=>{
+  const yaml=readFileSync(new URL('../.github/workflows/task-retirement.yml',import.meta.url),'utf8');
+  const [tests,release]=yaml.split('\n  release:');
+  assert.doesNotMatch(tests,/: write|secrets\.|pull_request_target/);
+  assert.ok(tests.includes('ref: '+head));
+  assert.match(release,/github.event_name == 'schedule'/);
+  assert.match(release,/needs.review.outputs.ready == 'true'/);
+  assert.match(release,/needs.rehearse.result == 'success'/);
+  assert.match(release,/contents: write/);
+  assert.doesNotMatch(release,/npm |secrets\.|ref: /);
+});
