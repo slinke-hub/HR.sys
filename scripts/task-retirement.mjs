@@ -8,9 +8,9 @@ import {coverage,loadAttempts,report} from './task-monitor-coverage.mjs';
 
 const repo='slinke-hub/HR.sys';
 const original='40538fc9b6b25c51d8729f2aa3d71d703ed310e6';
-export const head='1da1a0def30459c500bcc2bc630de03bc9d0ff5a';
+export const head='efdee95a9872920b3cef831e6b2d7173354041c1';
 export const number=155;
-const before='c3fffc81a4aa5765e02871f9', after='140c1e18cd77ffe2d989dd2f';
+const before='c3fffc81a4aa5765e02871f9', after='e50f14cac3472421e1be1039';
 const branch='codex/v2-jan3-candidate';
 const earliest=Date.parse('2027-01-03T15:15:00Z');
 const cutoff=Date.parse('2027-01-03T20:30:00Z'); // leave 30 minutes for recovery before midnight in Riyadh
