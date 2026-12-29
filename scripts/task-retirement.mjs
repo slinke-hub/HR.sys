@@ -10,15 +10,15 @@ const repo='slinke-hub/HR.sys';
 const original='40538fc9b6b25c51d8729f2aa3d71d703ed310e6';
 export const head='c5cea2a149b902f7868e35fdf5821596338484df';
 export const number=155;
-const before='c3fffc81a4aa5765e02871f9', after='e50f14cac3472421e1be1039';
+const originalRelease='c3fffc81a4aa5765e02871f9';
+const before='4a99c9411b760c386e33fadd', after='7adc87893e1635151a3a8bbb';
 const branch='codex/v2-jan3-candidate';
 const earliest=Date.parse('2027-01-05T11:45:00Z');
 const cutoff=Date.parse('2027-01-05T20:30:00Z'); // leave 30 minutes for recovery before midnight in Riyadh
-const previous='11a9be4cb35dee82263775cbc667a741d2353797';
-const files=['.github/workflows/task-retirement.yml','scripts/task-retirement.mjs','tests/task-retirement.test.mjs',
-  '.github/workflows/task-v2-monitor.yml','scripts/task-monitor-coverage.mjs','tests/task-monitor-coverage.test.mjs'];
-const browserTest='tests/task-simple.browser.cjs';
-const browserBlob='b6a5b9d6e3450fafac171aebbce380a13bc44712';
+const previous='a26eeaa1bb70013d848c39abf1bf5638f9dd2819';
+const reports='a4d24466e004881ba0cc78e946b711451bc54b70';
+const guardFiles=['.github/workflows/task-retirement.yml','scripts/task-retirement.mjs','tests/task-retirement.test.mjs'];
+const files=[...guardFiles,'.github/workflows/task-v2-monitor.yml','scripts/task-monitor-coverage.mjs','tests/task-monitor-coverage.test.mjs'];
 function requireThat(ok,message){ if(!ok) throw new Error(message); }
 const summary=text=>appendFileSync(process.env.GITHUB_STEP_SUMMARY,text+'\n\n');
 
@@ -60,15 +60,21 @@ function api(path,method='GET',body){
     input:JSON.stringify(body),encoding:'utf8',stdio:['pipe','pipe','pipe'],timeout:30000}));
 }
 const current=()=>api('commits/main');
-export function stableBase(compare){
-  return compare.merge_base_commit?.sha===previous && compare.files?.length===files.length+1 &&
-    files.every(name=>compare.files.some(f=>f.filename===name && f.status==='modified')) &&
-    compare.files.some(f=>f.filename===browserTest && f.status==='modified' && f.sha===browserBlob);
+// One transition only. Main must be the direct merge of the monitored revision
+// with the pinned reports commit plus one guard-only commit, with no merge edits.
+export function stableBase(base,update,compare){
+  return base.parents?.length===2 && base.parents[0].sha===previous &&
+    base.parents[1].sha===update.sha && update.parents?.length===1 && update.parents[0].sha===reports &&
+    !!update.commit?.tree?.sha && base.commit?.tree?.sha===update.commit.tree.sha &&
+    compare.merge_base_commit?.sha===reports && compare.files?.length===guardFiles.length &&
+    guardFiles.every(name=>compare.files.some(f=>f.filename===name && f.status==='modified'));
 }
 
 export function completeHistory(attempts,base){
-  return attempts.length>=28 && attempts.every(a=>a.headSha===base && a.job?.conclusion==='success' &&
-    a.job.status==='completed');
+  return base!==previous && attempts.length>=28 &&
+    attempts.some(a=>a.headSha===base && a.event==='schedule' && a.attempt===1) &&
+    attempts.every(a=>[previous,base].includes(a.headSha) && a.job?.conclusion==='success' &&
+      a.job.status==='completed');
 }
 function inspect(base){
   const pr=gh('pr','view',String(number),'--repo',repo,'--json',
@@ -84,7 +90,11 @@ async function asset(path){
   requireThat(response.ok,'Live asset unavailable');
   return response.text();
 }
+export function expectsFallback(expected){
+  return expected===originalRelease || expected===before;
+}
 async function live(expected){
+  if(!expectsFallback(expected) && expected!==after)return false;
   const marker=JSON.parse(await asset('release.json')).release;
   if(marker!==expected)return false;
   const worker=await asset('sw.js');
@@ -103,7 +113,7 @@ async function live(expected){
   return embedded.includes('mountTaskWorkspace') &&
     [[appURL,app],[moduleURL,embedded]].every(([url,body])=>
       url.endsWith(createHash('sha256').update(body).digest('hex').slice(0,16)) &&
-      body.includes('workspace=1')===(expected===before)) &&
+      body.includes('workspace=1')===expectsFallback(expected)) &&
     JSON.parse(await asset('release.json')).release===expected;
 }
 
@@ -182,14 +192,18 @@ async function run(mode){
   summary(report(result));
   const eligible=authorized(result,env,Date.now()) && completeHistory(attempts,base.sha);
   if(!eligible){
-    summary('**HOLD — keep V1 available.** Retirement requires all 28 scheduled intervals, one unchanged revision, no failed or unverified probes and an authorized January 5 run. Manual runs cannot release.');
+    summary('**HOLD — keep V1 available.** Retirement requires all 28 scheduled intervals, the verified reports transition, no failed or unverified probes and an authorized January 5 run. Manual runs cannot release.');
     if(mode==='release')throw Error('Release conditions not met. No merge authorized.');
   }
-  const unchanged=(base.sha===previous && !scheduled) ||
-    stableBase(api('compare/'+previous+'...'+base.sha));
-  requireThat(unchanged,'Main changed beyond the reviewed automation files');
+  const preparing=base.sha===previous && !scheduled && mode==='review';
+  if(!preparing){
+    requireThat(base.parents?.length===2 && base.parents[0].sha===previous,'Unexpected main history');
+    const update=api('commits/'+base.parents[1].sha);
+    requireThat(stableBase(base,update,api('compare/'+reports+'...'+base.sha)),
+      'Main changed beyond the reviewed reports release');
+  }
   requireThat(!scheduled || base.sha===env.GITHUB_SHA,'Workflow no longer matches main');
-  requireThat(await live(before),'Could not verify the previous web release and V1 fallback');
+  requireThat(await live(preparing?originalRelease:before),'Could not verify the previous web release and V1 fallback');
   inspect(base.sha);
   summary('Verified the public baseline and pinned PR #155. Base `'+base.sha+'`. Candidate `'+head+'`.');
   if(mode==='review'){

@@ -2,8 +2,13 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {coverage,firstSlot,cadence,live,browser} from '../scripts/task-monitor-coverage.mjs';
-import {authorized,approvedPR,completeHistory,stableBase,exactMerge,deploy,head,number} from '../scripts/task-retirement.mjs';
+import {expectsFallback,authorized,approvedPR,completeHistory,stableBase,exactMerge,deploy,head,number} from '../scripts/task-retirement.mjs';
 
+test('both monitored web releases retain the fallback until the exact retirement build',()=>{
+  assert.equal(expectsFallback('c3fffc81a4aa5765e02871f9'),true);
+  assert.equal(expectsFallback('4a99c9411b760c386e33fadd'),true);
+  assert.equal(expectsFallback('7adc87893e1635151a3a8bbb'),false);
+});
 const now=Date.parse('2027-01-05T11:46:00Z');
 const event={GITHUB_EVENT_NAME:'schedule',GITHUB_RUN_ATTEMPT:'1',GITHUB_REF:'refs/heads/main',GITHUB_REPOSITORY:'slinke-hub/HR.sys'};
 const all=()=>Array.from({length:28},(_,i)=>({id:i+1,attempt:1,event:'schedule',job:{
@@ -41,18 +46,23 @@ test('a duplicate cannot mask a failed, missing, cancelled or pending test',()=>
 });
 const base={sha:'a'.repeat(40)},merge='b'.repeat(40);
 const previous='40538fc9b6b25c51d8729f2aa3d71d703ed310e6';
-const paths=['.github/workflows/task-retirement.yml','scripts/task-retirement.mjs','tests/task-retirement.test.mjs',
-  '.github/workflows/task-v2-monitor.yml','scripts/task-monitor-coverage.mjs','tests/task-monitor-coverage.test.mjs'];
+const paths=['.github/workflows/task-retirement.yml','scripts/task-retirement.mjs','tests/task-retirement.test.mjs'];
 test('new app files or changed monitor logic stop the cutover',()=>{
-  const diff={merge_base_commit:{sha:'11a9be4cb35dee82263775cbc667a741d2353797'},files:paths.map(filename=>({filename,status:'modified'}))};
-  diff.files.push({filename:'tests/task-simple.browser.cjs',status:'modified',sha:'b6a5b9d6e3450fafac171aebbce380a13bc44712'});
-  assert.ok(stableBase(diff));
-  assert.equal(stableBase({...diff,files:[...diff.files,{filename:'js/app.js',status:'modified'}]}),false);
-  diff.files.at(-1).sha=merge;
-  assert.equal(stableBase(diff),false);
-  diff.files.at(-1).sha='b6a5b9d6e3450fafac171aebbce380a13bc44712';
+  const baseline='a26eeaa1bb70013d848c39abf1bf5638f9dd2819';
+  const pdf='a4d24466e004881ba0cc78e946b711451bc54b70';
+  const diff={merge_base_commit:{sha:pdf},files:paths.map(filename=>({filename,status:'modified'}))};
+  const current={sha:merge,parents:[{sha:baseline},base],commit:{tree:{sha:merge}}};
+  const update={...base,parents:[{sha:pdf}],commit:current.commit};
+  assert.ok(stableBase(current,update,diff));
+  for (const path of ['js/app.js','js/performance.js','.github/workflows/task-v2-monitor.yml','scripts/task-monitor-coverage.mjs']) {
+    assert.equal(stableBase(current,update,{...diff,files:[...diff.files,{filename:path,status:'modified'}]}),false);
+  }
+  assert.equal(stableBase(current,{...update,parents:[base]},diff),false);
+  assert.equal(stableBase(current,{...update,commit:{tree:base}},diff),false);
+  assert.equal(stableBase({...current,parents:[base,base]},update,diff),false);
+  assert.equal(stableBase(current,update,{...diff,merge_base_commit:base}),false);
   diff.files[0].filename='scripts/task-monitor-coverage.mjs';
-  assert.equal(stableBase(diff),false);
+  assert.equal(stableBase(current,update,diff),false);
 });
 test('require the precise open candidate, passing checks and Vercel preview',()=>{
   const pr={number,isDraft:false,state:'OPEN',isCrossRepository:false,mergeable:'MERGEABLE',
@@ -98,7 +108,10 @@ test('no write permission or credentials in test jobs and no candidate checkout 
   const yaml=readFileSync(new URL('../.github/workflows/task-retirement.yml',import.meta.url),'utf8');
   const [tests,release]=yaml.split('\n  release:');
   assert.doesNotMatch(tests,/: write|secrets\.|pull_request_target/);
-  assert.ok(tests.includes('ref: '+head));
+  assert.ok(tests.includes('CANDIDATE: '+head));
+  assert.ok(tests.includes('git merge-base HEAD "$CANDIDATE"'));
+  assert.ok(tests.includes('merge --no-commit --no-ff "$CANDIDATE"'));
+  assert.ok(tests.includes('node tests/admin-report.test.cjs'));
   assert.match(release,/github.event_name == 'schedule'/);
   assert.match(release,/needs.review.outputs.ready == 'true'/);
   assert.match(release,/needs.rehearse.result == 'success'/);
@@ -106,7 +119,7 @@ test('no write permission or credentials in test jobs and no candidate checkout 
   assert.doesNotMatch(release,/npm |secrets\.|ref: /);
 });
 
-test('scheduled decisions are confined to the fresh window and one unchanged release',()=>{
+test('scheduled decisions are confined to the fresh window and the exact reports transition',()=>{
   const yaml=readFileSync(new URL('../.github/workflows/task-retirement.yml',import.meta.url),'utf8');
   const entries=[...yaml.matchAll(/- cron: '([^']+)'/g)].map(m=>m[1]);
   assert.deepEqual(entries,['45 11 5 1 *','35 14 5 1 *','31 18 5 1 *']);
@@ -116,6 +129,10 @@ test('scheduled decisions are confined to the fresh window and one unchanged rel
   }
   const history=all().map(a=>({...a,headSha:base.sha}));
   assert.ok(completeHistory(history,base.sha));
+  const old='a26eeaa1bb70013d848c39abf1bf5638f9dd2819';
+  history[0].headSha=old;
+  assert.ok(completeHistory(history,base.sha));
+  assert.equal(completeHistory(history.map(a=>({...a,headSha:old})),base.sha),false);
   history[12].headSha=previous;
   assert.equal(completeHistory(history,base.sha),false);
   assert.equal(completeHistory([],base.sha),false);

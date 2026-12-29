@@ -23,11 +23,11 @@ function lines(ctx,str,max) {
 
 function paginate(ctx,tables,ar){
   const pages=[];
-  for(const {index,name,rows} of tables) {
+  for(const {name,rows,widths,banner} of tables) {
     const cols=rows[0].length;
-    const weights=cols===2?[64,36]:cols===5?[16,36,16,16,16]:
+    const weights=widths || (cols===2?[64,36]:cols===5?[16,36,16,16,16]:
       cols===7?[15,12,12,17,14,15,15]:cols===6?[16,14,20,14,18,18]:
-      rows[0].length===10?[96,132,94,126,101,137,95,100,109,112]:[100,176,110,155,120,130,110,115];
+      rows[0].length===10?[96,132,94,126,101,137,95,100,109,112]:[100,176,110,155,120,130,110,115]);
     const total=weights.reduce((s,n)=>s+n,0);
     const layout=rows.map((row,i)=>{
       let x=ar?width-pad:pad;
@@ -40,7 +40,7 @@ function paginate(ctx,tables,ar){
           if(measured>w-16) size=Math.max(9,Math.floor(size*(w-16)/measured));
         }
         ctx.font=font(size,cell.bold);
-        const text=lines(ctx,cell.text,w-16);
+        const text=lines(ctx,cell.text,w-(cell.icon?40:16));
         const left=ar?x-w:x;
         x+=ar?-w:w;
         return {...cell,left,w,text,size};
@@ -51,8 +51,8 @@ function paginate(ctx,tables,ar){
     function start(reuse){
       if(!reuse) {page={items:[],end:109};pages.push(page);}
       y=page.end+(reuse?24:0);
-      page.items.push({name,y});
-      y+=33;
+      page.items.push({name,y,banner});
+      y+=33+(banner?.height||0);
       page.items.push({row:layout[0],y});
       y+=layout[0].h;
     }
@@ -61,7 +61,16 @@ function paginate(ctx,tables,ar){
     for(let i=1;i<layout.length;i++){
       const row=layout[i];
       const next=i===layout.length-2 ? layout.at(-1).h : 0;
-      if(y+row.h+next>bottom && y>210) start(false);
+      if(y+row.h+next>bottom && page.items.length>2) start(false);
+      // Exceptionally long titles or lists of assignees can exceed a full sheet.
+      while(y+row.h>bottom){
+        const fit=Math.floor((bottom-y-14)/19);
+        if(fit<1) throw Error('Report heading exceeds page');
+        const cells=row.cells.map(cell=>({...cell,text:cell.text.splice(0,fit)}));
+        page.items.push({row:{cells,h:fit*19+14},y});
+        row.h=Math.max(...row.cells.map(c=>c.text.length*19+14));
+        start(false);
+      }
       page.items.push({row,y});
       y+=row.h;
       page.end=y;
@@ -89,9 +98,10 @@ function draw(ctx,page,number,count,{ar,t,from,to,heading,subtitle}) {
   label('SYS.HR',end,44,22,'#10716D',true,other,false);
   label(subtitle||t('Currency · SAR','العملة · ريال سعودي'),end,76,14,'#47617A',false,other);
   fill(pad,99,full,1,'#BCCDDC');
-  for(const {name,row,y} of page.items) {
+  for(const {name,row,y,banner} of page.items) {
     if(name){
       label(name,start,y+13,18,'#183453',true);
+      banner?.draw({ctx,y:y+33,pad,full,label,fill});
       continue;
     }
     for(const cell of row.cells) {
@@ -100,9 +110,11 @@ function draw(ctx,page,number,count,{ar,t,from,to,heading,subtitle}) {
       ctx.lineWidth=0.85;
       ctx.strokeRect(cell.left,y,cell.w,row.h);
       const side=cell.numeric?'right':cell.isDate?'center':align;
-      const x=cell.left+(side==='center'?cell.w/2:side==='right'?cell.w-8:8);
+      const inset=cell.icon?32:8;
+      const x=cell.left+(side==='center'?cell.w/2:side==='right'?cell.w-inset:inset);
+      if (cell.text.length) cell.icon?.(ctx,cell.left+(ar?cell.w-16:16),y+row.h/2);
       cell.text.forEach((line,j)=>label(line,x,y+row.h/2+(j-(cell.text.length-1)/2)*19,
-        cell.size,'#'+cell.color,cell.bold,side,ar&&!cell.numeric&&!cell.isDate));
+        cell.size,'#'+cell.color,cell.bold,side,ar&&!cell.numeric&&!cell.isDate&&!cell.ltr));
     }
   }
   fill(pad,height-45,full,1,'#BCCDDC');
