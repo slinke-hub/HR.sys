@@ -26,11 +26,16 @@ export function authorized(c,env,now){
     !c.excluded.length && !c.failures.length && c.supplemental.every(s=>s.passed);
 }
 
-export function approvedPR(pr,base){
+// GitHub can cache both baseRefOid and the test merge at PR creation.
+// Compare immutable commits directly. stableBase separately checks the main side.
+export function approvedPR(pr,base,comparison){
   if(pr.number!==number || pr.isDraft || pr.state!=='OPEN' || pr.isCrossRepository ||
      pr.mergeable!=='MERGEABLE' || pr.mergeStateStatus!=='CLEAN' || pr.baseRefName!=='main' ||
-     pr.baseRefOid!==base || pr.headRefName!==branch || pr.headRefOid!==head ||
+     pr.headRefName!==branch || pr.headRefOid!==head ||
      ['CHANGES_REQUESTED','REVIEW_REQUIRED'].includes(pr.reviewDecision)) return false;
+  if(!comparison || comparison.base_commit?.sha!==base || comparison.merge_base_commit?.sha!==original ||
+     comparison.commits?.at(-1)?.sha!==head || comparison.files?.length!==10 ||
+     comparison.files.some(f=>files.includes(f.filename)||files.includes(f.previous_filename)))return false;
   const checks=pr.statusCheckRollup||[];
   const names=checks.map(c=>c.name||c.context||'');
   return checks.length>=9 && checks.length<100 &&
@@ -59,7 +64,9 @@ function inspect(base){
   const pr=gh('pr','view',String(number),'--repo',repo,'--json',
     'number,isDraft,state,isCrossRepository,mergeable,mergeStateStatus,baseRefName,baseRefOid,headRefName,headRefOid,reviewDecision,statusCheckRollup');
   console.log('Reviewed checks:',JSON.stringify(pr.statusCheckRollup.map(c=>[c.name||c.context,c.conclusion||c.state])));
-  requireThat(approvedPR(pr,base),'The pinned web PR must be open, unchanged, mergeable and green.');
+  console.log('Candidate state:',pr.state,pr.mergeable,pr.mergeStateStatus,'reported base:',pr.baseRefOid,'main:',base);
+  const comparison=api('compare/'+base+'...'+head);
+  requireThat(approvedPR(pr,base,comparison),'Check the pinned web PR, its current comparison with main and required checks.');
 }
 
 async function asset(path){
