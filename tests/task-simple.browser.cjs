@@ -288,7 +288,9 @@ async function run(){
   await p.waitForSelector('#reviewScopedTask[open]');
  };
  await scopedSubmit();assert.equal(await p.evaluate(()=>!!testData.scoped),false);
- await p.click('#reviewScopedTask [value=back]');await p.waitForSelector('#reviewScopedTask',{hidden:true});
+ await p.click('#reviewScopedTask [value=back]');
+ // A closed dialog is hidden before its close handler restores the form.
+ await p.waitForFunction(()=>!document.getElementById('reviewScopedTask')&&document.getElementById('standardTaskForm')?.inert===false);
  assert.equal(await p.evaluate(()=>!!testData.scoped),false);
  await scopedSubmit();await p.click('#reviewScopedTask [value=yes]');
  await p.waitForFunction(()=>!!testData.scoped);
