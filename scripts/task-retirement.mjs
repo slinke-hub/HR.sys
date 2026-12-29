@@ -8,7 +8,7 @@ import {coverage,loadAttempts,report} from './task-monitor-coverage.mjs';
 
 const repo='slinke-hub/HR.sys';
 const original='40538fc9b6b25c51d8729f2aa3d71d703ed310e6';
-export const head='efdee95a9872920b3cef831e6b2d7173354041c1';
+export const head='c5cea2a149b902f7868e35fdf5821596338484df';
 export const number=155;
 const before='c3fffc81a4aa5765e02871f9', after='e50f14cac3472421e1be1039';
 const branch='codex/v2-jan3-candidate';
