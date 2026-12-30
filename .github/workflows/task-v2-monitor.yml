@@ -52,7 +52,10 @@ jobs:
       - name: Verify public release and task assets
         if: steps.window.outputs.active == 'true'
         id: live
-        run: node scripts/check-task-workspace.mjs
+        shell: bash
+        run: |
+          node scripts/check-task-workspace.mjs | tee "$RUNNER_TEMP/task-public-check.txt"
+          grep -Fx 'Public task routes and both JavaScript fingerprints verified for release fc5ff8a5fc2b50ba3cc51be5' "$RUNNER_TEMP/task-public-check.txt"
       - name: Test the web build with synthetic tasks in an isolated browser
         id: synthetic
         if: "!cancelled() && steps.window.outputs.active == 'true' && steps.live.outcome != 'skipped'"
@@ -66,6 +69,7 @@ jobs:
           node tests/task-workspace-web.test.cjs
           node tests/task-workspace-parity.browser.cjs
           node tests/task-simple.browser.cjs
+          node tests/task-lists.browser.cjs
       - name: Record observed coverage
         if: always() && steps.window.outputs.active == 'true'
         run: |
