@@ -7,7 +7,7 @@ on:
     - cron: '23 14 7 1 *'
   workflow_dispatch:
   push:
-    branches: [codex/tm2-timing-repair]
+    branches: [codex/tm2-radar-monitor]
 
 concurrency:
   group: task-v2-january-2027
@@ -62,15 +62,16 @@ jobs:
         with:
           node-version: 24
           package-manager-cache: false
-      - name: Verify the rollback build retains lists, watchers and the V1 fallback
+      - name: Verify the rollback build retains Radar privacy, lists, watchers and the V1 fallback
         run: |
           npm ci --ignore-scripts --no-audit --no-fund
           node scripts/build-vercel.mjs
-          node -e "require('node:assert/strict').equal(require('./www-vercel/release.json').release,'d6762861d234617d14bd091e')"
+          node -e "require('node:assert/strict').equal(require('./www-vercel/release.json').release,'1b6f07d4f8b42fb7d96dcc04')"
           node tests/admin-report.test.cjs
           node tests/task-lists.browser.cjs
+          RADAR_BUILD_DIR="$PWD/www-vercel" node tests/employees-radar-privacy.test.cjs
           node tests/task-workspace-parity.browser.cjs
-      - name: Rehearse the pinned retirement on top of the full employee report release
+      - name: Rehearse the pinned retirement on top of the Employees Radar release
         env:
           CANDIDATE: c5cea2a149b902f7868e35fdf5821596338484df
         run: |
@@ -81,13 +82,14 @@ jobs:
       - name: Build the reviewed web tree and run offline tests
         run: |
           node scripts/build-vercel.mjs
-          node -e "require('node:assert/strict').equal(require('./www-vercel/release.json').release,'8b103cc300669f8ee2646296')"
+          node -e "require('node:assert/strict').equal(require('./www-vercel/release.json').release,'d59d26c292a73d085ab702f3')"
           node tests/admin-report.test.cjs
           node tests/task-workspace-web.test.cjs
           node --test tests/web-updates.test.mjs
           node tests/task-workspace-parity.browser.cjs --expect-retired
           node tests/task-simple.browser.cjs
           node tests/task-lists.browser.cjs
+          RADAR_BUILD_DIR="$PWD/www-vercel" node tests/employees-radar-privacy.test.cjs
           node tests/task-workspace-retirement.browser.mjs
 
   release:

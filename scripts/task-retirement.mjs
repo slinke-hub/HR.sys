@@ -12,11 +12,11 @@ export const head='c5cea2a149b902f7868e35fdf5821596338484df';
 export const number=155;
 const originalRelease='c3fffc81a4aa5765e02871f9';
 const priorLive='fc5ff8a5fc2b50ba3cc51be5';
-const before='d6762861d234617d14bd091e', after='8b103cc300669f8ee2646296';
+const before='1b6f07d4f8b42fb7d96dcc04', after='d59d26c292a73d085ab702f3';
 const branch='codex/v2-jan3-candidate';
 const earliest=Date.parse('2027-01-07T00:30:00Z');
 const cutoff=Date.parse('2027-01-07T20:30:00Z'); // leave 30 minutes for recovery before midnight in Riyadh
-const previous='ce7c2fbf3a5906658ba75e7602c975f310fbb246';
+const previous='a04e49fa73ef83fe4995a7564692d8bff70db9fb';
 const guardFiles=[
   "scripts/task-retirement.mjs",
   "tests/task-retirement.test.mjs",
@@ -26,7 +26,8 @@ const guardFiles=[
   "tests/task-monitor-coverage.test.mjs",
   ".github/workflows/task-v2-timers.yml"
 ];
-const files=[...guardFiles,'package.json','package-lock.json','css/performance.css','js/performance.js','src/admin-report.mjs','tests/admin-report.test.cjs'];
+const files=[...guardFiles,'package.json','package-lock.json','css/performance.css','js/performance.js','src/admin-report.mjs','tests/admin-report.test.cjs',
+  'js/app.js','js/db.js','tests/employees-radar-privacy.test.cjs','supabase/migrations/20261230170000_employees_radar_time_privacy.sql'];
 function requireThat(ok,message){ if(!ok) throw new Error(message); }
 const summary=text=>appendFileSync(process.env.GITHUB_STEP_SUMMARY,text+'\n\n');
 
@@ -68,14 +69,14 @@ function api(path,method='GET',body){
     input:JSON.stringify(body),encoding:'utf8',stdio:['pipe','pipe','pipe'],timeout:30000}));
 }
 const current=()=>api('commits/main');
-// Require a single monitor-only commit based directly on the full report merge.
+// Require a single monitor-only commit based directly on the Employees Radar merge.
 export function stableBase(base,update,compare){
   return base.parents?.length===2 && base.parents[0].sha===previous &&
     base.parents[1].sha===update.sha && update.parents?.length===1 && update.parents[0].sha===previous &&
     !!update.commit?.tree?.sha && base.commit?.tree?.sha===update.commit.tree.sha &&
     compare.base_commit?.sha===previous && compare.merge_base_commit?.sha===previous &&
     compare.commits?.at(-1)?.sha===base.sha && compare.files?.length===guardFiles.length &&
-    guardFiles.every(name=>compare.files.some(f=>f.filename===name && f.status===(name==='.github/workflows/task-v2-timers.yml'?'added':'modified')));
+    guardFiles.every(name=>compare.files.some(f=>f.filename===name && f.status==='modified'));
 }
 
 export function completeHistory(attempts,base){
@@ -116,7 +117,7 @@ async function live(expected){
   const appURL=urls[0].replace('&amp;','&');
   const app=await asset(appURL);
   const moduleURL=app.match(/tm2\/embedded\.mjs\?asset=[a-f0-9]{16}/)?.[0];
-  if(!moduleURL || !app.includes('hrTaskWorkspace'))return false;
+  if(!moduleURL || !app.includes('hrTaskWorkspace') || !app.includes('canShowRadarTimes') || !app.includes('clockOutFromRadar'))return false;
   const embedded=await asset(moduleURL);
   return embedded.includes('mountTaskWorkspace') &&
     [[appURL,app],[moduleURL,embedded]].every(([url,body])=>
