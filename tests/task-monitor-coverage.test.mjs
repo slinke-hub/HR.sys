@@ -105,9 +105,9 @@ test('the same schedule verifies first and offers twelve starts per interval thr
   assert.equal(firstSlot,start);
   assert.equal(end-start,28*cadence);
   assert.equal(cadence,6*3600000);
-  assert.ok(yml.includes('2026-12-30 06:30:00') && yml.includes('2027-01-07 00:00:00'));
+  assert.ok(yml.includes('2026-12-30 17:00:00') && yml.includes('2027-01-07 00:00:00'));
   assert.equal(new Set(times).size,times.length);
-  assert.equal(times.filter(t=>t>=trial && t<start).length,35);
+  assert.equal(times.filter(t=>t>=trial && t<start).length,14);
   const slots=coverage([],start).slots;
   for(const [index,{from,until}] of slots.entries()){
     const scheduled=times.filter(ms=>ms>=from&&ms<until).sort((a,b)=>a-b);
@@ -167,9 +167,8 @@ test('only two separate successful scheduled first attempts on repaired main can
 });
 import {timerAttempts,automaticTrial,weekAttempts} from '../scripts/task-monitor-coverage.mjs';
 const mainSha='d'.repeat(40);
-function fixture() {
+function fixture(time=Date.parse('2026-12-30T17:15:00Z')) {
   const stamp=t=>new Date(t).toISOString();
-  let time=Date.parse('2026-12-30T13:15:00Z');
   const run={id:517,head_sha:mainSha,created_at:stamp(time),event:'push',head_branch:'main',
     path:'.github/workflows/task-v2-timers.yml',run_attempt:1};
   const jobs=[];
@@ -196,7 +195,7 @@ function fixture() {
 
 test('a main clock can cover both trials and every slot even with no cron delivery',()=>{
   const {read}=fixture();
-  const before=Date.parse('2026-12-30T13:23:00Z');
+  const before=Date.parse('2026-12-30T17:23:00Z');
   assert.equal(automaticTrial(mainSha,before,read).length,1);
   assert.deepEqual(automaticTrial(mainSha,start,read).map(r=>r.jobId),[701,702]);
   const attempts=weekAttempts(mainSha,read);
@@ -210,8 +209,19 @@ test('a main clock can cover both trials and every slot even with no cron delive
   assert.equal(coverage([...attempts,...all()],end).clean,false);
 });
 
+test('a late restart holds V1 unless both checks finish before the first interval',()=>{
+  const {read}=fixture(start-10*60000);
+  const passes=automaticTrial(mainSha,end,read);
+  assert.equal(passes.length,1);
+  assert.match(trialReport(passes,start),/HOLD/);
+  const previous='e044940d847083386baee1588b152001b1c23900';
+  const old={databaseId:88,headSha:previous,createdAt:new Date(start-3600000).toISOString(),attempt:1,event:'schedule'};
+  assert.deepEqual(automaticTrial(mainSha,end,(cmd,...args)=>cmd==='run'?[old]:read(cmd,...args)),passes);
+});
+
 test('reject early timers, manual dispatches, replays, other builds, jobs and duplicated evidence',()=>{
   for(const patch of [{event:'workflow_dispatch'},{event:'schedule'},{head_sha:'x'},{run_attempt:2},
+    {created_at:new Date(trial-1000).toISOString()},{head_sha:'e044940d847083386baee1588b152001b1c23900'},
     {head_branch:'feature'},{path:'other'},{created_at:new Date(start).toISOString()}]){
     const {run,read}=fixture();
     Object.assign(run,patch);
@@ -247,5 +257,8 @@ test('bounded clock has read-only probes, actual wait rules and no dispatch or d
   }
   const probes=y=>y.slice(y.indexOf('      - name: '+live),y.indexOf('      - name: Record observed coverage'));
   assert.ok(probes(file).length>700);
+  assert.ok(file.includes("github.event.before == 'a04e49fa73ef83fe4995a7564692d8bff70db9fb'"));
+  assert.ok(probes(file).includes('1b6f07d4f8b42fb7d96dcc04'));
+  assert.ok(probes(file).includes('RADAR_BUILD_DIR="$PWD/www-vercel" node tests/employees-radar-privacy.test.cjs'));
   assert.equal(probes(file),probes(regular));
 });

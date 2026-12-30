@@ -7,8 +7,8 @@ import {expectsFallback,authorized,approvedPR,completeHistory,stableBase,exactMe
 test('both monitored web releases retain the fallback until the exact retirement build',()=>{
   assert.equal(expectsFallback('fc5ff8a5fc2b50ba3cc51be5'),true);
   assert.equal(expectsFallback('c3fffc81a4aa5765e02871f9'),true);
-  assert.equal(expectsFallback('d6762861d234617d14bd091e'),true);
-  assert.equal(expectsFallback('8b103cc300669f8ee2646296'),false);
+  assert.equal(expectsFallback('1b6f07d4f8b42fb7d96dcc04'),true);
+  assert.equal(expectsFallback('d59d26c292a73d085ab702f3'),false);
 });
 const now=Date.parse('2027-01-07T01:00:00Z');
 const event={GITHUB_EVENT_NAME:'schedule',GITHUB_RUN_ATTEMPT:'1',GITHUB_REF:'refs/heads/main',GITHUB_REPOSITORY:'slinke-hub/HR.sys'};
@@ -57,11 +57,12 @@ const paths=[
   ".github/workflows/task-v2-timers.yml"
 ];
 test('new app files or changes outside the approved monitor files stop the cutover',()=>{
-  const baseline='ce7c2fbf3a5906658ba75e7602c975f310fbb246';
-  const diff={base_commit:{sha:baseline},commits:[base,{sha:merge}],merge_base_commit:{sha:baseline},files:paths.map(filename=>({filename,status:filename.endsWith('timers.yml')?'added':'modified'}))};
+  const baseline='a04e49fa73ef83fe4995a7564692d8bff70db9fb';
+  const diff={base_commit:{sha:baseline},commits:[base,{sha:merge}],merge_base_commit:{sha:baseline},files:paths.map(filename=>({filename,status:'modified'}))};
   const current={sha:merge,parents:[{sha:baseline},base],commit:{tree:{sha:merge}}};
   const update={...base,parents:[{sha:baseline}],commit:current.commit};
   assert.ok(stableBase(current,update,diff));
+  assert.equal(stableBase(current,update,{...diff,files:diff.files.map(f=>f.filename.endsWith('timers.yml')?{...f,status:'added'}:f)}),false);
   assert.equal(stableBase(current,update,{...diff,files:diff.files.map(f=>({...f,status:'renamed'}))}),false);
   assert.equal(stableBase(current,{...update,parents:[{sha:baseline},base]},diff),false);
   assert.equal(stableBase(current,update,{...diff,base_commit:base}),false);
@@ -86,6 +87,9 @@ test('require the precise open candidate, passing checks and Vercel preview',()=
   const comparison={base_commit:base,merge_base_commit:{sha:previous},commits:[{sha:head}],
     files:Array.from({length:10},(_,i)=>({filename:'tests/web-'+i}))};
   assert.ok(approvedPR(pr,base.sha,comparison));
+  for(const filename of ['js/app.js','js/db.js','tests/employees-radar-privacy.test.cjs','supabase/migrations/20261230170000_employees_radar_time_privacy.sql']){
+    assert.equal(approvedPR(pr,base.sha,{...comparison,files:[{filename},...comparison.files.slice(1)]}),false);
+  }
   assert.ok(approvedPR({...pr,baseRefOid:previous},base.sha,comparison));
   assert.equal(approvedPR(pr,base.sha),false);
   for(const patch of [{base_commit:{sha:previous}},{merge_base_commit:base},{commits:[{sha:merge}]},
@@ -104,7 +108,7 @@ test('successful verification leaves the candidate and failed verification resto
   for(const state of ['success','timeout','error']){
     const history=[];
     const ops={current:()=>merged,merge:async()=>{history.push('merge');return merge},
-      observe:async marker=>{assert.equal(marker,'8b103cc300669f8ee2646296');history.push('verify');if(state==='error')throw Error('offline');return state==='success'},
+      observe:async marker=>{assert.equal(marker,'d59d26c292a73d085ab702f3');history.push('verify');if(state==='error')throw Error('offline');return state==='success'},
       restore:async(old,id)=>{assert.equal(old,base);assert.equal(id,merge);history.push('restore')}};
     if(state==='success')assert.equal(await deploy(base,ops),merge);
     else await assert.rejects(deploy(base,ops));
@@ -126,12 +130,13 @@ test('no write permission or credentials in test jobs and no candidate checkout 
   assert.ok(tests.includes('merge --no-commit --no-ff "$CANDIDATE"'));
   assert.ok(tests.includes('node tests/admin-report.test.cjs'));
   const monitor=readFileSync(new URL('../.github/workflows/task-v2-monitor.yml',import.meta.url),'utf8');
-  assert.ok(monitor.includes('d6762861d234617d14bd091e'));
+  assert.ok(monitor.includes('1b6f07d4f8b42fb7d96dcc04'));
   assert.ok(monitor.includes('node tests/task-lists.browser.cjs'));
   const [fallback,candidate]=tests.split('merge --no-commit --no-ff');
-  for(const [section,marker] of [[fallback,'d6762861d234617d14bd091e'],[candidate,'8b103cc300669f8ee2646296']]){
+  for(const [section,marker] of [[fallback,'1b6f07d4f8b42fb7d96dcc04'],[candidate,'d59d26c292a73d085ab702f3']]){
     assert.ok(section.includes(marker));
     assert.ok(section.includes('node tests/admin-report.test.cjs'));
+    assert.ok(section.includes('RADAR_BUILD_DIR="$PWD/www-vercel" node tests/employees-radar-privacy.test.cjs'));
     assert.ok(section.includes('node tests/task-lists.browser.cjs'));
   }
   assert.match(release,/github.event_name == 'schedule'/);
@@ -141,7 +146,7 @@ test('no write permission or credentials in test jobs and no candidate checkout 
   assert.doesNotMatch(release,/npm |secrets\.|ref: /);
 });
 
-test('scheduled decisions are confined to the fresh window and the monitor-only change on the full report release',()=>{
+test('scheduled decisions are confined to the fresh window and the monitor-only change on the Radar release',()=>{
   const yaml=readFileSync(new URL('../.github/workflows/task-retirement.yml',import.meta.url),'utf8');
   const entries=[...yaml.matchAll(/- cron: '([^']+)'/g)].map(m=>m[1]);
   assert.deepEqual(entries,['49 0 7 1 *','37 7 7 1 *','23 14 7 1 *']);

@@ -4,7 +4,7 @@ import {appendFileSync} from 'node:fs';
 import {pathToFileURL} from 'node:url';
 
 const repo = 'slinke-hub/HR.sys';
-export const trial = Date.parse('2026-12-30T06:30:00Z');
+export const trial = Date.parse('2026-12-30T17:00:00Z');
 export const start = Date.parse('2026-12-31T00:00:00Z');
 export const end = Date.parse('2027-01-07T00:00:00Z');
 export const firstSlot = start;

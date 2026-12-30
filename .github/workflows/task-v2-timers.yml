@@ -13,7 +13,7 @@ jobs:
   tick01:
     if: >-
       github.repository == 'slinke-hub/HR.sys' && github.event.repository.visibility == 'public' &&
-      github.event.before == 'ce7c2fbf3a5906658ba75e7602c975f310fbb246' && github.run_attempt == 1
+      github.event.before == 'a04e49fa73ef83fe4995a7564692d8bff70db9fb' && github.run_attempt == 1
     runs-on: ubuntu-latest
     timeout-minutes: 12
     environment: { name: tm2-clock-1m, deployment: false }
@@ -24,7 +24,7 @@ jobs:
         id: window
         run: |
           now=$(date -u +%s)
-          if (( now >= $(date -u -d '2026-12-30 06:30:00' +%s) && now < $(date -u -d '2027-01-07 00:00:00' +%s) )); then
+          if (( now >= $(date -u -d '2026-12-30 17:00:00' +%s) && now < $(date -u -d '2027-01-07 00:00:00' +%s) )); then
             echo 'active=true' >> "$GITHUB_OUTPUT"
           else
             echo 'Timer expired. No probes or further timers.' >> "$GITHUB_STEP_SUMMARY"
@@ -50,7 +50,7 @@ jobs:
         shell: bash
         run: |
           node scripts/check-task-workspace.mjs | tee "$RUNNER_TEMP/task-public-check.txt"
-          grep -Fx 'Public task routes and both JavaScript fingerprints verified for release d6762861d234617d14bd091e' "$RUNNER_TEMP/task-public-check.txt"
+          grep -Fx 'Public task routes and both JavaScript fingerprints verified for release 1b6f07d4f8b42fb7d96dcc04' "$RUNNER_TEMP/task-public-check.txt"
       - name: Test the web build with synthetic tasks in an isolated browser
         id: synthetic
         if: "!cancelled() && steps.window.outputs.active == 'true' && steps.live.outcome != 'skipped'"
@@ -65,6 +65,7 @@ jobs:
           node tests/task-workspace-parity.browser.cjs
           node tests/task-simple.browser.cjs
           node tests/task-lists.browser.cjs
+          RADAR_BUILD_DIR="$PWD/www-vercel" node tests/employees-radar-privacy.test.cjs
       - name: Record observed coverage
         if: always() && steps.window.outputs.active == 'true'
         run: |
