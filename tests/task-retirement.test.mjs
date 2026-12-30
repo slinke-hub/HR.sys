@@ -47,24 +47,22 @@ test('a duplicate cannot mask a failed, missing, cancelled or pending test',()=>
 });
 const base={sha:'a'.repeat(40)},merge='b'.repeat(40);
 const previous='40538fc9b6b25c51d8729f2aa3d71d703ed310e6';
-const reportFiles={
-  "css/performance.css": "49a8764d7c0a7836a1a0b63b231990ce911b29bc",
-  "js/performance.js": "82e53aae6d37bf6b64ea1e14b6b86812f1b7bcfc",
-  "src/admin-report.mjs": "4881c6d900d3a496ad7d4a64bc2ce58f7a9301e8",
-  "tests/admin-report.test.cjs": "5d906d1244ca1b859bce29aa83c9eeade8ebfb02"
-};
-const paths=[...Object.keys(reportFiles),'.github/workflows/task-v2-monitor.yml','.github/workflows/task-retirement.yml','scripts/task-retirement.mjs','tests/task-retirement.test.mjs'];
-test('new app files or changes outside the approved report and safeguard files stop the cutover',()=>{
-  const baseline='87a7c57e43817d0436111ece70b60f104c82ba7a';
-  const diff={base_commit:{sha:baseline},commits:[base,{sha:merge}],merge_base_commit:{sha:baseline},files:paths.map(filename=>({filename,sha:reportFiles[filename],status:'modified'}))};
+const paths=[
+  "scripts/task-retirement.mjs",
+  "tests/task-retirement.test.mjs",
+  ".github/workflows/task-retirement.yml",
+  ".github/workflows/task-v2-monitor.yml",
+  "scripts/task-monitor-coverage.mjs",
+  "tests/task-monitor-coverage.test.mjs",
+  ".github/workflows/task-v2-timers.yml"
+];
+test('new app files or changes outside the approved monitor files stop the cutover',()=>{
+  const baseline='ce7c2fbf3a5906658ba75e7602c975f310fbb246';
+  const diff={base_commit:{sha:baseline},commits:[base,{sha:merge}],merge_base_commit:{sha:baseline},files:paths.map(filename=>({filename,status:filename.endsWith('timers.yml')?'added':'modified'}))};
   const current={sha:merge,parents:[{sha:baseline},base],commit:{tree:{sha:merge}}};
-  const update={...base,parents:[{sha:'521707a7536062007e45a4f81acabb496c9d07c3'}],commit:current.commit};
+  const update={...base,parents:[{sha:baseline}],commit:current.commit};
   assert.ok(stableBase(current,update,diff));
-  assert.equal(stableBase(current,{...update,parents:[{sha:baseline}]},diff),false);
-  for(const name of Object.keys(reportFiles)){
-    const files=diff.files.map(f=>f.filename===name?{...f,sha:merge}:f);
-    assert.equal(stableBase(current,update,{...diff,files}),false);
-  }
+  assert.equal(stableBase(current,update,{...diff,files:diff.files.map(f=>({...f,status:'renamed'}))}),false);
   assert.equal(stableBase(current,{...update,parents:[{sha:baseline},base]},diff),false);
   assert.equal(stableBase(current,update,{...diff,base_commit:base}),false);
   assert.equal(stableBase(current,update,{...diff,commits:[base]}),false);
@@ -143,7 +141,7 @@ test('no write permission or credentials in test jobs and no candidate checkout 
   assert.doesNotMatch(release,/npm |secrets\.|ref: /);
 });
 
-test('scheduled decisions are confined to the fresh window and the exact employee report release safeguard',()=>{
+test('scheduled decisions are confined to the fresh window and the monitor-only change on the full report release',()=>{
   const yaml=readFileSync(new URL('../.github/workflows/task-retirement.yml',import.meta.url),'utf8');
   const entries=[...yaml.matchAll(/- cron: '([^']+)'/g)].map(m=>m[1]);
   assert.deepEqual(entries,['49 0 7 1 *','37 7 7 1 *','23 14 7 1 *']);
@@ -153,6 +151,9 @@ test('scheduled decisions are confined to the fresh window and the exact employe
   }
   const history=all().map(a=>({...a,headSha:base.sha}));
   assert.ok(completeHistory(history,base.sha));
+  assert.ok(completeHistory(history.map(a=>({...a,event:'timer'})),base.sha));
+  assert.equal(completeHistory(history.map(a=>({...a,event:'workflow_dispatch'})),base.sha),false);
+  assert.equal(allow(all(),{...event,GITHUB_EVENT_NAME:'push'}),false);
   const old='a26eeaa1bb70013d848c39abf1bf5638f9dd2819';
   history[0].headSha=old;
   assert.equal(completeHistory(history,base.sha),false);
