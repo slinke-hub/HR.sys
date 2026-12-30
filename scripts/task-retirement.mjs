@@ -12,16 +12,16 @@ export const head='c5cea2a149b902f7868e35fdf5821596338484df';
 export const number=155;
 const originalRelease='c3fffc81a4aa5765e02871f9';
 const priorLive='fc5ff8a5fc2b50ba3cc51be5';
-const before='bac3ef087d0b273e37aee2b5', after='49e774f286d140932d7bfceb';
+const before='d6762861d234617d14bd091e', after='8b103cc300669f8ee2646296';
 const branch='codex/v2-jan3-candidate';
 const earliest=Date.parse('2027-01-07T00:30:00Z');
 const cutoff=Date.parse('2027-01-07T20:30:00Z'); // leave 30 minutes for recovery before midnight in Riyadh
 const previous='87a7c57e43817d0436111ece70b60f104c82ba7a';
 const reportFiles={
-  "css/performance.css": "c81d56a5b2935b0426e91c4cceab9b12d16f9657",
+  "css/performance.css": "49a8764d7c0a7836a1a0b63b231990ce911b29bc",
   "js/performance.js": "82e53aae6d37bf6b64ea1e14b6b86812f1b7bcfc",
   "src/admin-report.mjs": "4881c6d900d3a496ad7d4a64bc2ce58f7a9301e8",
-  "tests/admin-report.test.cjs": "105f428e890ce4792727c3356549f1bf224b7cbd"
+  "tests/admin-report.test.cjs": "5d906d1244ca1b859bce29aa83c9eeade8ebfb02"
 };
 const guardFiles=[...Object.keys(reportFiles),'.github/workflows/task-v2-monitor.yml','.github/workflows/task-retirement.yml','scripts/task-retirement.mjs','tests/task-retirement.test.mjs'];
 const files=[...guardFiles,'package.json','package-lock.json','scripts/task-monitor-coverage.mjs','tests/task-monitor-coverage.test.mjs'];
@@ -66,10 +66,10 @@ function api(path,method='GET',body){
     input:JSON.stringify(body),encoding:'utf8',stdio:['pipe','pipe','pipe'],timeout:30000}));
 }
 const current=()=>api('commits/main');
-// Require one report and safeguard commit on the approved main, with exact report blobs.
+// Require the pinned report commit followed only by its contrast fix, with exact report blobs.
 export function stableBase(base,update,compare){
   return base.parents?.length===2 && base.parents[0].sha===previous &&
-    base.parents[1].sha===update.sha && update.parents?.length===1 && update.parents[0].sha===previous &&
+    base.parents[1].sha===update.sha && update.parents?.length===1 && update.parents[0].sha==='521707a7536062007e45a4f81acabb496c9d07c3' &&
     !!update.commit?.tree?.sha && base.commit?.tree?.sha===update.commit.tree.sha &&
     compare.base_commit?.sha===previous && compare.merge_base_commit?.sha===previous &&
     compare.commits?.at(-1)?.sha===base.sha && compare.files?.length===guardFiles.length &&

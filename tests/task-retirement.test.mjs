@@ -7,8 +7,8 @@ import {expectsFallback,authorized,approvedPR,completeHistory,stableBase,exactMe
 test('both monitored web releases retain the fallback until the exact retirement build',()=>{
   assert.equal(expectsFallback('fc5ff8a5fc2b50ba3cc51be5'),true);
   assert.equal(expectsFallback('c3fffc81a4aa5765e02871f9'),true);
-  assert.equal(expectsFallback('bac3ef087d0b273e37aee2b5'),true);
-  assert.equal(expectsFallback('49e774f286d140932d7bfceb'),false);
+  assert.equal(expectsFallback('d6762861d234617d14bd091e'),true);
+  assert.equal(expectsFallback('8b103cc300669f8ee2646296'),false);
 });
 const now=Date.parse('2027-01-07T01:00:00Z');
 const event={GITHUB_EVENT_NAME:'schedule',GITHUB_RUN_ATTEMPT:'1',GITHUB_REF:'refs/heads/main',GITHUB_REPOSITORY:'slinke-hub/HR.sys'};
@@ -48,18 +48,19 @@ test('a duplicate cannot mask a failed, missing, cancelled or pending test',()=>
 const base={sha:'a'.repeat(40)},merge='b'.repeat(40);
 const previous='40538fc9b6b25c51d8729f2aa3d71d703ed310e6';
 const reportFiles={
-  "css/performance.css": "c81d56a5b2935b0426e91c4cceab9b12d16f9657",
+  "css/performance.css": "49a8764d7c0a7836a1a0b63b231990ce911b29bc",
   "js/performance.js": "82e53aae6d37bf6b64ea1e14b6b86812f1b7bcfc",
   "src/admin-report.mjs": "4881c6d900d3a496ad7d4a64bc2ce58f7a9301e8",
-  "tests/admin-report.test.cjs": "105f428e890ce4792727c3356549f1bf224b7cbd"
+  "tests/admin-report.test.cjs": "5d906d1244ca1b859bce29aa83c9eeade8ebfb02"
 };
 const paths=[...Object.keys(reportFiles),'.github/workflows/task-v2-monitor.yml','.github/workflows/task-retirement.yml','scripts/task-retirement.mjs','tests/task-retirement.test.mjs'];
 test('new app files or changes outside the approved report and safeguard files stop the cutover',()=>{
   const baseline='87a7c57e43817d0436111ece70b60f104c82ba7a';
   const diff={base_commit:{sha:baseline},commits:[base,{sha:merge}],merge_base_commit:{sha:baseline},files:paths.map(filename=>({filename,sha:reportFiles[filename],status:'modified'}))};
   const current={sha:merge,parents:[{sha:baseline},base],commit:{tree:{sha:merge}}};
-  const update={...base,parents:[{sha:baseline}],commit:current.commit};
+  const update={...base,parents:[{sha:'521707a7536062007e45a4f81acabb496c9d07c3'}],commit:current.commit};
   assert.ok(stableBase(current,update,diff));
+  assert.equal(stableBase(current,{...update,parents:[{sha:baseline}]},diff),false);
   for(const name of Object.keys(reportFiles)){
     const files=diff.files.map(f=>f.filename===name?{...f,sha:merge}:f);
     assert.equal(stableBase(current,update,{...diff,files}),false);
@@ -105,7 +106,7 @@ test('successful verification leaves the candidate and failed verification resto
   for(const state of ['success','timeout','error']){
     const history=[];
     const ops={current:()=>merged,merge:async()=>{history.push('merge');return merge},
-      observe:async marker=>{assert.equal(marker,'49e774f286d140932d7bfceb');history.push('verify');if(state==='error')throw Error('offline');return state==='success'},
+      observe:async marker=>{assert.equal(marker,'8b103cc300669f8ee2646296');history.push('verify');if(state==='error')throw Error('offline');return state==='success'},
       restore:async(old,id)=>{assert.equal(old,base);assert.equal(id,merge);history.push('restore')}};
     if(state==='success')assert.equal(await deploy(base,ops),merge);
     else await assert.rejects(deploy(base,ops));
@@ -127,10 +128,10 @@ test('no write permission or credentials in test jobs and no candidate checkout 
   assert.ok(tests.includes('merge --no-commit --no-ff "$CANDIDATE"'));
   assert.ok(tests.includes('node tests/admin-report.test.cjs'));
   const monitor=readFileSync(new URL('../.github/workflows/task-v2-monitor.yml',import.meta.url),'utf8');
-  assert.ok(monitor.includes('bac3ef087d0b273e37aee2b5'));
+  assert.ok(monitor.includes('d6762861d234617d14bd091e'));
   assert.ok(monitor.includes('node tests/task-lists.browser.cjs'));
   const [fallback,candidate]=tests.split('merge --no-commit --no-ff');
-  for(const [section,marker] of [[fallback,'bac3ef087d0b273e37aee2b5'],[candidate,'49e774f286d140932d7bfceb']]){
+  for(const [section,marker] of [[fallback,'d6762861d234617d14bd091e'],[candidate,'8b103cc300669f8ee2646296']]){
     assert.ok(section.includes(marker));
     assert.ok(section.includes('node tests/admin-report.test.cjs'));
     assert.ok(section.includes('node tests/task-lists.browser.cjs'));

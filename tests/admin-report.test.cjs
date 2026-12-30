@@ -198,6 +198,8 @@ async function run(page,kind,mode='',person='',field='created_at') {
       assert.equal(snapshot.downloaded,null);
       assert.deepEqual(snapshot.counts,[2,2],snapshot.text);
       assert.ok(snapshot.fits);
+      const colors=await page.evaluate(()=>[...document.querySelectorAll('#pfPreview .pf-key bdi')].map(e=>getComputedStyle(e).color));
+      assert.deepEqual(colors,['rgb(17, 88, 61)','rgb(23, 69, 129)','rgb(128, 68, 0)','rgb(56, 68, 86)']);
       assert.match(snapshot.text,/8:30/);
       assert.match(snapshot.text,/Prepare venue|تجهيز الموقع/);
       assert.doesNotMatch(snapshot.text,/OUTSIDE|RESTRICTED|Test lighting|اختبار الإضاءة|2026-07-02/);
