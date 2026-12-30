@@ -20,13 +20,13 @@ export function coverage(attempts, now) {
     slots.push({from, until:Math.min(end,from+cadence), passed:[], issues:[]});
   }
   const supplemental = [], excluded = [], failures = [];
-  for (const {id, attempt, event, job} of attempts) {
-    if (!['schedule','workflow_dispatch'].includes(event)) continue;
+  for (const {id, jobId, attempt, event, job} of attempts) {
+    if (!['schedule','workflow_dispatch','timer'].includes(event)) continue;
     const steps = job?.steps ?? [];
     const probe = steps.find(s=>s.name===live);
     const test = steps.find(s=>s.name===browser);
     const time = Date.parse(probe?.started_at);
-    const item = {id, attempt, time};
+    const item = {id, jobId, attempt, time};
     if (job?.conclusion === 'skipped') continue; // Closing report only.
     if (job?.status !== 'completed') {
       excluded.push({...item, reason:'Pending or unavailable'});
@@ -43,7 +43,7 @@ export function coverage(attempts, now) {
     const passed = job.conclusion === 'success' && probe.conclusion === 'success' &&
       test?.conclusion === 'success' && testStart >= time && testStart < end && testStart <= now;
     const slot = slots[Math.floor((time-firstSlot)/cadence)];
-    if (event !== 'schedule' || !slot) supplemental.push({...item,passed});
+    if (!['schedule','timer'].includes(event) || !slot) supplemental.push({...item,passed});
     else if (passed && attempt===1) slot.passed.push(item);
     else if (passed) supplemental.push({...item,passed});
     else slot.issues.push(item);
@@ -60,15 +60,16 @@ export function coverage(attempts, now) {
   return {slots,supplemental,excluded,failures,covered,gaps,final,clean};
 }
 
-function link({id,attempt,time}) {
+function link({id,jobId,attempt,time}) {
   const stamp = Number.isFinite(time) ? riyadh(time) : 'run';
+  if(jobId)return `[${stamp} timer #${jobId}](https://github.com/${repo}/actions/runs/${id}/job/${jobId})`;
   return `[${stamp} #${id}.${attempt}](https://github.com/${repo}/actions/runs/${id}/attempts/${attempt})`;
 }
 export function report(c) {
   const lines = [
     '## Task Manager V2 monitoring — '+(c.final?'closing review':'in progress'),
     '',`**${c.covered}/${c.slots.length} intervals covered** · ${c.gaps} closed without a pass · ${c.failures.length} failed or cancelled attempts`,
-    '', 'Riyadh time. Each scheduled check counts only in the interval when its public probe began. Both the public and synthetic steps must pass and start before the cutoff. Manual runs and reruns cannot fill gaps. Duplicate checks cannot replace missed intervals.',
+    '', 'Riyadh time. Each scheduled or timed check counts only in the interval when its public probe began. Both the public and synthetic steps must pass and start before the cutoff. Manual runs and reruns cannot fill gaps. Duplicate checks cannot replace missed intervals.',
     '', '| From | Until | Result | Successful checks | Other checks |','|---|---|---|---|---|',
     ...c.slots.map(s=>`| ${riyadh(s.from)} | ${riyadh(s.until)} | ${s.state} | ${s.passed.map(link).join(', ')} | ${s.issues.map(link).join(', ')} |`),
     '', 'Manual or pre-slot observations (extra only): '+(c.supplemental.map(s=>link(s)+(s.passed?' passed':' incomplete')).join(', ')||'none'),
@@ -82,14 +83,71 @@ function gh(...args) {
   return JSON.parse(execFileSync('gh', args, {encoding:'utf8',timeout:20000,stdio:['ignore','pipe','pipe']}));
 }
 
+// Only the first, main-merge-triggered run of the dedicated read-only clock qualifies.
+// A run may span the week. Attribute its jobs by observed probe times, never run creation.
+export function timerAttempts(sha,read=gh) {
+  if(!/^[a-f0-9]{40}$/.test(sha)) throw Error('Missing clock revision');
+  const api=path=>read('api','repos/'+repo+'/actions/'+path);
+  const history=api('workflows/task-v2-timers.yml/runs?event=push&branch=main&head_sha='+sha+'&per_page=2');
+  if(history.total_count===0 && history.workflow_runs?.length===0)return [];
+  const r=history.workflow_runs?.[0];
+  const created=Date.parse(r?.created_at);
+  if(history.total_count!==1 || history.workflow_runs.length!==1 || !Number.isSafeInteger(r?.id) ||
+    r.head_branch!=='main'||r.event!=='push'||r.head_sha!==sha||r.run_attempt!==1 ||
+    r.path!=='.github/workflows/task-v2-timers.yml'||!(created>=trial && created<start))throw Error('Unexpected clock run');
+  const batch=api('runs/'+r.id+'/attempts/1/jobs?per_page=100');
+  if(batch.jobs?.length!==batch.total_count || batch.total_count>49)throw Error('Incomplete clock history');
+  const byName=new Map(batch.jobs.map(j=>[j.name,j]));
+  if(byName.size!==batch.jobs.length || new Set(batch.jobs.map(j=>j.id)).size!==batch.jobs.length)throw Error('Duplicate timer');
+  const attempts=[];
+  for(const job of batch.jobs) {
+    const n=Number(job.name.slice(4));
+    if(!/^tick[0-9]{2}$/.test(job.name)||n<1||n>49||!Number.isSafeInteger(job.id)||
+       job.run_id!==r.id||job.head_sha!==sha||(job.run_attempt!=null && job.run_attempt!==1))throw Error('Unexpected timer job');
+    const probe=job.steps?.find(s=>s.name===live);
+    if(!probe && job.status!=='completed')continue;
+    const time=Date.parse(probe?.started_at);
+    const previous=byName.get('tick'+String(n-1).padStart(2,'0'));
+    const anchor=n===1?created:Date.parse(previous?.completed_at);
+    const waitMinutes=n===1?1:n===2?11:230;
+    // The final wake-up can fall outside the window. It has no probes.
+    const opened=Date.parse(job.steps?.find(s=>s.name==='Check timer window')?.started_at);
+    if(job.conclusion==='skipped' && !probe)continue;
+    if(opened>=end && probe?.conclusion==='skipped' && job.conclusion==='success')continue;
+    if(job.status!=='completed' && !Number.isFinite(time))continue;
+    if(!(time>=anchor+waitMinutes*60000-5000) || job.steps?.find(s=>s.name==='Check timer window')?.conclusion!=='success')
+      throw Error('Timer delay or observation missing');
+    attempts.push({id:r.id,jobId:job.id,attempt:1,event:'timer',headSha:sha,job,created,time});
+  }
+  return attempts;
+}
+
+export function automaticTrial(sha,now,read=gh) {
+  return trialEvidence(sha,now,read,timerAttempts(sha,read));
+}
+
+export function weekAttempts(sha,read=gh) {
+  return [...loadAttempts(read), ...timerAttempts(sha,read).filter(a=>a.time>=start && a.time<end)];
+}
+
 // A completed monitor job is independent of the report job that follows it.
 // Use the repaired main revision only. Manual runs and reruns never qualify.
-export function trialEvidence(sha,now,read=gh) {
+export function trialEvidence(sha,now,read=gh,timed=[]) {
   if(!/^[a-f0-9]{40}$/.test(sha)) throw Error('Missing trial revision');
   const runs=read('run','list','--repo',repo,'--workflow','task-v2-monitor.yml','--branch','main',
     '--created',iso(trial)+'..'+iso(start-1000),'--limit','100','--json','databaseId,attempt,event,headSha,createdAt');
   if(runs.length>=100)throw Error('Trial history truncated');
-  const passes=[], ids=new Set();
+  const passes=[], candidates=[], ids=new Set();
+  for(const row of timed) {
+    const {job,time,jobId,id}=row;
+    const finished=Date.parse(job.completed_at);
+    const [probe,test]=[live,browser].map(name=>job.steps?.find(s=>s.name===name));
+    const testTime=Date.parse(test?.started_at);
+    if(row.headSha===sha && row.event==='timer' && row.attempt===1 && job.status==='completed' &&
+      job.conclusion==='success' && probe?.conclusion==='success' && test?.conclusion==='success' &&
+      time===Date.parse(probe.started_at) && time>=trial && testTime>=time && finished>=testTime &&
+      finished<start && finished<=now)candidates.push({id,jobId,attempt:1,time});
+  }
   for(const r of runs.filter(r=>r.event==='schedule' && r.headSha===sha).sort((a,b)=>a.databaseId-b.databaseId)){
     const id=r.databaseId, created=Date.parse(r.createdAt);
     if(!Number.isSafeInteger(id)||ids.has(id))throw Error('Invalid trial run');
@@ -102,9 +160,14 @@ export function trialEvidence(sha,now,read=gh) {
     if(job.conclusion!=='success'||steps.some(s=>s?.conclusion!=='success'))continue;
     const [time,test]=steps.map(s=>Date.parse(s.started_at));
     if(!(time>=created && test>=time && finished>=test && finished<start && finished<=now))continue;
+    candidates.push({id,attempt:1,time});
+    if(candidates.filter(a=>!a.jobId).some(a=>time-a.time>=600000))break;
+  }
+  for(const pass of candidates.sort((a,b)=>a.time-b.time)){
+    const {time}=pass;
     // Two separate observations. A burst of delayed jobs is not proof of cadence.
     if(passes.length && time-passes[0].time<10*60000)continue;
-    passes.push({id,attempt:1,time});
+    passes.push(pass);
     if(passes.length===2)break;
   }
   return passes;
@@ -141,22 +204,25 @@ export function loadAttempts(read=gh) {
 if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
   try {
     const now=Date.now(), env=process.env;
-    const gate=process.argv[2]==='gate';
+    const timer=process.argv[2]==='timer';
+    const gate=timer||process.argv[2]==='gate';
     const note=text=>appendFileSync(env.GITHUB_STEP_SUMMARY,text+'\n\n');
     if(gate){
       const trigger=env.TRIGGER;
       if(env.GITHUB_REF!=='refs/heads/main' || now<trial || now>=end ||
-        !(env.GITHUB_EVENT_NAME==='workflow_dispatch' || (env.GITHUB_EVENT_NAME==='schedule' &&
-          ['11,41 * 30-31 12 *','11,41 * 1-6 1 *'].includes(trigger))))throw Error('Outside trial or monitoring scope');
+        !((timer && env.GITHUB_EVENT_NAME==='push' && env.GITHUB_RUN_ATTEMPT==='1' &&
+          env.GITHUB_WORKFLOW_REF===repo+'/.github/workflows/task-v2-timers.yml@refs/heads/main') ||
+          (!timer && env.GITHUB_EVENT_NAME==='workflow_dispatch') || (env.GITHUB_EVENT_NAME==='schedule' &&
+          ['17 * 30-31 12 *','47 * 30-31 12 *','17 * 1-6 1 *','47 * 1-6 1 *'].includes(trigger))))throw Error('Outside trial or monitoring scope');
       note((now<start?'**Verification only**':'**Monitoring**')+' · gate checked '+iso(now)+' · '+trigger+' · attempt '+env.GITHUB_RUN_ATTEMPT);
       if(now<start)process.exit(0);
     }
-    const passes=trialEvidence(env.GITHUB_SHA,now);
+    const passes=automaticTrial(env.GITHUB_SHA,now);
     note(trialReport(passes,now));
     if(now<start)process.exit(0);
     if(passes.length!==2)throw Error('Missing scheduled verification');
     if(gate)process.exit(0);
-    const result=coverage(loadAttempts(),Date.now());
+    const result=coverage(weekAttempts(env.GITHUB_SHA),Date.now());
     appendFileSync(process.env.GITHUB_STEP_SUMMARY,report(result));
     if (result.final && !result.clean) {
       console.error('::error::Monitoring coverage needs review. See the interval table for gaps or unsuccessful attempts.');

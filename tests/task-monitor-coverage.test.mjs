@@ -94,6 +94,7 @@ test('the same schedule verifies first and offers twelve starts per interval thr
   const times=[];
   for(const [,expr] of yml.matchAll(/- cron: '([^']+)'/g)){
     const [minutes,hours,days,month,dow]=expr.split(' ');
+    assert.ok(['17','47'].includes(minutes));
     assert.equal(hours,'*');
     assert.equal(dow,'*');
     const [first,last]=days.split('-').map(Number);
@@ -163,4 +164,88 @@ test('only two separate successful scheduled first attempts on repaired main can
   assert.throws(()=>trialEvidence(sha,end,read([rows[0],rows[0]])),/Invalid/);
   assert.throws(()=>trialEvidence(sha,end,read(Array(100))),/truncated/);
   assert.equal(coverage([],start).covered,0);
+});
+import {timerAttempts,automaticTrial,weekAttempts} from '../scripts/task-monitor-coverage.mjs';
+const mainSha='d'.repeat(40);
+function fixture() {
+  const stamp=t=>new Date(t).toISOString();
+  let time=Date.parse('2026-12-30T13:15:00Z');
+  const run={id:517,head_sha:mainSha,created_at:stamp(time),event:'push',head_branch:'main',
+    path:'.github/workflows/task-v2-timers.yml',run_attempt:1};
+  const jobs=[];
+  for(let n=1;n<=49;n++) {
+    time+=(n===1?1:n===2?11:230)*60000;
+    const {job}=check(n,time+15000);
+    job.steps.unshift({name:'Check timer window',started_at:stamp(time),conclusion:'success'});
+    Object.assign(job,{run_id:517,id:700+n,name:'tick'+String(n).padStart(2,'0'),
+      head_sha:mainSha,completed_at:stamp(time+90000),run_attempt:1});
+    if(time>=end)job.steps.slice(1).forEach(s=>s.conclusion='skipped');
+    jobs.push(job);
+    time+=90000;
+    if(time>=end)break;
+  }
+  const read=(cmd,path)=>{
+    if(cmd==='run')return [];
+    assert.equal(cmd,'api');
+    if(path.includes('workflows/task-v2-timers.yml/runs?'))return {total_count:1,workflow_runs:[run]};
+    assert.match(path,/runs\/517\/attempts\/1\/jobs\?per_page=100$/);
+    return {total_count:jobs.length,jobs};
+  };
+  return {run,jobs,read};
+}
+
+test('a main clock can cover both trials and every slot even with no cron delivery',()=>{
+  const {read}=fixture();
+  const before=Date.parse('2026-12-30T13:23:00Z');
+  assert.equal(automaticTrial(mainSha,before,read).length,1);
+  assert.deepEqual(automaticTrial(mainSha,start,read).map(r=>r.jobId),[701,702]);
+  const attempts=weekAttempts(mainSha,read);
+  const result=coverage(attempts,end);
+  assert.equal(result.covered,28);
+  assert.ok(result.clean);
+  assert.match(report(result),/runs\/517\/job\/70/);
+  const missing=attempts.filter(a=>a.time<start+cadence*8 || a.time>=start+cadence*9);
+  assert.equal(coverage(missing,end).clean,false);
+  attempts[1].job.steps.at(-1).conclusion='failure';
+  assert.equal(coverage([...attempts,...all()],end).clean,false);
+});
+
+test('reject early timers, manual dispatches, replays, other builds, jobs and duplicated evidence',()=>{
+  for(const patch of [{event:'workflow_dispatch'},{event:'schedule'},{head_sha:'x'},{run_attempt:2},
+    {head_branch:'feature'},{path:'other'},{created_at:new Date(start).toISOString()}]){
+    const {run,read}=fixture();
+    Object.assign(run,patch);
+    assert.throws(()=>timerAttempts(mainSha,read),/clock/);
+  }
+  for(const edit of [j=>j[1].steps[1].started_at=j[0].completed_at,j=>j[0].run_attempt=2,
+      j=>j[0].head_sha='other',j=>j[1].name='tick01',j=>j[0].name='manual',j=>j[1].run_id=10,
+      j=>j[1].steps[0].conclusion='skipped',j=>j[1].id=j[0].id]){
+    const {jobs,read}=fixture();
+    edit(jobs);
+    assert.throws(()=>timerAttempts(mainSha,read));
+  }
+  const {jobs,read}=fixture();
+  jobs.splice(2);
+  jobs[1].steps[2].conclusion='skipped';
+  assert.equal(automaticTrial(mainSha,start,read).length,1);
+  jobs[1].status='waiting';
+  jobs[1].steps=[];
+  assert.equal(automaticTrial(mainSha,start,read).length,1);
+});
+
+test('bounded clock has read-only probes, actual wait rules and no dispatch or deployment',()=>{
+  const file=readFileSync(new URL('../.github/workflows/task-v2-timers.yml',import.meta.url),'utf8');
+  const regular=readFileSync(new URL('../.github/workflows/task-v2-monitor.yml',import.meta.url),'utf8');
+  assert.doesNotMatch(file,/workflow_dispatch|: write|secrets\.|sleep |pull_request_target/);
+  assert.ok(file.includes('branches: [main]') && file.includes('github.event.before =='));
+  assert.deepEqual([...file.matchAll(/name: tm2-clock-(\d+)m, deployment: false/g)].map(m=>+m[1]),[1,11,...Array(47).fill(230)]);
+  const jobs=file.split(/^  tick\d+:$/m).slice(1);
+  assert.equal(jobs.length,49);
+  for(let i=1;i<jobs.length;i++){
+    assert.ok(jobs[i].includes('needs: tick'+String(i).padStart(2,'0')));
+    assert.ok(jobs[i].includes("outputs.active == 'true'") && jobs[i].includes('steps: *probes'));
+  }
+  const probes=y=>y.slice(y.indexOf('      - name: '+live),y.indexOf('      - name: Record observed coverage'));
+  assert.ok(probes(file).length>700);
+  assert.equal(probes(file),probes(regular));
 });

@@ -4,7 +4,7 @@ import {execFileSync} from 'node:child_process';
 import {appendFileSync} from 'node:fs';
 import {pathToFileURL} from 'node:url';
 import {setTimeout as wait} from 'node:timers/promises';
-import {coverage,loadAttempts,report,trialEvidence,trialReport,start} from './task-monitor-coverage.mjs';
+import {coverage,weekAttempts,report,automaticTrial,trialReport,start} from './task-monitor-coverage.mjs';
 
 const repo='slinke-hub/HR.sys';
 const original='40538fc9b6b25c51d8729f2aa3d71d703ed310e6';
@@ -16,15 +16,17 @@ const before='d6762861d234617d14bd091e', after='8b103cc300669f8ee2646296';
 const branch='codex/v2-jan3-candidate';
 const earliest=Date.parse('2027-01-07T00:30:00Z');
 const cutoff=Date.parse('2027-01-07T20:30:00Z'); // leave 30 minutes for recovery before midnight in Riyadh
-const previous='87a7c57e43817d0436111ece70b60f104c82ba7a';
-const reportFiles={
-  "css/performance.css": "49a8764d7c0a7836a1a0b63b231990ce911b29bc",
-  "js/performance.js": "82e53aae6d37bf6b64ea1e14b6b86812f1b7bcfc",
-  "src/admin-report.mjs": "4881c6d900d3a496ad7d4a64bc2ce58f7a9301e8",
-  "tests/admin-report.test.cjs": "5d906d1244ca1b859bce29aa83c9eeade8ebfb02"
-};
-const guardFiles=[...Object.keys(reportFiles),'.github/workflows/task-v2-monitor.yml','.github/workflows/task-retirement.yml','scripts/task-retirement.mjs','tests/task-retirement.test.mjs'];
-const files=[...guardFiles,'package.json','package-lock.json','scripts/task-monitor-coverage.mjs','tests/task-monitor-coverage.test.mjs'];
+const previous='ce7c2fbf3a5906658ba75e7602c975f310fbb246';
+const guardFiles=[
+  "scripts/task-retirement.mjs",
+  "tests/task-retirement.test.mjs",
+  ".github/workflows/task-retirement.yml",
+  ".github/workflows/task-v2-monitor.yml",
+  "scripts/task-monitor-coverage.mjs",
+  "tests/task-monitor-coverage.test.mjs",
+  ".github/workflows/task-v2-timers.yml"
+];
+const files=[...guardFiles,'package.json','package-lock.json','css/performance.css','js/performance.js','src/admin-report.mjs','tests/admin-report.test.cjs'];
 function requireThat(ok,message){ if(!ok) throw new Error(message); }
 const summary=text=>appendFileSync(process.env.GITHUB_STEP_SUMMARY,text+'\n\n');
 
@@ -66,20 +68,19 @@ function api(path,method='GET',body){
     input:JSON.stringify(body),encoding:'utf8',stdio:['pipe','pipe','pipe'],timeout:30000}));
 }
 const current=()=>api('commits/main');
-// Require the pinned report commit followed only by its contrast fix, with exact report blobs.
+// Require a single monitor-only commit based directly on the full report merge.
 export function stableBase(base,update,compare){
   return base.parents?.length===2 && base.parents[0].sha===previous &&
-    base.parents[1].sha===update.sha && update.parents?.length===1 && update.parents[0].sha==='521707a7536062007e45a4f81acabb496c9d07c3' &&
+    base.parents[1].sha===update.sha && update.parents?.length===1 && update.parents[0].sha===previous &&
     !!update.commit?.tree?.sha && base.commit?.tree?.sha===update.commit.tree.sha &&
     compare.base_commit?.sha===previous && compare.merge_base_commit?.sha===previous &&
     compare.commits?.at(-1)?.sha===base.sha && compare.files?.length===guardFiles.length &&
-    guardFiles.every(name=>compare.files.some(f=>f.filename===name && f.status==='modified' &&
-      (!Object.hasOwn(reportFiles,name) || f.sha===reportFiles[name])));
+    guardFiles.every(name=>compare.files.some(f=>f.filename===name && f.status===(name==='.github/workflows/task-v2-timers.yml'?'added':'modified')));
 }
 
 export function completeHistory(attempts,base){
   return base!==previous && attempts.length>=28 &&
-    attempts.some(a=>a.headSha===base && a.event==='schedule' && a.attempt===1) &&
+    attempts.some(a=>a.headSha===base && ['schedule','timer'].includes(a.event) && a.attempt===1) &&
     attempts.every(a=>a.headSha===base && a.job?.conclusion==='success' &&
       a.job.status==='completed');
 }
@@ -195,11 +196,11 @@ async function run(mode){
     return;
   }
   const preparing=base.sha===previous && !scheduled && mode==='review' && env.GITHUB_EVENT_NAME==='push';
-  const passes=preparing?[]:trialEvidence(base.sha,Date.now());
+  const passes=preparing?[]:automaticTrial(base.sha,Date.now());
   summary(trialReport(passes,Date.now()));
   let eligible=false, result;
   if(passes.length===2 && Date.now()>=start){
-    const attempts=loadAttempts();
+    const attempts=weekAttempts(base.sha);
     result=coverage(attempts,Date.now());
     summary(report(result));
     eligible=authorized(result,env,Date.now()) && completeHistory(attempts,base.sha);
@@ -212,10 +213,10 @@ async function run(mode){
     requireThat(base.parents?.length===2 && base.parents[0].sha===previous,'Unexpected main history');
     const update=api('commits/'+base.parents[1].sha);
     requireThat(stableBase(base,update,api('compare/'+previous+'...'+base.sha)),
-      'Main changed beyond the reviewed employee report release');
+      'Main changed beyond the approved monitor update');
   }
   requireThat(!scheduled || base.sha===env.GITHUB_SHA,'Workflow no longer matches main');
-  requireThat(await live(preparing?priorLive:before),'Could not verify the previous web release and V1 fallback');
+  requireThat(await live(before),'Could not verify the previous web release and V1 fallback');
   inspect(base.sha);
   summary('Verified the public baseline and pinned PR #155. Base `'+base.sha+'`. Candidate `'+head+'`.');
   if(mode==='review'){

@@ -4,8 +4,10 @@ on:
   workflow_dispatch:
   schedule:
     # UTC. The same half-hour cadence is tested on Dec 30 and observed for seven days.
-    - cron: '11,41 * 30-31 12 *'
-    - cron: '11,41 * 1-6 1 *'
+    - cron: '17 * 30-31 12 *'
+    - cron: '47 * 30-31 12 *'
+    - cron: '17 * 1-6 1 *'
+    - cron: '47 * 1-6 1 *'
 
 permissions:
   contents: read
@@ -89,7 +91,7 @@ jobs:
       always() && !cancelled() && github.repository == 'slinke-hub/HR.sys' &&
       github.event.repository.visibility == 'public' && github.ref == 'refs/heads/main' &&
       (github.event_name == 'workflow_dispatch' ||
-       startsWith(github.event.schedule, '11,41 ') && needs.monitor.outputs.report == 'true')
+       github.event_name == 'schedule' && needs.monitor.outputs.report == 'true')
     runs-on: ubuntu-latest
     permissions:
       actions: read

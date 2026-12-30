@@ -1,0 +1,467 @@
+name: Task Manager V2 automatic backup
+# Single main merge. No dispatch, self-trigger, write access or sleeping runners.
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/task-v2-timers.yml']
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  tick01:
+    if: >-
+      github.repository == 'slinke-hub/HR.sys' && github.event.repository.visibility == 'public' &&
+      github.event.before == 'ce7c2fbf3a5906658ba75e7602c975f310fbb246' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    environment: { name: tm2-clock-1m, deployment: false }
+    outputs: &clock_outputs
+      active: ${{ steps.window.outputs.active }}
+    steps: &probes
+      - name: Check timer window
+        id: window
+        run: |
+          now=$(date -u +%s)
+          if (( now >= $(date -u -d '2026-12-30 06:30:00' +%s) && now < $(date -u -d '2027-01-07 00:00:00' +%s) )); then
+            echo 'active=true' >> "$GITHUB_OUTPUT"
+          else
+            echo 'Timer expired. No probes or further timers.' >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.window.outputs.active == 'true'
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: steps.window.outputs.active == 'true'
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Verify scheduled trial before opening the seven-day window
+        if: steps.window.outputs.active == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TRIGGER: ${{ github.job }}
+        run: node scripts/task-monitor-coverage.mjs timer
+      - name: Verify public release and task assets
+        if: steps.window.outputs.active == 'true'
+        id: live
+        shell: bash
+        run: |
+          node scripts/check-task-workspace.mjs | tee "$RUNNER_TEMP/task-public-check.txt"
+          grep -Fx 'Public task routes and both JavaScript fingerprints verified for release d6762861d234617d14bd091e' "$RUNNER_TEMP/task-public-check.txt"
+      - name: Test the web build with synthetic tasks in an isolated browser
+        id: synthetic
+        if: "!cancelled() && steps.window.outputs.active == 'true' && steps.live.outcome != 'skipped'"
+        env:
+          PUPPETEER_EXECUTABLE_PATH: /usr/bin/google-chrome
+          VERCEL_ENV: production
+          VERCEL_TARGET_ENV: production
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          node scripts/build-vercel.mjs
+          node tests/task-workspace-web.test.cjs
+          node tests/task-workspace-parity.browser.cjs
+          node tests/task-simple.browser.cjs
+          node tests/task-lists.browser.cjs
+      - name: Record observed coverage
+        if: always() && steps.window.outputs.active == 'true'
+        run: |
+          echo 'GitHub wait timer - ${{ github.job }}' >> "$GITHUB_STEP_SUMMARY"
+          echo 'Public release check — ${{ steps.live.outcome }}' >> "$GITHUB_STEP_SUMMARY"
+          echo 'Synthetic web tests — ${{ steps.synthetic.outcome }}' >> "$GITHUB_STEP_SUMMARY"
+          echo 'No live sign-in, employee workflow or device telemetry.' >> "$GITHUB_STEP_SUMMARY"
+          if [[ "${{ steps.live.outcome }}" != success || "${{ steps.synthetic.outcome }}" != success ]]; then
+            echo '::error::No credit for this run. Check the trial gate and both probes.'
+            exit 1
+          fi
+
+  # A separate completed job is required before the second countdown begins.
+  tick02:
+    needs: tick01
+    if: "!cancelled() && github.run_attempt == 1 && needs.tick01.outputs.active == 'true'"
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    environment: { name: tm2-clock-11m, deployment: false }
+    outputs: *clock_outputs
+    steps: *probes
+
+  # One bounded chain. Each delay starts after the preceding observation.
+  # A late runner gets credit only in the interval when the probe actually runs.
+  tick03:
+    needs: tick02
+    if: "!cancelled() && github.run_attempt == 1 && needs.tick02.outputs.active == 'true'"
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    environment: { name: tm2-clock-230m, deployment: false }
+    outputs: *clock_outputs
+    steps: *probes
+  tick04:
+    needs: tick03
+    if: "!cancelled() && github.run_attempt == 1 && needs.tick03.outputs.active == 'true'"
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    environment: { name: tm2-clock-230m, deployment: false }
+    outputs: *clock_outputs
+    steps: *probes
+  tick05:
+    needs: tick04
+    if: "!cancelled() && github.run_attempt == 1 && needs.tick04.outputs.active == 'true'"
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    environment: { name: tm2-clock-230m, deployment: false }
+    outputs: *clock_outputs
+    steps: *probes
+  tick06:
+    needs: tick05
+    if: "!cancelled() && github.run_attempt == 1 && needs.tick05.outputs.active == 'true'"
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    environment: { name: tm2-clock-230m, deployment: false }
+    outputs: *clock_outputs
+    steps: *probes
+  tick07:
+    needs: tick06
+    if: "!cancelled() && github.run_attempt == 1 && needs.tick06.outputs.active == 'true'"
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    environment: { name: tm2-clock-230m, deployment: false }
+    outputs: *clock_outputs
+    steps: *probes
+  tick08:
+    needs: tick07
+    if: "!cancelled() && github.run_attempt == 1 && needs.tick07.outputs.active == 'true'"
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    environment: { name: tm2-clock-230m, deployment: false }
+    outputs: *clock_outputs
+    steps: *probes
+  tick09:
+    needs: tick08
+    if: "!cancelled() && github.run_attempt == 1 && needs.tick08.outputs.active == 'true'"
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    environment: { name: tm2-clock-230m, deployment: false }
+    outputs: *clock_outputs
+    steps: *probes
+  tick10:
+    needs: tick09
+    if: "!cancelled() && github.run_attempt == 1 && needs.tick09.outputs.active == 'true'"
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    environment: { name: tm2-clock-230m, deployment: false }
+    outputs: *clock_outputs
+    steps: *probes
+  tick11:
+    needs: tick10
+    if: "!cancelled() && github.run_attempt == 1 && needs.tick10.outputs.active == 'true'"
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    environment: { name: tm2-clock-230m, deployment: false }
+    outputs: *clock_outputs
+    steps: *probes
+  tick12:
+    needs: tick11
+    if: "!cancelled() && github.run_attempt == 1 && needs.tick11.outputs.active == 'true'"
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    environment: { name: tm2-clock-230m, deployment: false }
+    outputs: *clock_outputs
+    steps: *probes
+  tick13:
+    needs: tick12
+    if: "!cancelled() && github.run_attempt == 1 && needs.tick12.outputs.active == 'true'"
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    environment: { name: tm2-clock-230m, deployment: false }
+    outputs: *clock_outputs
+    steps: *probes
+  tick14:
+    needs: tick13
+    if: "!cancelled() && github.run_attempt == 1 && needs.tick13.outputs.active == 'true'"
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    environment: { name: tm2-clock-230m, deployment: false }
+    outputs: *clock_outputs
+    steps: *probes
+  tick15:
+    needs: tick14
+    if: "!cancelled() && github.run_attempt == 1 && needs.tick14.outputs.active == 'true'"
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    environment: { name: tm2-clock-230m, deployment: false }
+    outputs: *clock_outputs
+    steps: *probes
+  tick16:
+    needs: tick15
+    if: "!cancelled() && github.run_attempt == 1 && needs.tick15.outputs.active == 'true'"
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    environment: { name: tm2-clock-230m, deployment: false }
+    outputs: *clock_outputs
+    steps: *probes
+  tick17:
+    needs: tick16
+    if: "!cancelled() && github.run_attempt == 1 && needs.tick16.outputs.active == 'true'"
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    environment: { name: tm2-clock-230m, deployment: false }
+    outputs: *clock_outputs
+    steps: *probes
+  tick18:
+    needs: tick17
+    if: "!cancelled() && github.run_attempt == 1 && needs.tick17.outputs.active == 'true'"
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    environment: { name: tm2-clock-230m, deployment: false }
+    outputs: *clock_outputs
+    steps: *probes
+  tick19:
+    needs: tick18
+    if: "!cancelled() && github.run_attempt == 1 && needs.tick18.outputs.active == 'true'"
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    environment: { name: tm2-clock-230m, deployment: false }
+    outputs: *clock_outputs
+    steps: *probes
+  tick20:
+    needs: tick19
+    if: "!cancelled() && github.run_attempt == 1 && needs.tick19.outputs.active == 'true'"
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    environment: { name: tm2-clock-230m, deployment: false }
+    outputs: *clock_outputs
+    steps: *probes
+  tick21:
+    needs: tick20
+    if: "!cancelled() && github.run_attempt == 1 && needs.tick20.outputs.active == 'true'"
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    environment: { name: tm2-clock-230m, deployment: false }
+    outputs: *clock_outputs
+    steps: *probes
+  tick22:
+    needs: tick21
+    if: "!cancelled() && github.run_attempt == 1 && needs.tick21.outputs.active == 'true'"
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    environment: { name: tm2-clock-230m, deployment: false }
+    outputs: *clock_outputs
+    steps: *probes
+  tick23:
+    needs: tick22
+    if: "!cancelled() && github.run_attempt == 1 && needs.tick22.outputs.active == 'true'"
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    environment: { name: tm2-clock-230m, deployment: false }
+    outputs: *clock_outputs
+    steps: *probes
+  tick24:
+    needs: tick23
+    if: "!cancelled() && github.run_attempt == 1 && needs.tick23.outputs.active == 'true'"
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    environment: { name: tm2-clock-230m, deployment: false }
+    outputs: *clock_outputs
+    steps: *probes
+  tick25:
+    needs: tick24
+    if: "!cancelled() && github.run_attempt == 1 && needs.tick24.outputs.active == 'true'"
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    environment: { name: tm2-clock-230m, deployment: false }
+    outputs: *clock_outputs
+    steps: *probes
+  tick26:
+    needs: tick25
+    if: "!cancelled() && github.run_attempt == 1 && needs.tick25.outputs.active == 'true'"
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    environment: { name: tm2-clock-230m, deployment: false }
+    outputs: *clock_outputs
+    steps: *probes
+  tick27:
+    needs: tick26
+    if: "!cancelled() && github.run_attempt == 1 && needs.tick26.outputs.active == 'true'"
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    environment: { name: tm2-clock-230m, deployment: false }
+    outputs: *clock_outputs
+    steps: *probes
+  tick28:
+    needs: tick27
+    if: "!cancelled() && github.run_attempt == 1 && needs.tick27.outputs.active == 'true'"
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    environment: { name: tm2-clock-230m, deployment: false }
+    outputs: *clock_outputs
+    steps: *probes
+  tick29:
+    needs: tick28
+    if: "!cancelled() && github.run_attempt == 1 && needs.tick28.outputs.active == 'true'"
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    environment: { name: tm2-clock-230m, deployment: false }
+    outputs: *clock_outputs
+    steps: *probes
+  tick30:
+    needs: tick29
+    if: "!cancelled() && github.run_attempt == 1 && needs.tick29.outputs.active == 'true'"
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    environment: { name: tm2-clock-230m, deployment: false }
+    outputs: *clock_outputs
+    steps: *probes
+  tick31:
+    needs: tick30
+    if: "!cancelled() && github.run_attempt == 1 && needs.tick30.outputs.active == 'true'"
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    environment: { name: tm2-clock-230m, deployment: false }
+    outputs: *clock_outputs
+    steps: *probes
+  tick32:
+    needs: tick31
+    if: "!cancelled() && github.run_attempt == 1 && needs.tick31.outputs.active == 'true'"
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    environment: { name: tm2-clock-230m, deployment: false }
+    outputs: *clock_outputs
+    steps: *probes
+  tick33:
+    needs: tick32
+    if: "!cancelled() && github.run_attempt == 1 && needs.tick32.outputs.active == 'true'"
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    environment: { name: tm2-clock-230m, deployment: false }
+    outputs: *clock_outputs
+    steps: *probes
+  tick34:
+    needs: tick33
+    if: "!cancelled() && github.run_attempt == 1 && needs.tick33.outputs.active == 'true'"
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    environment: { name: tm2-clock-230m, deployment: false }
+    outputs: *clock_outputs
+    steps: *probes
+  tick35:
+    needs: tick34
+    if: "!cancelled() && github.run_attempt == 1 && needs.tick34.outputs.active == 'true'"
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    environment: { name: tm2-clock-230m, deployment: false }
+    outputs: *clock_outputs
+    steps: *probes
+  tick36:
+    needs: tick35
+    if: "!cancelled() && github.run_attempt == 1 && needs.tick35.outputs.active == 'true'"
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    environment: { name: tm2-clock-230m, deployment: false }
+    outputs: *clock_outputs
+    steps: *probes
+  tick37:
+    needs: tick36
+    if: "!cancelled() && github.run_attempt == 1 && needs.tick36.outputs.active == 'true'"
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    environment: { name: tm2-clock-230m, deployment: false }
+    outputs: *clock_outputs
+    steps: *probes
+  tick38:
+    needs: tick37
+    if: "!cancelled() && github.run_attempt == 1 && needs.tick37.outputs.active == 'true'"
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    environment: { name: tm2-clock-230m, deployment: false }
+    outputs: *clock_outputs
+    steps: *probes
+  tick39:
+    needs: tick38
+    if: "!cancelled() && github.run_attempt == 1 && needs.tick38.outputs.active == 'true'"
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    environment: { name: tm2-clock-230m, deployment: false }
+    outputs: *clock_outputs
+    steps: *probes
+  tick40:
+    needs: tick39
+    if: "!cancelled() && github.run_attempt == 1 && needs.tick39.outputs.active == 'true'"
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    environment: { name: tm2-clock-230m, deployment: false }
+    outputs: *clock_outputs
+    steps: *probes
+  tick41:
+    needs: tick40
+    if: "!cancelled() && github.run_attempt == 1 && needs.tick40.outputs.active == 'true'"
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    environment: { name: tm2-clock-230m, deployment: false }
+    outputs: *clock_outputs
+    steps: *probes
+  tick42:
+    needs: tick41
+    if: "!cancelled() && github.run_attempt == 1 && needs.tick41.outputs.active == 'true'"
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    environment: { name: tm2-clock-230m, deployment: false }
+    outputs: *clock_outputs
+    steps: *probes
+  tick43:
+    needs: tick42
+    if: "!cancelled() && github.run_attempt == 1 && needs.tick42.outputs.active == 'true'"
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    environment: { name: tm2-clock-230m, deployment: false }
+    outputs: *clock_outputs
+    steps: *probes
+  tick44:
+    needs: tick43
+    if: "!cancelled() && github.run_attempt == 1 && needs.tick43.outputs.active == 'true'"
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    environment: { name: tm2-clock-230m, deployment: false }
+    outputs: *clock_outputs
+    steps: *probes
+  tick45:
+    needs: tick44
+    if: "!cancelled() && github.run_attempt == 1 && needs.tick44.outputs.active == 'true'"
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    environment: { name: tm2-clock-230m, deployment: false }
+    outputs: *clock_outputs
+    steps: *probes
+  tick46:
+    needs: tick45
+    if: "!cancelled() && github.run_attempt == 1 && needs.tick45.outputs.active == 'true'"
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    environment: { name: tm2-clock-230m, deployment: false }
+    outputs: *clock_outputs
+    steps: *probes
+  tick47:
+    needs: tick46
+    if: "!cancelled() && github.run_attempt == 1 && needs.tick46.outputs.active == 'true'"
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    environment: { name: tm2-clock-230m, deployment: false }
+    outputs: *clock_outputs
+    steps: *probes
+  tick48:
+    needs: tick47
+    if: "!cancelled() && github.run_attempt == 1 && needs.tick47.outputs.active == 'true'"
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    environment: { name: tm2-clock-230m, deployment: false }
+    outputs: *clock_outputs
+    steps: *probes
+  tick49:
+    needs: tick48
+    if: "!cancelled() && github.run_attempt == 1 && needs.tick48.outputs.active == 'true'"
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    environment: { name: tm2-clock-230m, deployment: false }
+    outputs: *clock_outputs
+    steps: *probes
