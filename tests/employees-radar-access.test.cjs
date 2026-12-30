@@ -30,6 +30,7 @@ const context = {
             return {
             rpc(name, params) {
                 rpcCall = { name, params };
+                if (name === 'radar_clock_out') return { data: params.p_attendance_id === 'open', error: null };
                 return Promise.resolve({ data: radarRows, error: null });
             }
             };
@@ -56,6 +57,12 @@ vm.runInContext(`${dbSource}\nglobalThis.__testDb = db;`, context);
     assert.match(rpcCall.params.p_date, /^\d{4}-\d{2}-\d{2}$/);
     assert.deepEqual(JSON.parse(JSON.stringify(result)), radarRows);
 
+    const location = 'https://maps.google.com/?q=24,46';
+    assert.equal((await context.__testDb.clockOutFromRadar('open', location)).success, true);
+    assert.equal(rpcCall.name, 'radar_clock_out');
+    assert.deepEqual({ ...rpcCall.params }, { p_attendance_id: 'open', p_location: location });
+    assert.equal((await context.__testDb.clockOutFromRadar('closed', location)).success, false);
+
     const appSource = fs.readFileSync(path.join(__dirname, '..', 'js', 'app.js'), 'utf8');
     const componentStyles = fs.readFileSync(path.join(__dirname, '..', 'css', 'components.css'), 'utf8');
     const migrationSource = fs.readFileSync(path.join(__dirname, '..', 'supabase', 'migrations', '20260905133000_executive_employees_radar.sql'), 'utf8');
@@ -63,17 +70,16 @@ vm.runInContext(`${dbSource}\nglobalThis.__testDb = db;`, context);
         assert.match(appSource, new RegExp(`'${executive}'`));
         assert.match(migrationSource, new RegExp(`'${executive}'`));
     }
-    assert.match(appSource, /const hasClockIn = Boolean\(record\.clock_in_time\)/);
-    assert.match(appSource, /record\.clock_in_time && !record\.clock_out_time/);
-    assert.match(appSource, /record\.clock_in_time && record\.clock_out_time/);
-    assert.match(appSource, /if \(!hasClockIn\) return ''/);
+    assert.ok(appSource.includes("radarState(record) === 'in'"));
+    assert.ok(appSource.includes("radarState(record) === 'out'"));
+    assert.ok(appSource.includes('if (!record.clock_in_time) return null;'));
     assert.match(appSource, /renderEmployeesRadarGroups/);
     assert.match(appSource, /fetchEmployeesRadarAttendance\(\)/);
     assert.match(appSource, /window\.openEmployeesRadarClockOut = function/);
     assert.match(appSource, /window\.handleEmployeesRadarClockOut = async function/);
     assert.match(appSource, /!isClockedOut && isTaskAdmin\(\)/);
-    assert.match(appSource, /db\.updateAttendancePunch\(attendanceId, 'OUT'/);
-    assert.match(appSource, /onlyIfOpen: true/);
+    assert.ok(appSource.includes('db.clockOutFromRadar(attendanceId, location)'));
+    assert.ok(dbSource.includes("supabaseClient.rpc('radar_clock_out'"));
     assert.match(dbSource, /changes\.onlyIfOpen/);
     assert.match(appSource, /window\.refreshEmployeesRadar/);
     assert.match(componentStyles, /\.employees-radar-clockout \{/);

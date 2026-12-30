@@ -5729,19 +5729,28 @@ const db = {
             return null;
         }
     },
-    // The database function returns one latest attendance state per employee
-    // and exposes only the name and times required by Employees Radar.
+    // The Radar RPC masks both times for status-only viewers.
     async fetchEmployeesRadarAttendance() {
         if (!supabaseClient) return [];
         try {
-            const now = new Date();
-            const today = [now.getFullYear(), String(now.getMonth() + 1).padStart(2, '0'), String(now.getDate()).padStart(2, '0')].join('-');
+            const today = getRiyadhDateISO();
             const { data, error } = await supabaseClient.rpc('get_employees_radar', { p_date: today });
             if (error) throw error;
             return (data || []).map(applyI18nGetters);
         } catch (error) {
             console.error('fetchEmployeesRadarAttendance Error:', error);
             return [];
+        }
+    },
+    async clockOutFromRadar(attendanceId, location) {
+        if (!supabaseClient || !attendanceId) return { success: false };
+        try {
+            const { data, error } = await supabaseClient.rpc('radar_clock_out', {
+                p_attendance_id: attendanceId, p_location: location
+            });
+            return { success: !error && data === true };
+        } catch {
+            return { success: false };
         }
     },
     async fetchDashboardKpiCounts() {
