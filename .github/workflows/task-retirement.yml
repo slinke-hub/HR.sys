@@ -7,7 +7,7 @@ on:
     - cron: '23 14 7 1 *'
   workflow_dispatch:
   push:
-    branches: [codex/refresh-task-retirement]
+    branches: [codex/admin-full-report]
 
 concurrency:
   group: task-v2-january-2027
@@ -66,10 +66,11 @@ jobs:
         run: |
           npm ci --ignore-scripts --no-audit --no-fund
           node scripts/build-vercel.mjs
-          node -e "require('node:assert/strict').equal(require('./www-vercel/release.json').release,'fc5ff8a5fc2b50ba3cc51be5')"
+          node -e "require('node:assert/strict').equal(require('./www-vercel/release.json').release,'d6762861d234617d14bd091e')"
+          node tests/admin-report.test.cjs
           node tests/task-lists.browser.cjs
           node tests/task-workspace-parity.browser.cjs
-      - name: Rehearse the pinned retirement on top of the lists and watchers release
+      - name: Rehearse the pinned retirement on top of the full employee report release
         env:
           CANDIDATE: c5cea2a149b902f7868e35fdf5821596338484df
         run: |
@@ -80,7 +81,7 @@ jobs:
       - name: Build the reviewed web tree and run offline tests
         run: |
           node scripts/build-vercel.mjs
-          node -e "require('node:assert/strict').equal(require('./www-vercel/release.json').release,'bd67ffea24145b7d1955a36e')"
+          node -e "require('node:assert/strict').equal(require('./www-vercel/release.json').release,'8b103cc300669f8ee2646296')"
           node tests/admin-report.test.cjs
           node tests/task-workspace-web.test.cjs
           node --test tests/web-updates.test.mjs

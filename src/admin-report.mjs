@@ -55,7 +55,7 @@ function banner(ar,t,metrics,notes) {
     ['warning',t('Amber ! · Needs review','تعجب برتقالي · يحتاج مراجعة')],
     ['muted',t('Gray dash · No data or canceled','شرطة رمادية · لا بيانات أو ملغى')]
   ];
-  return {height:112+notes.length*20,draw({ctx,y,pad,full,label,fill}){
+  return {metrics,notes,legend,height:112+notes.length*20,draw({ctx,y,pad,full,label,fill}){
     const w=(full-30)/4;
     for(let i=0;i<4;i++) {
       const x=pad+(ar?3-i:i)*(w+10);
@@ -92,9 +92,9 @@ function table(name,widths,banner,headers,data,empty) {
   return {name,widths,banner,rows};
 }
 
-export async function adminPdf({client,filter,people,readTasks,attendance,active,ar,t,today,basis,scope}) {
+export async function adminPdf({client,filter,people,readTasks,attendance,active,ar,t,today,basis,scope,review:onReview}) {
   const {kind,from,to,person}=filter;
-  const include = key=>kind==='all'||kind===key;
+  const include = key=>kind==='all'||kind===key||(kind==='full' && key!=='overall');
   const overview=include('overall');
   const read = (...args)=>records(client,...args,filter,active);
   const [logs,visible,goals,training,reviews]=await Promise.all([
@@ -199,7 +199,10 @@ export async function adminPdf({client,filter,people,readTasks,attendance,active
       tasks.map(({cells:c,group})=>[c[0],c[1],c[4]||'—',c[5]||'—',c[6]||'—',c[3],
         mark(group==='overdue'?overdue:c[2],tones[group])]),empty));
   }
+  // Use the same ordered tables, metrics and labels for review and the PDF.
+  if(kind==='full' && !await onReview({tables:results,scope,from,to})) return;
+  if(!active()) return;
   return pageReport({tables:results,ar,t,from,to,active,format:'pdf',
-    heading:kind==='all'?t('Employee report','تقرير الموظفين'):results[0].name,
+    heading:kind==='full'?t('Full employee report','تقرير الموظفين الشامل'):kind==='all'?t('Employee report','تقرير الموظفين'):results[0].name,
     subtitle:t('Confidential · Riyadh time','سري · توقيت الرياض')+' · '+(scope.length>40?scope.slice(0,39)+'…':scope)});
 }

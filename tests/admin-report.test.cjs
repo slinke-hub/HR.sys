@@ -109,6 +109,7 @@ async function run(page,kind,mode='',person='',field='created_at') {
     await loadShell(page,path.join(root,'www-vercel'));
     for(const role of ['EMPLOYEE','MANAGER','SUPERVISOR']) {
       await fixture(page,'en',role);
+      await page.evaluate(()=>performanceCenter.tab('full'));
       assert.equal(await page.$('#pfPdf'),null);
       await page.evaluate(()=>performanceCenter.pdf());
       assert.equal(await page.evaluate(()=>checks),0);
@@ -168,7 +169,64 @@ async function run(page,kind,mode='',person='',field='created_at') {
     await page.evaluate(()=>{tables.tasks[0].title='Long '.repeat(400)+'LAST';});
     const long=await run(page,'tasks');
     assert.ok(long.words.some(w=>w.includes('LAST'))&&long.words.filter(w=>w.includes('Green check')).length>1);
+    for(const lang of ['en','ar']){
+      await page.setViewport({width:lang==='en'?1366:375,height:960});
+      await fixture(page,lang,'ADMIN');
+      await page.$eval('#performanceCenter nav button[onclick*="full"]',e=>e.click());
+      const company=await page.evaluate(async()=>{
+        const f=document.querySelector('#pfPdf');
+        f.elements.from.value=f.elements.to.value='2026-07-01';
+        f.requestSubmit();
+        return f.querySelector('#pfSaveFull').disabled;
+      });
+      assert.ok(company);
+      await page.waitForFunction(()=>!document.querySelector('#pfSaveFull').disabled,{timeout:5000});
+      assert.deepEqual(await page.$$eval('#pfPreview tbody',els=>els.map(e=>e.rows.length)),[3,3]);
+      await page.$eval('#pfPdf [name=to]',e=>{e.value='2026-06-30';e.dispatchEvent(new Event('input',{bubbles:true}));});
+      assert.equal(await page.$('#pfPreview table'),null);
+      await page.evaluate(()=>performanceCenter.pdf());
+      assert.ok(await page.$eval('#pfSaveFull',e=>e.disabled));
+      await page.select('#pfPerson','two');
+      const snapshot=await page.evaluate(async()=>{
+        Object.assign(window,{checks:0,reads:[],words:[],downloaded:null,saved:null});
+        const f=document.querySelector('#pfPdf');
+        f.elements.from.value=f.elements.to.value='2026-07-01';
+        await performanceCenter.pdf();
+        return {text:f.innerText,counts:[...f.querySelectorAll('tbody')].map(el=>el.rows.length),
+          fits:[f,...f.querySelectorAll('.pf-scroll')].every(e=>e.scrollWidth<=e.clientWidth+1),downloaded,reads};
+      });
+      assert.equal(snapshot.downloaded,null);
+      assert.deepEqual(snapshot.counts,[2,2],snapshot.text);
+      assert.ok(snapshot.fits);
+      const colors=await page.evaluate(()=>[...document.querySelectorAll('#pfPreview .pf-key bdi')].map(e=>getComputedStyle(e).color));
+      assert.deepEqual(colors,['rgb(17, 88, 61)','rgb(23, 69, 129)','rgb(128, 68, 0)','rgb(56, 68, 86)']);
+      assert.match(snapshot.text,/8:30/);
+      assert.match(snapshot.text,/Prepare venue|تجهيز الموقع/);
+      assert.doesNotMatch(snapshot.text,/OUTSIDE|RESTRICTED|Test lighting|اختبار الإضاءة|2026-07-02/);
+      assert.doesNotMatch(JSON.stringify(snapshot.reads),/performance_goals|employee_training|performance_reviews/);
+      await page.$eval('#pfSaveFull',el=>el.click());
+      await page.waitForFunction(()=>!!downloaded,{timeout:5000});
+      const result=await page.evaluate(()=>[downloaded,words]);
+      assert.equal(result[0],'HRsys-full-2026-07-01-2026-07-01.pdf');
+      assert.ok(result[1].includes('8:30') && result[1].includes(lang==='ar'?'تجهيز الموقع':'Prepare venue'));
+      assert.doesNotMatch(result[1].join(' '),/OUTSIDE|RESTRICTED|Test lighting|اختبار الإضاءة/);
+      const changed=await page.evaluate(async()=>{
+        downloaded=null;
+        tables.tasks[0].title=tables.tasks[0].title_i18n.ar='<b>Updated</b>';
+        await performanceCenter.pdf(true);
+        const panel=document.querySelector('#pfPreview');
+        return [downloaded,panel.textContent.includes('<b>Updated</b>'),!!panel.querySelector('b')];
+      });
+      assert.deepEqual(changed,[null,true,false]);
+      await page.select('#pfPdf select','completed_at');
+      assert.ok(await page.$eval('#pfSaveFull',e=>e.disabled));
+      assert.equal(await page.$('#pfPreview table'),null);
+      await page.evaluate(()=>performanceCenter.pdf());
+      await page.evaluate(async()=>{mode='revoked';await performanceCenter.pdf(true);});
+      assert.equal(await page.$('#pfPreview table'),null);
+      assert.equal(await page.evaluate(()=>downloaded),null);
+    }
     assert.deepEqual(errors,[]);
-    console.log('Admin PDFs passed for EN/AR, scope, date boundaries, co-assignees, pagination, empty results, failed reads and permission changes.');
+    console.log('Full report preview and admin PDFs passed for EN/AR, scope, date boundaries, co-assignees, pagination, empty results, failed reads and permission changes.');
   } finally {await browser.close();}
 })().catch(error=>{console.error(error);process.exitCode=1;});
