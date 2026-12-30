@@ -3930,8 +3930,8 @@ async function renderDashboard() {
         const allProfiles = currentUserRole === 'ADMIN' ? ((await db.fetchAllProfiles()) || []) : [];
         if (epoch !== viewSessionEpoch) return '';
         const lastLoginsHTML = renderRecentLoginsHTML(allProfiles);
-        const clockedInEmployees = (dashboardAttendance || []).filter(record => record.clock_in_time && !record.clock_out_time);
-        const clockedOutEmployees = (dashboardAttendance || []).filter(record => record.clock_in_time && record.clock_out_time);
+        const clockedInEmployees = (dashboardAttendance || []).filter(record => radarState(record) === 'in');
+        const clockedOutEmployees = (dashboardAttendance || []).filter(record => radarState(record) === 'out');
         const openTasks = dashboardTasks?.filter(isOpenDashboardTask).length ?? '—';
         const pendingRequests = dashboardGenericRequests?.filter(request => String(request.status || '').toUpperCase().startsWith('PENDING')).length ?? '—';
         const radarGroups = renderEmployeesRadarGroups(dashboardAttendance || []);
@@ -4168,14 +4168,26 @@ function renderClockOutModals() {
 
 let employeesRadarChannel = null;
 let employeesRadarTimer = null;
+function canShowRadarTimes() {
+    const index = Number(currentUserProfile?.emp_index);
+    const code = String(currentUserProfile?.employee_id || '').trim().toUpperCase();
+    return currentUserProfile?.is_active === true && [1, 2, 3, 6].includes(index)
+        && (!code || code === 'MQ-0' + index);
+}
+
+function radarState(record) {
+    if (typeof record.clocked_out === 'boolean') return record.clocked_out ? 'out' : 'in';
+    // During rollout the old endpoint only supplies timestamps.
+    if (!record.clock_in_time) return null;
+    return record.clock_out_time ? 'out' : 'in';
+}
+
 function renderEmployeesRadarRows(records, state = 'all') {
     return (records || []).map(record => {
-        const hasClockIn = Boolean(record.clock_in_time);
-        const isClockedOut = hasClockIn && Boolean(record.clock_out_time);
-        const isClockedIn = hasClockIn && !record.clock_out_time;
-        if ((state === 'in' && !isClockedIn) || (state === 'out' && !isClockedOut) || (!hasClockIn && state !== 'all')) return '';
-        if (!hasClockIn) return '';
-        const eventTime = isClockedOut ? record.clock_out_time : record.clock_in_time;
+        const currentState = radarState(record);
+        if (!currentState || (state !== 'all' && state !== currentState)) return '';
+        const isClockedOut = currentState === 'out';
+        const eventTime = canShowRadarTimes() && (isClockedOut ? record.clock_out_time : record.clock_in_time);
         const status = isClockedOut
             ? (currentLang === 'ar' ? 'انصرف' : 'Clocked out')
             : (currentLang === 'ar' ? 'حاضر' : 'Clocked in');
@@ -4184,14 +4196,16 @@ function renderEmployeesRadarRows(records, state = 'all') {
         const adminClockOut = !isClockedOut && isTaskAdmin()
             ? `<button type="button" class="employees-radar-clockout" onclick="openEmployeesRadarClockOut('${escapeHTML(record.attendance_id)}')" aria-label="${currentLang === 'ar' ? 'تسجيل انصراف الموظف' : 'Clock out employee'}" title="${currentLang === 'ar' ? 'تسجيل انصراف الموظف' : 'Clock out employee'}"><i data-lucide="log-out"></i><span>${currentLang === 'ar' ? 'تسجيل الانصراف' : 'Clock out'}</span></button>`
             : '';
-        const timeLabel = eventTime ? new Intl.DateTimeFormat(currentLang === 'ar' ? 'ar-SA' : undefined, { hour: '2-digit', minute: '2-digit' }).format(new Date(eventTime)) : '—';
-        return `<li class="${isClockedOut ? 'is-clocked-out' : 'is-clocked-in'}"><span class="employees-radar-pulse"></span><span class="employees-radar-name">${escapeHTML(employeeName)}</span><span class="employees-radar-meta"><span class="employees-radar-status">${status}</span><time>${escapeHTML(timeLabel)}</time></span>${adminClockOut}</li>`;
+        const timeLabel = eventTime && Number.isFinite(Date.parse(eventTime))
+            ? new Intl.DateTimeFormat(currentLang === 'ar' ? 'ar-SA' : undefined, { hour: '2-digit', minute: '2-digit' }).format(new Date(eventTime))
+            : '';
+        return `<li class="${isClockedOut ? 'is-clocked-out' : 'is-clocked-in'}"><span class="employees-radar-pulse"></span><span class="employees-radar-name">${escapeHTML(employeeName)}</span><span class="employees-radar-meta"><span class="employees-radar-status">${status}</span>${timeLabel ? `<time>${escapeHTML(timeLabel)}</time>` : ''}</span>${adminClockOut}</li>`;
     }).filter(Boolean).join('');
 }
 
 function renderEmployeesRadarGroups(records) {
-    const clockedIn = (records || []).filter(record => record.clock_in_time && !record.clock_out_time);
-    const clockedOut = (records || []).filter(record => record.clock_in_time && record.clock_out_time);
+    const clockedIn = (records || []).filter(record => radarState(record) === 'in');
+    const clockedOut = (records || []).filter(record => radarState(record) === 'out');
     const empty = currentLang === 'ar' ? 'لا توجد سجلات لهذا القسم.' : 'No employees in this group.';
     const group = (state, label, count, rows, tone) => `<section class="employees-radar-group employees-radar-group--${tone}" aria-labelledby="employeesRadar${state}Title"><div class="employees-radar-group-heading"><div><span class="employees-radar-group-status"></span><h3 id="employeesRadar${state}Title">${label}</h3></div><strong id="employeesRadar${state}Count">${count}</strong></div><ul class="employees-radar-list employees-radar-list--${tone}" id="employeesRadar${state}List">${rows || `<li class="employees-radar-empty">${empty}</li>`}</ul></section>`;
     return group('ClockedIn', currentLang === 'ar' ? 'حاضرون الآن' : 'Clocked In', clockedIn.length, renderEmployeesRadarRows(clockedIn, 'in'), 'in')
@@ -4211,15 +4225,17 @@ window.initializeEmployeesRadar = function (attendance) {
     window.stopEmployeesRadar();
     const refresh = async (records = attendance) => {
         if (currentView !== 'dashboard' || window.refreshEmployeesRadar !== refresh) return;
-        const active = (records || []).filter(record => record.clock_in_time && !record.clock_out_time);
-        const clockedOut = (records || []).filter(record => record.clock_in_time && record.clock_out_time);
+        const active = (records || []).filter(record => radarState(record) === 'in');
+        const clockedOut = (records || []).filter(record => radarState(record) === 'out');
         const count = document.getElementById('employeesRadarCount');
         const outCount = document.getElementById('employeesRadarOutCount');
         const list = document.getElementById('employeesRadarList');
         const inCount = document.getElementById('employeesRadarClockedInCount');
         const outGroupCount = document.getElementById('employeesRadarClockedOutCount');
         if (!count || !list) return;
-        window.employeesRadarAttendanceCache = Object.fromEntries((records || []).map(record => [String(record.attendance_id), record]));
+        window.employeesRadarAttendanceCache = Object.fromEntries((records || []).map(record => [
+            String(record.attendance_id), { employee_id: record.employee_id, full_name: record.full_name, state: radarState(record) }
+        ]));
         count.textContent = String(active.length);
         if (outCount) outCount.textContent = `${clockedOut.length} ${currentLang === 'ar' ? 'انصرفوا' : 'clocked out'}`;
         if (inCount) inCount.textContent = String(active.length);
@@ -4230,7 +4246,7 @@ window.initializeEmployeesRadar = function (attendance) {
     window.refreshEmployeesRadar = refresh;
     setTimeout(() => refresh(), 0);
     employeesRadarTimer = setInterval(async () => refresh(await db.fetchEmployeesRadarAttendance()), 10000);
-    if (window.supabaseClient?.channel) {
+    if (canShowRadarTimes() && window.supabaseClient?.channel) {
         employeesRadarChannel = window.supabaseClient.channel('employees-radar-live')
             .on('postgres_changes', { event: '*', schema: 'public', table: 'attendance' }, async () => refresh(await db.fetchEmployeesRadarAttendance()))
             .subscribe();
@@ -4247,7 +4263,7 @@ window.openEmployeesRadarClockOut = function (attendanceId) {
         return;
     }
     const record = window.employeesRadarAttendanceCache?.[String(attendanceId)];
-    if (!record || record.clock_out_time) {
+    if (record?.state !== 'in') {
         showToast(currentLang === 'ar' ? 'سجل الحضور غير متاح أو تم تسجيل الانصراف بالفعل.' : 'This attendance record is unavailable or already clocked out.', 'warning');
         return;
     }
@@ -4299,26 +4315,17 @@ window.handleEmployeesRadarClockOut = async function (event) {
         return;
     }
     const record = window.employeesRadarAttendanceCache?.[String(attendanceId)];
-    if (!record || record.clock_out_time) return;
-    const now = new Date();
-    const overtimeHours = Math.max(0, (now.getTime() - new Date(record.clock_in_time).getTime()) / 3600000 - 8).toFixed(2);
+    if (record?.state !== 'in') return;
     const saveButton = document.getElementById('employeesRadarClockOutSave');
     if (saveButton) saveButton.disabled = true;
-    const result = await db.updateAttendancePunch(attendanceId, 'OUT', {
-        punchTime: now.toISOString(),
-        location,
-        clockOutType: 'OFFICE',
-        overtimeHours,
-        onlyIfOpen: true
-    });
+    const result = await db.clockOutFromRadar(attendanceId, location);
     if (saveButton) saveButton.disabled = false;
     if (!result.success) {
         showToast(result.error?.message || (currentLang === 'ar' ? 'تعذر تسجيل انصراف الموظف.' : 'The employee could not be clocked out.'), 'danger');
         return;
     }
-    record.clock_out_time = now.toISOString();
+    record.state = 'out';
     window.closeEmployeesRadarClockOut();
-    await window.refreshEmployeesRadar?.(Object.values(window.employeesRadarAttendanceCache || {}));
     showToast(currentLang === 'ar' ? 'تم تسجيل انصراف الموظف.' : 'Employee clocked out successfully.', 'success');
     const freshRecords = await db.fetchEmployeesRadarAttendance();
     await window.refreshEmployeesRadar?.(freshRecords);
@@ -4449,10 +4456,13 @@ function startDashboardKpiRealtime() {
         dashboardKpiChannel = window.supabaseClient
             .channel('dashboard-kpi-live')
             .on('postgres_changes', { event: '*', schema: 'public', table: 'profiles' }, scheduleDashboardKpiRefresh)
-            .on('postgres_changes', { event: '*', schema: 'public', table: 'attendance' }, scheduleDashboardKpiRefresh)
             .on('postgres_changes', { event: '*', schema: 'public', table: 'tasks' }, scheduleDashboardKpiRefresh)
-            .on('postgres_changes', { event: '*', schema: 'public', table: 'requests' }, scheduleDashboardKpiRefresh)
-            .subscribe();
+            .on('postgres_changes', { event: '*', schema: 'public', table: 'requests' }, scheduleDashboardKpiRefresh);
+        // Attendance events include raw punch times. Other viewers use the existing count poll.
+        if (canShowRadarTimes()) {
+            dashboardKpiChannel.on('postgres_changes', { event: '*', schema: 'public', table: 'attendance' }, scheduleDashboardKpiRefresh);
+        }
+        dashboardKpiChannel.subscribe();
     }
     dashboardKpiPollInterval = setInterval(refreshDashboardKpiOverview, 15000);
 }
