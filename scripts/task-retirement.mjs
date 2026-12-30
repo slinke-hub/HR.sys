@@ -11,14 +11,13 @@ const original='40538fc9b6b25c51d8729f2aa3d71d703ed310e6';
 export const head='c5cea2a149b902f7868e35fdf5821596338484df';
 export const number=155;
 const originalRelease='c3fffc81a4aa5765e02871f9';
-const before='4a99c9411b760c386e33fadd', after='7adc87893e1635151a3a8bbb';
+const before='fc5ff8a5fc2b50ba3cc51be5', after='bd67ffea24145b7d1955a36e';
 const branch='codex/v2-jan3-candidate';
 const earliest=Date.parse('2027-01-07T00:30:00Z');
 const cutoff=Date.parse('2027-01-07T20:30:00Z'); // leave 30 minutes for recovery before midnight in Riyadh
-const previous='c1fdb963373ad0a89143ffa69a7e87c7c6a5f5a6';
-const repair='c1df94f529d0dcc941129e5403d96bef64b15cea';
-const guardFiles=['.github/workflows/task-retirement.yml','scripts/task-retirement.mjs','tests/task-retirement.test.mjs'];
-const files=[...guardFiles,'package.json','package-lock.json','.github/workflows/task-v2-monitor.yml','scripts/task-monitor-coverage.mjs','tests/task-monitor-coverage.test.mjs'];
+const previous='a96196290825735a70bb934c15e98583ed03e803';
+const guardFiles=['.github/workflows/task-v2-monitor.yml','.github/workflows/task-retirement.yml','scripts/task-retirement.mjs','tests/task-retirement.test.mjs'];
+const files=[...guardFiles,'package.json','package-lock.json','scripts/task-monitor-coverage.mjs','tests/task-monitor-coverage.test.mjs'];
 function requireThat(ok,message){ if(!ok) throw new Error(message); }
 const summary=text=>appendFileSync(process.env.GITHUB_STEP_SUMMARY,text+'\n\n');
 
@@ -60,13 +59,14 @@ function api(path,method='GET',body){
     input:JSON.stringify(body),encoding:'utf8',stdio:['pipe','pipe','pipe'],timeout:30000}));
 }
 const current=()=>api('commits/main');
-// Pin the monitor repair followed by its audited toolchain fix on the PDF release.
+// Only a single safeguard commit merged directly over the lists and watchers release.
 export function stableBase(base,update,compare){
   return base.parents?.length===2 && base.parents[0].sha===previous &&
-    base.parents[1].sha===update.sha && update.parents?.length===1 && update.parents[0].sha===repair &&
+    base.parents[1].sha===update.sha && update.parents?.length===1 && update.parents[0].sha===previous &&
     !!update.commit?.tree?.sha && base.commit?.tree?.sha===update.commit.tree.sha &&
-    compare.merge_base_commit?.sha===previous && compare.files?.length===files.length &&
-    files.every(name=>compare.files.some(f=>f.filename===name && f.status==='modified'));
+    compare.base_commit?.sha===previous && compare.merge_base_commit?.sha===previous &&
+    compare.commits?.at(-1)?.sha===base.sha && compare.files?.length===guardFiles.length &&
+    guardFiles.every(name=>compare.files.some(f=>f.filename===name && f.status==='modified'));
 }
 
 export function completeHistory(attempts,base){
@@ -204,7 +204,7 @@ async function run(mode){
     requireThat(base.parents?.length===2 && base.parents[0].sha===previous,'Unexpected main history');
     const update=api('commits/'+base.parents[1].sha);
     requireThat(stableBase(base,update,api('compare/'+previous+'...'+base.sha)),
-      'Main changed beyond the reviewed monitor repair');
+      'Main changed beyond the reviewed lists and watchers safeguard');
   }
   requireThat(!scheduled || base.sha===env.GITHUB_SHA,'Workflow no longer matches main');
   requireThat(await live(before),'Could not verify the previous web release and V1 fallback');
