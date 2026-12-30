@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {live,browser,start,end,firstSlot,cadence,coverage,report,loadAttempts} from '../scripts/task-monitor-coverage.mjs';
+import {live,browser,start,end,firstSlot,cadence,coverage,report,loadAttempts,trial,trialEvidence,trialReport} from '../scripts/task-monitor-coverage.mjs';
 
 function check(id,ms,event='schedule') {
   const step=(name,t)=>({name,started_at:new Date(t).toISOString(),conclusion:'success'});
@@ -33,7 +33,7 @@ test('delayed scheduled runs count when observed and manual checks stay separate
   assert.equal(result.gaps,1);
   assert.equal(result.supplemental.length,2);
   assert.deepEqual(result.slots.slice(0,4).map(s=>s.state),['Covered','Gap','Covered','Upcoming']);
-  assert.match(report(result),/12-29 20:15 \| 12-30 02:15 \| Gap/);
+  assert.match(report(result),/12-31 09:00 \| 12-31 15:00 \| Gap/);
 });
 
 test('an open interval is not a failure and a backup can cover it only once',()=>{
@@ -79,42 +79,44 @@ test('read each attempt and preserve a failed first attempt even after recovery'
   assert.equal(result.clean,false);
   assert.match(report(result),/42\.1/);
   assert.match(report(result),/42\.2/);
-  assert.throws(()=>loadAttempts(()=>Array(200)),/truncated/);
-  assert.ok(calls[0].includes('2026-12-29T11:15:00Z..2027-01-05T11:14:59Z'));
+  assert.throws(()=>loadAttempts(()=>Array(500)),/truncated/);
+  assert.ok(calls[0].includes('2026-12-31T00:00:00Z..2027-01-06T23:59:59Z'));
   const one={databaseId:7,attempt:1,event:'schedule'};
   assert.throws(()=>loadAttempts(cmd=>cmd==='run'?[one]:{jobs:[]}),/ambiguous/);
   assert.throws(()=>loadAttempts(cmd=>cmd==='run'?[one,one]:{jobs:[check(1,start).job]}),/duplicate/);
 });
 
-test('workflow gives each of 28 full intervals four attempts, backups, two closing triggers and V1 checks',()=>{
+test('the same schedule verifies first and offers twelve starts per interval through year rollover',()=>{
   const yml=readFileSync(new URL('../.github/workflows/task-v2-monitor.yml',import.meta.url),'utf8');
   for(const name of [live,browser])assert.ok(yml.includes('- name: '+name));
+  assert.ok(yml.indexOf('node scripts/task-monitor-coverage.mjs gate')>0);
+  assert.ok(yml.indexOf('node scripts/task-monitor-coverage.mjs gate')<yml.indexOf('- name: '+live));
   const times=[];
   for(const [,expr] of yml.matchAll(/- cron: '([^']+)'/g)){
-    const [minute,hours,days,month]=expr.split(' ');
-    const [first,last=first]=days.split('-').map(Number);
-    for(let day=first;day<=last;day++)for(const hour of hours.split(',')){
-      times.push(Date.UTC(month==='12'?2026:2027,Number(month)-1,day,Number(hour),Number(minute)));
+    const [minutes,hours,days,month,dow]=expr.split(' ');
+    assert.equal(hours,'*');
+    assert.equal(dow,'*');
+    const [first,last]=days.split('-').map(Number);
+    for(let day=first;day<=last;day++)for(let hour=0;hour<24;hour++)for(const minute of minutes.split(',')){
+      times.push(Date.UTC(month==='12'?2026:2027,Number(month)-1,day,hour,Number(minute)));
     }
   }
   assert.equal(firstSlot,start);
   assert.equal(end-start,28*cadence);
   assert.equal(cadence,6*3600000);
-  assert.equal(times.length,114);
-  assert.ok(yml.includes('2026-12-29 11:15:00') && yml.includes('2027-01-05 11:15:00'));
+  assert.ok(yml.includes('2026-12-30 06:30:00') && yml.includes('2027-01-07 00:00:00'));
   assert.equal(new Set(times).size,times.length);
+  assert.equal(times.filter(t=>t>=trial && t<start).length,35);
   const slots=coverage([],start).slots;
   for(const [index,{from,until}] of slots.entries()){
     const scheduled=times.filter(ms=>ms>=from&&ms<until).sort((a,b)=>a-b);
-    assert.equal(scheduled.length,4);
-    const minute=60000;
-    // Even losing the first two triggers leaves an attempt with time for delay.
-    const remaining=scheduled.slice(2).map((ms,i)=>check(i+1,ms+90*minute));
+    assert.equal(scheduled.length,12);
+    const remaining=scheduled.slice(4).map((ms,i)=>check(i+1,ms+120*60000));
     assert.equal(coverage(remaining,end).slots[index].state,'Covered');
     assert.ok(scheduled.every(ms=>new Date(ms).getUTCMinutes()>=10));
   }
-  assert.ok(times.length<180,'leave room for manual runs below the 200-run history limit');
-  assert.equal(times.filter(ms=>ms>=end).length,2);
+  assert.ok(times.length<450);
+  assert.equal(times.filter(ms=>ms>=end).length,0);
   assert.match(yml,/node tests\/task-workspace-parity\.browser\.cjs/);
   assert.ok(yml.includes('node tests/task-simple.browser.cjs'));
   assert.doesNotMatch(yml,/--expect-retired|retireV1|permissions: write|: write\b/);
@@ -128,4 +130,37 @@ test('older runs, reruns and manual checks cannot fill any new interval',()=>{
     assert.equal(c.slots[0].state,'Gap');
     assert.equal(c.clean,false);
   }
+});
+
+test('only two separate successful scheduled first attempts on repaired main can open the clock',()=>{
+  const sha='c'.repeat(40);
+  const run=(id,ms)=>({databaseId:id,headSha:sha,createdAt:new Date(ms).toISOString(),attempt:1,event:'schedule'});
+  const first=trial+600000;
+  const rows=[run(2,first+1800000),run(1,first)];
+  const read=(list=rows,adjust=()=>{})=>(cmd,path)=>{
+    if(cmd==='run')return list;
+    assert.match(path,/\/attempts\/1\/jobs$/);
+    const id=Number(path.split('/runs/')[1].split('/')[0]);
+    const time=Date.parse(list.find(r=>r.databaseId===id).createdAt);
+    const {job}=check(id,time);
+    job.completed_at=new Date(time+150000).toISOString();
+    if(id===2)adjust(job);
+    return {jobs:[job]};
+  };
+  const verified=trialEvidence(sha,start,read());
+  assert.deepEqual(verified.map(r=>r.id),[1,2]);
+  assert.equal(trialEvidence(sha,first+1800001,read()).length,1);
+  for(const change of [{event:'workflow_dispatch'},{headSha:'a'.repeat(40)},{createdAt:new Date(first+590000).toISOString()},
+    {createdAt:new Date(start-50000).toISOString()}]){
+    assert.equal(trialEvidence(sha,end,read([{...rows[0],...change},rows[1]])).length,1);
+  }
+  for(const change of [j=>j.status='in_progress',j=>j.conclusion='failure',j=>j.steps.pop(),
+    j=>j.steps[0].conclusion='skipped',j=>j.steps[1].conclusion='cancelled',j=>delete j.completed_at]){
+    assert.equal(trialEvidence(sha,end,read(rows,change)).length,1);
+  }
+  assert.match(trialReport([],start),/did not start/);
+  assert.match(trialReport(verified,start-1),/2\/2/);
+  assert.throws(()=>trialEvidence(sha,end,read([rows[0],rows[0]])),/Invalid/);
+  assert.throws(()=>trialEvidence(sha,end,read(Array(100))),/truncated/);
+  assert.equal(coverage([],start).covered,0);
 });
