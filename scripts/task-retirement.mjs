@@ -4,7 +4,7 @@ import {execFileSync} from 'node:child_process';
 import {appendFileSync} from 'node:fs';
 import {pathToFileURL} from 'node:url';
 import {setTimeout as wait} from 'node:timers/promises';
-import {coverage,loadAttempts,report} from './task-monitor-coverage.mjs';
+import {coverage,loadAttempts,report,trialEvidence,trialReport,start} from './task-monitor-coverage.mjs';
 
 const repo='slinke-hub/HR.sys';
 const original='40538fc9b6b25c51d8729f2aa3d71d703ed310e6';
@@ -13,12 +13,12 @@ export const number=155;
 const originalRelease='c3fffc81a4aa5765e02871f9';
 const before='4a99c9411b760c386e33fadd', after='7adc87893e1635151a3a8bbb';
 const branch='codex/v2-jan3-candidate';
-const earliest=Date.parse('2027-01-05T11:45:00Z');
-const cutoff=Date.parse('2027-01-05T20:30:00Z'); // leave 30 minutes for recovery before midnight in Riyadh
-const previous='a26eeaa1bb70013d848c39abf1bf5638f9dd2819';
-const reports='a4d24466e004881ba0cc78e946b711451bc54b70';
+const earliest=Date.parse('2027-01-07T00:30:00Z');
+const cutoff=Date.parse('2027-01-07T20:30:00Z'); // leave 30 minutes for recovery before midnight in Riyadh
+const previous='c1fdb963373ad0a89143ffa69a7e87c7c6a5f5a6';
+const repair='c1df94f529d0dcc941129e5403d96bef64b15cea';
 const guardFiles=['.github/workflows/task-retirement.yml','scripts/task-retirement.mjs','tests/task-retirement.test.mjs'];
-const files=[...guardFiles,'.github/workflows/task-v2-monitor.yml','scripts/task-monitor-coverage.mjs','tests/task-monitor-coverage.test.mjs'];
+const files=[...guardFiles,'package.json','package-lock.json','.github/workflows/task-v2-monitor.yml','scripts/task-monitor-coverage.mjs','tests/task-monitor-coverage.test.mjs'];
 function requireThat(ok,message){ if(!ok) throw new Error(message); }
 const summary=text=>appendFileSync(process.env.GITHUB_STEP_SUMMARY,text+'\n\n');
 
@@ -60,20 +60,19 @@ function api(path,method='GET',body){
     input:JSON.stringify(body),encoding:'utf8',stdio:['pipe','pipe','pipe'],timeout:30000}));
 }
 const current=()=>api('commits/main');
-// One transition only. Main must be the direct merge of the monitored revision
-// with the pinned reports commit plus one guard-only commit, with no merge edits.
+// Pin the monitor repair followed by its audited toolchain fix on the PDF release.
 export function stableBase(base,update,compare){
   return base.parents?.length===2 && base.parents[0].sha===previous &&
-    base.parents[1].sha===update.sha && update.parents?.length===1 && update.parents[0].sha===reports &&
+    base.parents[1].sha===update.sha && update.parents?.length===1 && update.parents[0].sha===repair &&
     !!update.commit?.tree?.sha && base.commit?.tree?.sha===update.commit.tree.sha &&
-    compare.merge_base_commit?.sha===reports && compare.files?.length===guardFiles.length &&
-    guardFiles.every(name=>compare.files.some(f=>f.filename===name && f.status==='modified'));
+    compare.merge_base_commit?.sha===previous && compare.files?.length===files.length &&
+    files.every(name=>compare.files.some(f=>f.filename===name && f.status==='modified'));
 }
 
 export function completeHistory(attempts,base){
   return base!==previous && attempts.length>=28 &&
     attempts.some(a=>a.headSha===base && a.event==='schedule' && a.attempt===1) &&
-    attempts.every(a=>[previous,base].includes(a.headSha) && a.job?.conclusion==='success' &&
+    attempts.every(a=>a.headSha===base && a.job?.conclusion==='success' &&
       a.job.status==='completed');
 }
 function inspect(base){
@@ -176,7 +175,7 @@ async function run(mode){
   const env=process.env, scheduled=env.GITHUB_EVENT_NAME==='schedule';
   requireThat(['release','review'].includes(mode),'Unknown mode');
   requireThat(env.GITHUB_REPOSITORY===repo,'Unexpected repository');
-  if(scheduled && mode==='review' && new Date().toISOString().slice(0,10)!=='2027-01-05'){
+  if(scheduled && mode==='review' && new Date().toISOString().slice(0,10)!=='2027-01-07'){
     summary('Expired schedule. No release.');
     return;
   }
@@ -187,23 +186,28 @@ async function run(mode){
     summary('The approved candidate is already deployed and verified. No further action.');
     return;
   }
-  const attempts=loadAttempts();
-  const result=coverage(attempts,Date.now());
-  summary(report(result));
-  const eligible=authorized(result,env,Date.now()) && completeHistory(attempts,base.sha);
+  const preparing=base.sha===previous && !scheduled && mode==='review' && env.GITHUB_EVENT_NAME==='push';
+  const passes=preparing?[]:trialEvidence(base.sha,Date.now());
+  summary(trialReport(passes,Date.now()));
+  let eligible=false, result;
+  if(passes.length===2 && Date.now()>=start){
+    const attempts=loadAttempts();
+    result=coverage(attempts,Date.now());
+    summary(report(result));
+    eligible=authorized(result,env,Date.now()) && completeHistory(attempts,base.sha);
+  }
   if(!eligible){
-    summary('**HOLD — keep V1 available.** Retirement requires all 28 scheduled intervals, the verified reports transition, no failed or unverified probes and an authorized January 5 run. Manual runs cannot release.');
+    summary('**HOLD — keep V1 available.** Retirement requires all 28 scheduled intervals, two verified scheduled trial checks, no failed or unverified probes and an authorized January 7 run. Manual runs cannot release.');
     if(mode==='release')throw Error('Release conditions not met. No merge authorized.');
   }
-  const preparing=base.sha===previous && !scheduled && mode==='review';
   if(!preparing){
     requireThat(base.parents?.length===2 && base.parents[0].sha===previous,'Unexpected main history');
     const update=api('commits/'+base.parents[1].sha);
-    requireThat(stableBase(base,update,api('compare/'+reports+'...'+base.sha)),
-      'Main changed beyond the reviewed reports release');
+    requireThat(stableBase(base,update,api('compare/'+previous+'...'+base.sha)),
+      'Main changed beyond the reviewed monitor repair');
   }
   requireThat(!scheduled || base.sha===env.GITHUB_SHA,'Workflow no longer matches main');
-  requireThat(await live(preparing?originalRelease:before),'Could not verify the previous web release and V1 fallback');
+  requireThat(await live(before),'Could not verify the previous web release and V1 fallback');
   inspect(base.sha);
   summary('Verified the public baseline and pinned PR #155. Base `'+base.sha+'`. Candidate `'+head+'`.');
   if(mode==='review'){

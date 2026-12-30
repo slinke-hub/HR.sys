@@ -3,42 +3,34 @@ name: Task Manager V2 monitor
 on:
   workflow_dispatch:
   schedule:
-    # UTC. Each six-hour interval gets four opportunities for a real observation.
-    - cron: '19 11,17,23 29 12 *'
-    - cron: '43 12,18 29 12 *'
-    - cron: '17 14,20 29 12 *'
-    - cron: '41 15,21 29 12 *'
-    - cron: '19 5,11,17,23 30-31 12 *'
-    - cron: '43 0,6,12,18 30-31 12 *'
-    - cron: '17 2,8,14,20 30-31 12 *'
-    - cron: '41 3,9,15,21 30-31 12 *'
-    - cron: '19 5,11,17,23 1-4 1 *'
-    - cron: '43 0,6,12,18 1-4 1 *'
-    - cron: '17 2,8,14,20 1-4 1 *'
-    - cron: '41 3,9,15,21 1-4 1 *'
-    - cron: '19 5 5 1 *'
-    - cron: '43 0,6 5 1 *'
-    - cron: '17 2,8 5 1 *'
-    - cron: '41 3,9 5 1 *'
-    # Closing reports have no probe and start after the cutoff.
-    - cron: '27 11 5 1 *'
-    - cron: '13 15 5 1 *'
+    # UTC. The same half-hour cadence is tested on Dec 30 and observed for seven days.
+    - cron: '11,41 * 30-31 12 *'
+    - cron: '11,41 * 1-6 1 *'
 
 permissions:
   contents: read
 
 jobs:
   monitor:
-    if: github.repository == 'slinke-hub/HR.sys' && github.event.repository.visibility == 'public' && github.event.schedule != '27 11 5 1 *' && github.event.schedule != '13 15 5 1 *'
+    if: github.repository == 'slinke-hub/HR.sys' && github.event.repository.visibility == 'public'
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      report: ${{ steps.window.outputs.report }}
+    timeout-minutes: 12
     steps:
       - name: Enforce the 2026–2027 monitoring window
         id: window
         run: |
           now=$(date -u +%s)
-          if (( now >= $(date -u -d '2026-12-29 11:15:00' +%s) && now < $(date -u -d '2027-01-05 11:15:00' +%s) )); then
+          if (( now >= $(date -u -d '2026-12-30 06:30:00' +%s) && now < $(date -u -d '2027-01-07 00:00:00' +%s) )); then
             echo 'active=true' >> "$GITHUB_OUTPUT"
+            # Report every trial result, then during the second hour of each six-hour slot.
+            if (( now < $(date -u -d '2026-12-31 00:00:00' +%s) || now / 3600 % 6 == 1 )); then
+              echo 'report=true' >> "$GITHUB_OUTPUT"
+            fi
           else
             echo 'Outside the monitoring period. No checks performed.' >> "$GITHUB_STEP_SUMMARY"
           fi
@@ -51,6 +43,12 @@ jobs:
         with:
           node-version: 24
           package-manager-cache: false
+      - name: Verify scheduled trial before opening the seven-day window
+        if: steps.window.outputs.active == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TRIGGER: ${{ github.event.schedule || github.event_name }}
+        run: node scripts/task-monitor-coverage.mjs gate
       - name: Verify public release and task assets
         if: steps.window.outputs.active == 'true'
         id: live
@@ -75,26 +73,30 @@ jobs:
           echo 'Public release check — ${{ steps.live.outcome }}' >> "$GITHUB_STEP_SUMMARY"
           echo 'Synthetic web tests — ${{ steps.synthetic.outcome }}' >> "$GITHUB_STEP_SUMMARY"
           echo 'No live sign-in, employee workflow or device telemetry.' >> "$GITHUB_STEP_SUMMARY"
+          if [[ "${{ steps.live.outcome }}" != success || "${{ steps.synthetic.outcome }}" != success ]]; then
+            echo '::error::No credit for this run. Check the trial gate and both probes.'
+            exit 1
+          fi
 
   review:
     needs: monitor
-    # A skipped monitor on a report-only trigger must not skip the report.
+    # The retirement workflow produces the closing report after the cutoff.
     if: >-
       always() && !cancelled() && github.repository == 'slinke-hub/HR.sys' &&
       github.event.repository.visibility == 'public' && github.ref == 'refs/heads/main' &&
-      (github.event_name == 'workflow_dispatch' || startsWith(github.event.schedule, '41 ') ||
-       github.event.schedule == '27 11 5 1 *' || github.event.schedule == '13 15 5 1 *')
+      (github.event_name == 'workflow_dispatch' ||
+       startsWith(github.event.schedule, '11,41 ') && needs.monitor.outputs.report == 'true')
     runs-on: ubuntu-latest
     permissions:
       actions: read
       contents: read
-    timeout-minutes: 5
+    timeout-minutes: 15
     steps:
       - name: Limit reports to this observation period and its closing review
         id: period
         run: |
           now=$(date -u +%s)
-          if (( now >= $(date -u -d '2026-12-29 11:15:00' +%s) && now < $(date -u -d '2027-01-06 00:00:00' +%s) )); then
+          if (( now >= $(date -u -d '2026-12-30 06:30:00' +%s) && now < $(date -u -d '2027-01-08 00:00:00' +%s) )); then
             echo 'active=true' >> "$GITHUB_OUTPUT"
           fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

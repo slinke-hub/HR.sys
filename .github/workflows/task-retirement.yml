@@ -1,13 +1,13 @@
-name: January 5 Task Manager review
+name: January 7 Task Manager review
 on:
   schedule:
-    # UTC. No release before the full 168 hours or outside January 5, 2027.
-    - cron: '45 11 5 1 *'
-    - cron: '35 14 5 1 *'
-    - cron: '31 18 5 1 *'
+    # UTC. No release before the full 168 hours or outside January 7, 2027.
+    - cron: '49 0 7 1 *'
+    - cron: '37 7 7 1 *'
+    - cron: '23 14 7 1 *'
   workflow_dispatch:
   push:
-    branches: [codex/admin-report-pdf]
+    branches: [codex/verify-monitor-restart]
 
 concurrency:
   group: task-v2-january-2027
@@ -20,7 +20,7 @@ jobs:
   review:
     if: github.repository == 'slinke-hub/HR.sys' && github.event.repository.visibility == 'public'
     runs-on: ubuntu-latest
-    timeout-minutes: 12
+    timeout-minutes: 18
     permissions:
       contents: read
       actions: read
