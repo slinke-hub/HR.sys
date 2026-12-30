@@ -16,8 +16,9 @@ const branch='codex/v2-jan3-candidate';
 const earliest=Date.parse('2027-01-07T00:30:00Z');
 const cutoff=Date.parse('2027-01-07T20:30:00Z'); // leave 30 minutes for recovery before midnight in Riyadh
 const previous='c1fdb963373ad0a89143ffa69a7e87c7c6a5f5a6';
+const repair='c1df94f529d0dcc941129e5403d96bef64b15cea';
 const guardFiles=['.github/workflows/task-retirement.yml','scripts/task-retirement.mjs','tests/task-retirement.test.mjs'];
-const files=[...guardFiles,'.github/workflows/task-v2-monitor.yml','scripts/task-monitor-coverage.mjs','tests/task-monitor-coverage.test.mjs'];
+const files=[...guardFiles,'package.json','package-lock.json','.github/workflows/task-v2-monitor.yml','scripts/task-monitor-coverage.mjs','tests/task-monitor-coverage.test.mjs'];
 function requireThat(ok,message){ if(!ok) throw new Error(message); }
 const summary=text=>appendFileSync(process.env.GITHUB_STEP_SUMMARY,text+'\n\n');
 
@@ -59,10 +60,10 @@ function api(path,method='GET',body){
     input:JSON.stringify(body),encoding:'utf8',stdio:['pipe','pipe','pipe'],timeout:30000}));
 }
 const current=()=>api('commits/main');
-// Pin one monitoring-only merge on top of the verified PDF release.
+// Pin the monitor repair followed by its audited toolchain fix on the PDF release.
 export function stableBase(base,update,compare){
   return base.parents?.length===2 && base.parents[0].sha===previous &&
-    base.parents[1].sha===update.sha && update.parents?.length===1 && update.parents[0].sha===previous &&
+    base.parents[1].sha===update.sha && update.parents?.length===1 && update.parents[0].sha===repair &&
     !!update.commit?.tree?.sha && base.commit?.tree?.sha===update.commit.tree.sha &&
     compare.merge_base_commit?.sha===previous && compare.files?.length===files.length &&
     files.every(name=>compare.files.some(f=>f.filename===name && f.status==='modified'));

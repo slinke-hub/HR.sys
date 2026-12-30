@@ -46,13 +46,14 @@ test('a duplicate cannot mask a failed, missing, cancelled or pending test',()=>
 });
 const base={sha:'a'.repeat(40)},merge='b'.repeat(40);
 const previous='40538fc9b6b25c51d8729f2aa3d71d703ed310e6';
-const paths=['.github/workflows/task-v2-monitor.yml','scripts/task-monitor-coverage.mjs','tests/task-monitor-coverage.test.mjs','.github/workflows/task-retirement.yml','scripts/task-retirement.mjs','tests/task-retirement.test.mjs'];
+const paths=['package.json','package-lock.json','.github/workflows/task-v2-monitor.yml','scripts/task-monitor-coverage.mjs','tests/task-monitor-coverage.test.mjs','.github/workflows/task-retirement.yml','scripts/task-retirement.mjs','tests/task-retirement.test.mjs'];
 test('new app files or changed monitor logic stop the cutover',()=>{
   const baseline='c1fdb963373ad0a89143ffa69a7e87c7c6a5f5a6';
   const diff={merge_base_commit:{sha:baseline},files:paths.map(filename=>({filename,status:'modified'}))};
   const current={sha:merge,parents:[{sha:baseline},base],commit:{tree:{sha:merge}}};
-  const update={...base,parents:[{sha:baseline}],commit:current.commit};
+  const update={...base,parents:[{sha:'c1df94f529d0dcc941129e5403d96bef64b15cea'}],commit:current.commit};
   assert.ok(stableBase(current,update,diff));
+  assert.equal(stableBase(current,{...update,parents:[{sha:baseline}]},diff),false);
   for (const path of ['js/app.js','js/performance.js','.github/workflows/task-v2-monitor.yml','scripts/task-monitor-coverage.mjs']) {
     assert.equal(stableBase(current,update,{...diff,files:[...diff.files,{filename:path,status:'modified'}]}),false);
   }
