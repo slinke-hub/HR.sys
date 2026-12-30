@@ -32,6 +32,16 @@ set search_path=pg_catalog,pg_temp as $$
  where lid=m.list_id and m.member_id=a and a=auth.uid()
  and (a=l.owner_id or a=any(l.shared_with)) and tm2_web.access(a,'tasks')
 $$;
+-- The original ownership trigger calls this helper on list inserts.
+do $add$
+declare src text:=pg_get_functiondef('public.can_add_task_to_list(uuid,uuid)'::regprocedure);
+begin
+ if (select md5(prosrc) from pg_proc where oid='public.can_add_task_to_list(uuid,uuid)'::regprocedure)<>'603f51da7ec5b72fd3222c580a0c3024'
+ then raise exception 'Unexpected list creation policy'; end if;
+ execute replace(src,'SELECT public.can_assign_tasks_company_wide(p_user_id)',
+ 'SELECT coalesce(tm2_web.list_level(p_list_id,p_user_id)=''editor'' and tm2_web.access(p_user_id,''task_create''),false) OR public.can_assign_tasks_company_wide(p_user_id)');
+end $add$;
+
 create function tm2_web.list_scope(a uuid) returns jsonb language sql stable
 set search_path=pg_catalog,pg_temp as $$
  with lists as materialized (
@@ -80,7 +90,7 @@ begin
  end if;
  if exists(select from jsonb_each_text(members) r where r.value is null or r.value not in ('viewer','contributor','editor')
    or r.key::uuid=a or (not exists(select from tm2_web.eligible() p where p.id=r.key::uuid and tm2_web.access(p.id,'tasks'))
-   and not (coalesce(r.key::uuid=any(l.shared_with),false) and r.value=coalesce(tm2_web.list_level(lid,r.key::uuid),'viewer'))))
+   and not (coalesce(r.key::uuid=any(l.shared_with),false) and r.value=coalesce((select level from tm2_web.list_member where list_id=lid and member_id=r.key::uuid),'viewer'))))
  then raise insufficient_privilege; end if;
  viewers=array(select k::uuid from jsonb_object_keys(members) k);
  if lid is null then

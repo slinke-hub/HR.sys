@@ -584,3 +584,15 @@ dialog #change button.solo{min-width:44px}
  .quick i,.report-track,.meter{border:1px solid ButtonText}
  .quick i:before,.report-track i,.meter i{background:ButtonText}
 }
+.list-row,.members label,.role-key{display:flex;align-items:center;gap:.7rem;min-width:0}
+.list-row,.members label{padding:.55rem 0;border-bottom:1px solid var(--line);min-height:44px}
+.list-row button:first-child{flex:1;min-width:0;text-align:start;justify-content:flex-start;overflow-wrap:anywhere;white-space:normal}
+.list-row small,.role-key{color:var(--sub)}
+.role-key{align-items:stretch;flex-direction:column;padding:.9rem;background:var(--bg);border-radius:.6rem;border-inline-start:3px solid var(--aqua);margin-block:.8rem;font-size:.93rem}
+.members{overflow:auto;max-height:min(40dvh,23rem);overscroll-behavior:contain;margin-block:.25rem 1rem}
+.members label[hidden]{display:none}
+.members label bdi{flex:1;min-width:0;overflow-wrap:anywhere}
+.members label select{max-width:50%;width:auto;margin:0}
+.members input[type=checkbox]{flex:none;width:1.15rem;height:1.15rem;accent-color:var(--aqua)}
+.watch-box summary{color:var(--aqua)}
+[data-watch-count]{font-variant-numeric:tabular-nums;background:var(--panel);padding:.1rem .55rem;border-radius:1rem}

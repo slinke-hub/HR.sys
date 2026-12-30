@@ -23,7 +23,7 @@ begin
    on conflict(user_id) do update set allowed_pages='["tasks"]'::jsonb;
    insert into auth.sessions(id,user_id,created_at,updated_at,not_after) values(session_ids[i],actors[i],now(),now(),now()+interval '5 minutes');
    claims[i]=jsonb_build_object('sub',actors[i],'role','authenticated','session_id',session_ids[i],'aal','aal1');
-   if i<=4 then insert into tm2_web.member values(actors[i],now()+interval '4 minutes'); end if;
+   if i<4 then insert into tm2_web.member values(actors[i],now()+interval '4 minutes'); end if;
  end loop;
  perform set_config('request.jwt.claims',claims[1]::text,true);
  set local role authenticated;
@@ -35,6 +35,9 @@ begin
  perform set_config('request.jwt.claims',claims[4]::text,true);
  begin perform public.tm2_web('{"op":"read"}'); raise exception 'roster';
  exception when insufficient_privilege then null; end;
+ reset role;
+ insert into tm2_web.member values(actors[4],now()+interval '4 minutes');
+ set local role authenticated;
  perform set_config('request.jwt.claims',(claims[1]||jsonb_build_object('session_id',session_ids[2]))::text,true);
  begin perform public.tm2_web('{"op":"read"}'); raise exception 'wrong session';
  exception when insufficient_privilege then null; end;
@@ -60,6 +63,7 @@ begin
  begin perform public.tm2_web(obj||'{"op":"list-save","name":"No","members":{}}'||jsonb_build_object('id',lid)); raise exception 'foreign owner'; exception when insufficient_privilege then null; end;
  perform set_config('request.jwt.claims',claims[3]::text,true);
  if public.tm2_web('{"op":"read"}')->'tasks'->0->>'id' is distinct from taskid::text then raise exception 'contributor read'; end if;
+ begin perform public.tm2_web(req||jsonb_build_object('key',gen_random_uuid())); raise exception 'contributor create'; exception when insufficient_privilege then null; end;
  begin perform public.tm2_web(obj); raise exception 'contributor edit'; exception when insufficient_privilege then null; end;
  perform public.tm2_web(obj||'{"op":"list-comment","text":"Synthetic reply"}');
  perform set_config('request.jwt.claims',claims[4]::text,true);
