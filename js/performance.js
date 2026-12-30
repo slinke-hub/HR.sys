@@ -6,7 +6,7 @@ const performanceCenter = (() => {
     const pages = {goals:'performance',reviews:'appraisals_beta',learning:'lms_beta'};
     const labels = () => ({
         goals:L('Goals & KPIs','الأهداف والمؤشرات'),reviews:L('Appraisals','تقييمات الأداء'),
-        learning:L('Training','التدريب'),report:L('Performance report','تقرير الأداء')
+        learning:L('Training','التدريب'),report:L('Performance report','تقرير الأداء'),full:L('Full report','التقرير الشامل')
     });
     const statusText = () => ({
         ACTIVE:L('Active','نشط'),OVERDUE:L('Overdue','متأخر'),COMPLETED:L('Completed','مكتمل'),
@@ -59,7 +59,7 @@ const performanceCenter = (() => {
     }
     async function read(s) {
         const ids=[...s.people.keys()];
-        const sections=s.tabs.filter(k=>k!=='report');
+        const sections=s.tabs.filter(k=>k!=='report' && k!=='full');
         if (sections.includes('goals')) sections.push('tasks');
         const results=await Promise.all(sections.map(k=>db.fetchPerformanceRows(k,ids).catch(()=>null)));
         if (!active(s)) return;
@@ -91,6 +91,7 @@ const performanceCenter = (() => {
         for (const p of (roster||[]).slice().sort((a,b)=>name(a).localeCompare(name(b)))) {
             if (p.id && p.is_active!==false && (level==='company'||p.manager_id===s.user)) s.people.set(p.id,p);
         }
+        if (s.tabs.includes('report') && !s.rosterError && adminRights(s)) s.tabs.push('full');
         await read(s);
         if (!active(s)) return '';
         return `<section id="performanceCenter">${workspace(s)}</section>`;
@@ -112,7 +113,7 @@ const performanceCenter = (() => {
                 <progress max="${total||1}" value="${count}"></progress><small>${detail}</small></button>`);
         }
         for (const key of s.tabs) {
-            if (s.missing.includes(key) || key==='report') continue;
+            if (s.missing.includes(key) || key==='report' || key==='full') continue;
             const rows=subset(s,key);
             const n=value=>rows.filter(r=>status(r)===value).length;
             if (key==='reviews') {
@@ -136,9 +137,9 @@ const performanceCenter = (() => {
             ${button('refresh()',L('Refresh','تحديث'))}</div></div>
             ${warnings.length?notice(L('Unavailable','غير متاح')+' · '+warnings.join(' / ')):''}
             ${s.legacy?notice(L('Existing goals are read-only until KPI tracking is enabled.','الأهداف الحالية للقراءة فقط حتى تفعيل تتبع المؤشرات.')):''}
-            ${stats(s)}
+            ${s.tab==='full'?'':stats(s)}
             <div class="pf-panel"><nav>${s.tabs.map(k=>`<button aria-pressed="${s.tab===k}" onclick="performanceCenter.tab('${k}')">${labels()[k]}</button>`).join('')}</nav>
-            ${s.tab==='report'?report(s):list(s)}</div>`;
+            ${s.tab==='full'?fullPanel(s):s.tab==='report'?report(s):list(s)}</div>`;
     }
     function list(s) {
         const k=s.tab;
@@ -237,8 +238,11 @@ const performanceCenter = (() => {
         due_date:L('Due date','تاريخ الاستحقاق'),
         completed_at:L('Completion date','تاريخ الإنجاز')
     });
-    function adminAccess(s,profile=currentUserProfile) {
-        return active(s) && s.tab==='report' && s.scope==='company' && profile?.id===s.user &&
+    function adminAccess(s,profile) {
+        return (s?.tab==='report'||s?.tab==='full') && adminRights(s,profile);
+    }
+    function adminRights(s,profile=currentUserProfile) {
+        return active(s) && s.scope==='company' && profile?.id===s.user &&
             profile.is_active===true && isAdminRole(profile.role) && !isMq20Profile(profile) &&
             canCurrentUserUseFeature('reports') && hasExplicitPageGrant('time') && window.taskReports?.allowed();
     }
@@ -263,29 +267,78 @@ const performanceCenter = (() => {
             <div role="status" aria-live="polite"></div>
         </form>`;
     }
+    function fullPanel(s) {
+        if (!adminAccess(s) || s.rosterError) return notice(L('Report unavailable','التقرير غير متاح'));
+        const opts=s.full??={from:s.today.slice(0,8)+'01',to:s.today,field:'created_at'};
+        return `<form id="pfPdf" class="pf-full" oninput="performanceCenter.pdfOptions()" onchange="performanceCenter.pdfOptions()" onsubmit="event.preventDefault();performanceCenter.pdf()">
+            <h3>${L('Full employee report','تقرير الموظفين الشامل')}</h3>
+            <small>${L('Attendance and tasks for the employee selection above. Both dates included, Riyadh time.','الحضور والمهام حسب اختيار الموظف أعلاه. يشمل التقرير تاريخي البداية والنهاية بتوقيت الرياض.')}</small>
+            <div class="pf-pdf-fields">
+                ${field(L('From','من'),`<input type="date" dir="ltr" name="from" required min="0001-01-01" max="9999-12-30" value="${safe(opts.from)}">`)}
+                ${field(L('To','إلى'),`<input type="date" dir="ltr" name="to" required min="0001-01-01" max="9999-12-30" value="${safe(opts.to)}">`)}
+                ${field(L('Tasks by','المهام حسب'),`<select name="field">${Object.entries(taskDates()).map(([k,v])=>`<option value="${k}" ${k===opts.field?'selected':''}>${v}</option>`).join('')}</select>`)}
+                <button class="pf-btn pf-primary" type="submit">${L('Review report','عرض التقرير')}</button>
+                <button type="button" class="pf-btn" id="pfSaveFull" onclick="performanceCenter.pdf(true)" disabled>${L('Download PDF','تنزيل PDF')}</button>
+            </div>
+            <div role="status" aria-live="polite"></div>
+            <div id="pfPreview"></div>
+        </form>`;
+    }
+    function reviewMarkup({tables,scope,from,to}) {
+        const badge=(tone,text)=>`<span class="pf-mark pf-${tone}"><bdi>${safe(text)}</bdi></span>`;
+        return `<div class="pf-period"><strong><bdi>${safe(scope)}</bdi></strong> · <bdi dir="ltr">${safe(from)} – ${safe(to)}</bdi></div>
+        <div class="pf-key">${tables[0].banner.legend.map(([tone,text])=>badge(tone,text)).join('')}</div>
+        ${tables.map(({name,banner,rows})=>{
+            const [heads,...body]=rows;
+            return `<details open>
+                <summary>${safe(name)}</summary>
+                <div class="pf-totals">${banner.metrics.map(([k,v])=>`<div><small>${safe(k)}</small><strong dir="ltr">${safe(v)}</strong></div>`).join('')}</div>
+                ${banner.notes.map(n=>`<small>${safe(n)}</small>`).join('')}
+                <div class="pf-scroll" tabindex="0" role="region" aria-label="${safe(name)}">
+                <table><thead><tr>${heads.map(h=>`<th scope="col">${safe(h.text)}</th>`).join('')}</tr></thead>
+                <tbody>${body.map(row=>`<tr>${row.map((c,i)=>`<td data-label="${safe(heads[i].text)}">${c.icon?badge(c.tone,c.text):`<bdi dir="${c.ltr?'ltr':'auto'}">${safe(c.text)}</bdi>`}</td>`).join('')}</tr>`).join('')}</tbody></table>
+                </div></details>`;
+        }).join('')}`;
+    }
+    function clearReview(s,form) {
+        s.reviewHTML=null;
+        form.querySelector('#pfPreview').replaceChildren();
+        form.querySelector('#pfSaveFull').disabled=true;
+        form.querySelector('[role=status]').textContent='';
+    }
     function pdfOptions() {
         const s=state,form=$('pfPdf');
         if (!s || !form || !adminAccess(s) || s.busy) return;
         const {kind,from,to,field}=form.elements;
+        if (s.tab==='full') {
+            const next={from:from.value,to:to.value,field:field.value};
+            if (Object.keys(next).some(k=>s.full[k]!==next[k])) clearReview(s,form);
+            s.full=next;
+            return;
+        }
         field.disabled=kind.value==='attendance';
         s.pdf={kind:kind.value,from:from.value,to:to.value,field:field.value};
         form.querySelector('[role=status]').textContent='';
     }
-    async function pdf() {
+    async function pdf(download=false) {
         const s=state,form=$('pfPdf');
         if (!s || !form || s.busy || !adminAccess(s) || !form.reportValidity()) return;
         pdfOptions();
-        const filter={...s.pdf,person:s.person};
+        const full=s.tab==='full';
+        if (full && download && !s.reviewHTML) return;
+        if (full && !download) clearReview(s,form);
+        const filter={...(full?{...s.full,kind:'full'}:s.pdf),person:s.person};
         const {kind,from,to,person,field}=filter;
         const notice=form.querySelector('[role=status]');
-        if (!Object.hasOwn(pdfKinds(),kind) || !Object.hasOwn(taskDates(),field) ||
+        if ((!full && !Object.hasOwn(pdfKinds(),kind)) || !Object.hasOwn(taskDates(),field) ||
             ![from,to].every(d=>/^\d{4}-\d{2}-\d{2}$/.test(d)) || from>to || to>'9999-12-30') {
             notice.textContent=L('Choose valid dates. The end date cannot precede the start date.','اختر تاريخين صحيحين بحيث لا تسبق النهاية البداية.');
             return;
         }
         const lang=currentLang,client=window.supabaseClient;
         const valid=()=>adminAccess(s) && currentLang===lang && form===$('pfPdf') &&
-            client===window.supabaseClient && person===s.person && form.isConnected;
+            client===window.supabaseClient && person===s.person && form.isConnected &&
+            form.elements.from.value===from && form.elements.to.value===to && form.elements.field.value===field;
         async function verify() {
             const session=await db.getCurrentUserProfile();
             if (!valid() || !acceptsSessionProfile(session,s.user) || !adminAccess(s,session.profile)) throw Error('Access changed');
@@ -309,6 +362,16 @@ const performanceCenter = (() => {
             const file=await TaskReportFiles.adminPdf({
                 client,filter,people,active:valid,ar:lang==='ar',t:L,today:getRiyadhDateISO(),
                 scope:person?people.get(person):scopeLabel(s),basis:taskDates()[field],
+                review:async model=>{
+                    await verify();
+                    const html=reviewMarkup(model);
+                    if (download && s.reviewHTML===html) return true;
+                    s.reviewHTML=html;
+                    form.querySelector('#pfPreview').innerHTML=html;
+                    form.querySelector('#pfSaveFull').disabled=false;
+                    notice.textContent=download?L('Records changed. Review the updated report before downloading.','تغيّرت البيانات. راجع التقرير المحدّث قبل التنزيل.'):L('Ready to review.','التقرير جاهز للمراجعة.');
+                    return false;
+                },
                 attendance:attendanceLog,readTasks:()=>window.taskReports.adminRows(filter,valid)
             });
             if (!valid() || !file) return;
@@ -322,6 +385,7 @@ const performanceCenter = (() => {
             try { link.click(); } finally { link.remove(); setTimeout(()=>URL.revokeObjectURL(url),60000); }
             notice.textContent=L('PDF prepared.','تم إعداد ملف PDF.');
         } catch {
+            if (full) clearReview(s,form);
             if (form.isConnected) notice.textContent=L('Could not prepare a complete PDF. Check access and refresh to retry.',
                 'تعذّر إعداد تقرير PDF كامل. تحقق من صلاحياتك وحدّث الصفحة للمحاولة مجددًا.');
         } finally {
@@ -378,7 +442,7 @@ const performanceCenter = (() => {
     function tab(key) {
         const s=state;
         if (!active(s)||s.busy||!s.tabs.includes(key)) return;
-        Object.assign(s,{tab:key,search:'',status:'',page:0});
+        Object.assign(s,{tab:key,reviewHTML:null,search:'',status:'',page:0});
         display(s);
     }
     function person(id) {
@@ -444,7 +508,7 @@ const performanceCenter = (() => {
 
     function open(action,index) {
         const s=state;
-        if (!active(s) || s.busy || s.tab==='report'||s.missing.includes(s.tab)||$('pfDialog')) return;
+        if (!active(s) || s.busy || s.tab==='report'||s.tab==='full'||s.missing.includes(s.tab)||$('pfDialog')) return;
         const k=s.tab, r=action==='item'?s[k][index]:null;
         if (action==='item' && (!r || !visible(s,k,r))) return;
         if (!r && (k==='goals'?s.legacy:![...s.people.keys()].some(id=>canManage(s,id)))) return;
