@@ -159,7 +159,7 @@ const taskWorkspaceHost = (() => {
         }));
         return {
             locked:visible.filter(t=>t.can_open_task===false).map(t=>({
-                id:t.id,title:t.displayTitle,priority:t.priority,status:t.status,due_date:t.due_date,
+                id:t.id,task_list_id:t.task_list_id,title:t.displayTitle,priority:t.priority,status:t.status,due_date:t.due_date,
                 project_id:t.project_id,created_by:t.created_by,...taskCardPeople(t)
             })),
             scoped:!!document.getElementById('standardTaskForm'),

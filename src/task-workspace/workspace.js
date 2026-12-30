@@ -130,9 +130,9 @@ const predicates={
 };
 const matches=(t,k,criteria=filters)=>Object.hasOwn(predicates,k)&&predicates[k](t,criteria[k]);
 function visible(criteria=filters,metric=bucket){
- const ids=listId?new Set(bridge.tools().lists.find(l=>l.id===listId)?.ids):null;
+ const ids=listId&&!S.lists?new Set(listById(listId)?.ids):null;
  // Restricted cards are display-only. No private metadata contributes to analytics.
- return (view==='reports'||reportReturn?S.tasks:[...S.tasks,...locked]).filter(t=>(!scopeKey||matches(t,scopeKey))&&(!metric||matches(t,metric))&&(!ids||ids.has(t.id))&&(!project||t.project_id===project)&&(!q||[t.title,t.description,t.category,L(t.category),t.id,...t.people.map(name)].join(' ').toLowerCase().includes(q.toLowerCase()))&&Object.keys(criteria).every(k=>!criteria[k]||matches(t,k,criteria)))}
+ return (view==='reports'||reportReturn?S.tasks:[...S.tasks,...locked]).filter(t=>(!scopeKey||matches(t,scopeKey))&&(!metric||matches(t,metric))&&(!listId||(ids?ids.has(t.id):t.task_list_id===listId))&&(!project||t.project_id===project)&&(!q||[t.title,t.description,t.category,L(t.category),t.id,...t.people.map(name)].join(' ').toLowerCase().includes(q.toLowerCase()))&&Object.keys(criteria).every(k=>!criteria[k]||matches(t,k,criteria)))}
 function message(s){(modal.open?modal:surface).append(toast);toast.textContent=s;toast.hidden=false;clearTimeout(notice);notice=setTimeout(()=>toast.hidden=true,4000)}
 let webCall;
 async function call(op,data={}){
@@ -187,10 +187,15 @@ async function refresh(background=false){
  const seen=new Set(data.tasks.map(t=>t.id));
  for(const t of data.tasks){
    t.context=bridge?.context(t.id);
+   if(data.lists)t.context={...t.context,watching:t.watching===true,list:data.lists.find(l=>l.id===t.task_list_id)?.name};
    if(t.context?.dependency||work(t))t.operate=false;
  }
  locked=[];
- for(const c of bridge?.tools().locked||[]){
+ for(const c of [...(bridge?.tools().locked||[]),...(data.listCards||[])]){
+   const label=id=>data.people.find(p=>p.id===id)?.name||'—';
+   if(data.lists)c.context={list:data.lists.find(l=>l.id===c.task_list_id)?.name};
+   c.creator??=label(c.created_by);
+   c.assigned??=[...new Set([c.assignee_id,...(c.assignee_ids||[])].filter(Boolean))].map(label).join(', ')||L('unassigned');
    if(!c.id||seen.has(c.id))continue;
    seen.add(c.id);
    locked.push({...c,locked:true,status:c.status||'restricted',people:[],files:[],comments:[],events:[],
@@ -198,6 +203,7 @@ async function refresh(background=false){
  }
  const first=!S;
  S=data;
+ if(listId&&data.lists&&!listById(listId))reset();
  if(first){
    let layout=data.prefs.layout;
    try{layout=localStorage.getItem(layoutKey())||layout}catch{}
@@ -297,7 +303,7 @@ async function mutate(body){
  }
 }
 function boardSelect(nav=false){
- const options=[['',tr('Lists & projects','القوائم والمشاريع')],...(bridge?.tools().lists||[]).map(l=>['list:'+l.id,L('list')+' · '+l.name]),...S.projects.map(p=>[p.id,p.name])];
+ const options=[['',tr('Lists & projects','القوائم والمشاريع')],...lists().map(l=>['list:'+l.id,L('list')+' · '+l.name]),...S.projects.map(p=>[p.id,p.name])];
  return `<label class="select ${nav?'current':''}"><select aria-label="${tr('Lists & projects','القوائم والمشاريع')}" data-change="board">${options.map(([id,label])=>opt(id,label,listId?'list:'+listId:project)).join('')}</select>${icon('chevron-down')}</label>`
 }
 const taskToolsButton=()=>sharedButton('tools',tr('Task tools','أدوات المهام'),'folders','','solo');
@@ -321,7 +327,7 @@ function toolbar(){
  ${btn('filters',tr('Filters','تصفية')+(Object.values(filters).some(Boolean)?' •':''),'filter','filter')}
  ${btn('overview',tr('Overview','نظرة عامة'),'chart-no-axes-column','solo collapse')}
  ${bridge&&view==='board'?btn('insights',tr('Board overview','نظرة عامة على اللوحة'),'chart-no-axes-column','solo insights-toggle','',`aria-controls="boardInsights" aria-expanded="${insightsOpen}"`):''}
- ${listId?btn("listScope",bridge.tools().lists.find(l=>l.id===listId)?.name||L("all"),"x","list-filter"):""}${bridge?taskToolsButton():''}<span class="grow"></span>${view==='board'?btn('column',tr('Add Column','إضافة عمود'),'','outline'):''}
+ ${listId?btn("listScope",listById(listId)?.name||L("all"),"x","list-filter"):""}${bridge?taskToolsButton():''}<span class="grow"></span>${view==='board'?btn('column',tr('Add Column','إضافة عمود'),'','outline'):''}
  ${btn('new',tr('Add Task','إضافة مهمة'),'plus','primary')}${btn('settings',tr('Board Settings','إعدادات اللوحة'),'settings','solo')}</div>`
 }
 function card(t,index){
@@ -456,7 +462,7 @@ function render(){
  if(overviewScroll&&view==='board')$('#boardInsights').scrollTop=overviewScroll;
  if($('#kanban'))$('#kanban').scrollTo(...offset);if($('.scroll'))$('.scroll').scrollTop=scroll;
  for(const c of $$('.column'))if(laneScroll.get(c.dataset.lane))c.scrollTop=laneScroll.get(c.dataset.lane);
- if(!S.create)app.querySelectorAll('[data-do="new"]').forEach(e=>e.remove());
+ if(!S.create||(listId&&S.lists&&!listById(listId)?.add))app.querySelectorAll('[data-do="new"]').forEach(e=>e.remove());
  if(!S.pipeline)app.querySelectorAll('[data-id="board"][data-do="nav"]').forEach(e=>e.remove());
  if(!S.complete)app.querySelectorAll('[data-lane="completed"] [data-do="new"]').forEach(e=>e.remove());
  if(!rows.some(t=>t.manage))app.querySelectorAll('[data-do=assignMany],[data-do=moveMany],[data-change=all]').forEach(e=>e.remove());
@@ -473,7 +479,7 @@ function simpleTools(){
  return `${bridge?'':standaloneHeader()}
  <div class="tools simple-tools"><div class="simple-heading"><h1>${tr('Task Manager','مدير المهام')}</h1>
  ${S.create?btn('new',tr('New task','مهمة جديدة'),'plus','primary'):''}</div>
- <div class="scope-tabs">${['assignedSelf','createdSelf',...(bridge?['watching']:[]),''].map(k=>btn('scope',L(k||'accessible'),'','plain',k,`aria-pressed="${k===scopeKey}"`)).join('')}</div></div>`
+ <div class="scope-tabs">${S.lists?btn('lists',listLabel(),'folders','plain'):''}${['assignedSelf','createdSelf',...(bridge||S.lists?['watching']:[]),''].map(k=>btn('scope',L(k||'accessible'),'','plain',k,`aria-pressed="${k===scopeKey}"`)).join('')}</div></div>`
 }
 function stateTag(t){
  return `<span class="state-tag ${done(t)?'finished':predicates.approval(t)?'amber':t.status==='in_progress'?'running':''}">${esc(stageName(t))}</span>${work(t)?`<small class="hold">${icon(t.context?.dependency?'lock':'pause')} ${L(work(t))}</small>`:''}`
@@ -645,7 +651,7 @@ function filterBar(rows){
    if(scopeKey)entries.push([scopeKey,true]);
    if(bucket)entries.push([bucket,true]);
    if(project)entries.push(['projects',projectName(project)]);
-   if(listId)entries.push(['list',bridge.tools().lists.find(l=>l.id===listId)?.name||'—']);
+   if(listId)entries.push(['list',listById(listId)?.name||'—']);
  }
  if(q)entries.unshift(['search',q]);
  if(view!=='list'||advanced){
@@ -670,6 +676,66 @@ function filtersUI(){
 function eligible(){
  const directory=bridge?.directory();
  return S.people.filter(p=>!directory||directory.has(p.id))
+}
+// Use the same list IDs as V1. Older server responses still use the host bridge.
+const lists=()=>S.lists??bridge?.tools().lists??[];
+const listById=id=>lists().find(l=>l.id===id);
+const listLabel=()=>tr('Task lists','قوائم المهام');
+const newListLabel=()=>tr('New list','قائمة جديدة');
+const watchersLabel=()=>tr('Watchers','المتابعون');
+const listCount=l=>[...S.tasks,...locked].filter(t=>t.task_list_id===l.id).length;
+const shareable=id=>S.sharePeople?.includes(id);
+const levelName=k=>({
+ owner:tr('Owner','المالك'),viewer:tr('Viewer','مشاهد'),contributor:tr('Contributor','مشارك'),
+ editor:tr('Editor','محرر'),none:tr('No list role','دون دور في القائمة')
+})[k];
+function listRows(advancedTools=false){
+ return lists().map(l=>`<div class="list-row">
+ ${btn('listScope',l.name,'list','plain',l.id,'dir="auto"')}<small>${l.level?levelName(l.level)+' · ':''}${listCount(l)}</small>
+ ${l.own?btn('sharing',tr('List access','صلاحيات القائمة'),'settings','solo',l.id):''}
+ ${l.own&&advancedTools&&bridge?.tools().createList?sharedButton('listEdit',tr('Advanced list settings','إعدادات القائمة المتقدمة'),'pencil',l.id,'solo')+sharedButton('listRemove',tr('Delete list','حذف القائمة'),'trash-2',l.id,'solo danger'):''}</div>`).join('')
+}
+function listHub(){
+ popup(listLabel(),`<div class="bar">${btn('listScope',L('accessible'),'layers')}${btn('sharing',newListLabel(),'plus','primary')}</div>
+ ${listRows()||`<p>${tr('Create a private list to organize your tasks.','أنشئ قائمة خاصة لتنظيم مهامك.')}</p>`}`)
+}
+function memberSearch(){
+ return input('lookup','','search',`aria-label="${tr('Find employees','البحث عن موظفين')}" placeholder="${tr('Find employees…','ابحث عن موظف…')}"`);
+}
+function sharing(l){
+ if(l&&!l.own)return;
+ const members=l?.members||{};
+ const ids=[...new Set([...Object.keys(members),...S.sharePeople])];
+ const choices=['none','viewer','contributor','editor'].map(k=>[k,levelName(k)]);
+ popup(l?tr('List access','صلاحيات القائمة'):newListLabel(),`<form id="sharing" data-id="${esc(l?.id||'')}">
+ ${field(tr('List name','اسم القائمة'),input('label',l?.name,'text','required dir="auto" maxlength="80"'))}
+ <p class="subtle">${tr('Private by default. Roles apply to existing and future tasks. Separate task permissions still apply.','القائمة خاصة افتراضيًا. تسري الأدوار على المهام الحالية والجديدة مع بقاء صلاحيات المهام المستقلة.')}</p>
+ ${l?.department||l?.wide?`<label class="bar"><input type="checkbox" name="privateList" ${l.wide?'required':''}>${tr('Remove broad visibility and share only with the people below','إلغاء الظهور العام ومشاركة القائمة مع المحددين أدناه فقط')}</label>
+ <small>${tr('Otherwise department visibility and its membership limits remain.','وإلا تبقى رؤية القسم وقيود العضوية سارية.')}</small>`:''}
+ <div class="role-key"><span>${tr('Viewer · list and task cards','مشاهد · القائمة وبطاقات المهام')}</span>
+ <span>${tr('Contributor · also open and comment','مشارك · فتح المهام والتعليق أيضًا')}</span>
+ <span>${tr('Editor · also add tasks and edit title, instructions and priority','محرر · إضافة المهام وتعديل العنوان والتعليمات والأولوية أيضًا')}</span></div>
+ ${memberSearch()}<div class="members">${ids.map(id=>`<label><bdi>${esc(name(id))}</bdi>${select('role-'+id,shareable(id)?choices:choices.filter(([v])=>v==='none'||v===members[id]),members[id]||'none')}</label>`).join('')}</div>
+ ${submit(l?tr('Save access','حفظ الصلاحيات'):tr('Create list','إنشاء القائمة'))}</form>`);
+}
+function watcherFields(ids=[]){
+ const candidates=[...new Set([...ids,...S.sharePeople])];
+ return `<details class="watch-box" ${ids.length?'open':''}><summary>${watchersLabel()} <span data-watch-count>${ids.length}</span></summary>
+ <p class="subtle">${tr('Watchers can open and comment. They are not assigned this task.','يمكن للمتابعين فتح المهمة والتعليق عليها دون إسنادها إليهم.')}</p>
+ ${memberSearch()}<div class="members">${candidates.map(id=>`<label>${input('watcher',id,'checkbox',ids.includes(id)?'checked':'')}<bdi>${esc(name(id))}</bdi></label>`).join('')}</div></details>`;
+}
+function listEditor(t){
+ popup(tr('Edit list task','تعديل مهمة القائمة'),`<form id="listEdit" data-id="${t.id}">
+ ${field(L('title'),input('title',t.title,'text','required dir="auto" maxlength="180"'))}
+ ${field(L('priority'),select('priority',priorities,t.priority))}
+ ${field(tr('Instructions','التعليمات'),`<textarea name="description" dir="auto" maxlength="700">${esc(t.description)}</textarea>`)}
+ ${submit()}</form>`)
+}
+function listChoice(parent){
+ const available=lists().filter(l=>l.add);
+ const scope=parent?parent.task_list_id:listId;
+ return `${field(tr('Task list','قائمة المهام'),select('taskList',[['',tr('No list','بدون قائمة')],...available.map(l=>[l.id,l.name])],scope))}
+ <small class="subtle">${tr('List members can see this task according to their roles.','يرى أعضاء القائمة هذه المهمة حسب أدوارهم.')}</small>`;
 }
 function picker(){
  return `<fieldset><legend>${L('people')}</legend>${input('find','','search',`aria-label="${tr('Search employees','بحث عن موظف')}" placeholder="${tr('Search employees','بحث عن موظف')}"`)}<div class="picks">${eligible().map(p=>`<label>${input('assignee',p.id,'checkbox')} ${face(p.id)} ${esc(name(p.id))}</label>`).join('')}</div></fieldset>`
@@ -765,6 +831,7 @@ function editor(t={},parent=null,source='create',col='todo'){
  <small class="subtle">${tr('Created by','أنشأها')} · ${esc(name(t.created_by||S.me))} · ${edit?fmt(localDate(t.created_at)):tr('Private · To do','خاصة · للتنفيذ')}</small>
  ${field(L('title'),input('title',t.title,'text','dir="auto" required maxlength="180"'))}
  ${edit?'':picker()}
+ ${!edit&&S.lists?listChoice(parent)+watcherFields():''}
  <h3>${tr('Task settings','إعدادات المهمة')}</h3>
  <div class="fields">
  ${field(t.invalidDue?dueWarning():L('due_date'),input('due',t.due_date,'date','max="9999-12-31" aria-describedby="taskDateError"'))}
@@ -868,9 +935,9 @@ function toolsPanel(){
  ${a.bulk?link('bulk','Delete reassigned tasks ('+a.bulk+')','حذف المهام المنقولة ('+a.bulk+')','list-checks'):''}
  ${a.access?link('access','Employee access','صلاحيات الموظفين','shield'):''}
  </div>
- <div class="bar"><h3>${tr('Task lists','قوائم المهام')}</h3><span class="grow"></span>${a.createList?link('listNew','New list','قائمة جديدة','plus'):''}</div>
+ <div class="bar"><h3>${tr('Task lists','قوائم المهام')}</h3><span class="grow"></span>${S.lists?btn('sharing',newListLabel(),'plus','primary'):a.createList?link('listNew','New list','قائمة جديدة','plus'):''}</div>
  ${btn('listScope',L('all'),'layers')}
- ${a.lists.map(l=>`<div class="bar">${btn('listScope',l.name,'list','',l.id)}${l.own?((a.createList?sharedButton('listEdit',tr('Edit list','تعديل القائمة'),'pencil',l.id,'solo'):'')+sharedButton('listRemove',tr('Delete list','حذف القائمة'),'trash-2',l.id,'solo danger')):''}</div>`).join('')}
+ ${S.lists?listRows(true):a.lists.map(l=>`<div class="bar">${btn('listScope',l.name,'list','',l.id)}${l.own?((a.createList?sharedButton('listEdit',tr('Edit list','تعديل القائمة'),'pencil',l.id,'solo'):'')+sharedButton('listRemove',tr('Delete list','حذف القائمة'),'trash-2',l.id,'solo danger')):''}</div>`).join('')}
  ${a.locked.length&&view!=='list'&&view!=='board'?'<h3>'+tr('Department cards · view only','بطاقات القسم · عرض فقط')+'</h3>'+a.locked.map(c=>`<div class="panel">${icon('lock')} <bdi>${esc(c.title)}</bdi><br>${tr('Created by','أنشأها')} ${esc(c.creator)} · ${tr('Assigned to','المكلفون')} ${esc(c.assigned)}</div>`).join(''):''}
  ${a.watched.length?'<h3>'+tr('Watched discussions','النقاشات المتابعة')+'</h3>'+a.watched.map(item=>sharedButton('watch',item.title||L('title'),'messages-square',item.id)).join(''):''}
  </div>`);
@@ -996,6 +1063,8 @@ function details(t){
  popup(t.title,`<div class="detail-meta">${stateTag(t)}<span class="rank">${icon('flag')} ${esc(L(t.priority))}</span><span class="deadline ${late(t)?'behind':''}">${icon('calendar-days')} ${esc(dueText(t))}</span></div>
  <div class="bar">${avatars(t)} ${t.people.map(id=>esc(name(id))).join(', ')}</div>
  <p class="subtle">${[t.context?.department,t.context?.list,t.project_id&&projectName(t.project_id),tr('By ','أنشأها ')+name(t.created_by)].filter(Boolean).map(esc).join(' · ')}</p>
+ ${Array.isArray(t.own_watchers)?btn('watchers',watchersLabel()+' · '+t.own_watchers.length,'users','',t.id):''}
+ ${t.edit_list&&!t.manage?btn('listEdit',tr('Edit list task','تعديل مهمة القائمة'),'pencil','',t.id):''}
  ${execution(t)}
  <p dir="auto">${esc(t.description)}</p>
  <div id="dependencies"></div>
@@ -1022,7 +1091,7 @@ function details(t){
    <div><b><bdi>${esc(name(c.by))}</bdi></b> · <bdi>${ago(c.time)}</bdi></div>
    <p class="comment-body" dir="auto">${esc(c.text)}</p>
  </div>`).join('')}
- ${t.native_task||t.operate?`<form id="comment" data-id="${t.id}"><textarea name="text" dir="auto" rows="3" aria-label="${tr('Add a comment','إضافة تعليق')}" placeholder="${tr('Write a comment…','اكتب تعليقًا…')}" required maxlength="800"></textarea>${submit(tr('Post comment','إضافة تعليق'))}</form>`:''}
+ ${t.native_task||t.operate||t.discuss_list||t.watching?`<form id="comment" data-id="${t.id}"><textarea name="text" dir="auto" rows="3" aria-label="${tr('Add a comment','إضافة تعليق')}" placeholder="${tr('Write a comment…','اكتب تعليقًا…')}" required maxlength="800"></textarea>${submit(tr('Post comment','إضافة تعليق'))}</form>`:''}
  <details><summary>${tr('Task history','سجل المهمة')}</summary>
  ${['created_at','updated_at','completed_at'].map((k,i)=>`<p>${[tr('Created','الإنشاء'),tr('Updated','التعديل'),tr('Completed','الإنجاز')][i]} · <span${k==='updated_at'?' id="detailUpdated"':''}>${t[k]?new Date(t[k]).toLocaleString(ar?'ar':'en',{timeZone:'Asia/Riyadh'}):'—'}</span></p>`).join('')}
  ${activity([t],true)}</details>`,true);
@@ -1056,6 +1125,8 @@ function reviewAssignment(body,col,file){
  popup(tr('Review assignment','مراجعة الإسناد'),`<div class="review">
  <h3>${tr('Tasks','المهام')} (${tasks.length})</h3>
  <ul>${tasks.map(t=>`<li><span><bdi>${esc(t.title)}</bdi>${replacing?`<small>${tr('Currently assigned to','المكلّفون حاليًا')} · ${t.people.map(id=>esc(name(id))).join(ar?'، ':', ')||L('unassigned')}</small>`:''}</span></li>`).join('')}</ul>
+ ${body.list?`<p>${listLabel()} · <bdi>${esc(listById(body.list)?.name)}</bdi></p>`:''}
+ ${body.watchers?.length?`<p>${watchersLabel()} · ${body.watchers.map(id=>esc(name(id))).join(ar?'، ':', ')}</p>`:''}
  ${warning}<h3>${tr('Assign to','إسناد إلى')} (${body.people.length})</h3>
  <ul>${people}</ul>
  <div class="bar">${btn('revise',tr('Back to edit','العودة للتعديل'),'pencil')}<span class="grow"></span>${btn('confirm',replacing?tr('Replace assignees','استبدال المكلّفين'):tr('Confirm assignment','تأكيد الإسناد'),'check','primary')}</div></div>`);
@@ -1144,6 +1215,13 @@ async function click(el){
  if(act==='approveNow'&&bridge?.actions(id).approve)return perform(t,'approve');
  if(act==='shared'&&el.dataset.action==='assign'&&bridge?.actions(id).edit&&!t?.native_task)return replaceLegacy(t);
  if(act==='shared')return sharedAction(el.dataset.action,id);
+ if(act==='lists')return listHub();
+ if(act==='sharing'&&S.lists)return sharing(listById(id));
+ if(act==='listEdit'&&t?.edit_list)return listEditor(t);
+ if(act==='watchers'&&Array.isArray(t?.own_watchers)){
+   popup(watchersLabel(),`<form id="watchers" data-id="${t.id}"><p dir="auto">${esc(t.title)}</p>${watcherFields(t.own_watchers)}${submit()}</form>`);
+   $('#watchers details').open=true;return
+ }
  if(act==='listScope'){reset();listId=id;project='';return navigate('list')}
  if(act==='retry')return boot();
  if(act==='close')return closeModal();
@@ -1160,8 +1238,8 @@ async function click(el){
  await savePrefs();return modal.close()
  }
  if(act==='nav'){if(id==='dashboard')return location.replace('/?view=dashboard');return navigate(id)}
- if(act==='new'&&S.create&&listId)return bridge.createScoped(listId,'');
- if(act==='special'&&S.create&&!dirty){const id=$('#editor').elements.project.value;modal.close();return bridge.createScoped('',id)}
+ if(act==='new'&&S.create&&listId&&!S.lists)return bridge.createScoped(listId,'');
+ if(act==='special'&&S.create&&!dirty){const f=$('#editor').elements;modal.close();return bridge.createScoped(f.taskList?.value||listId,f.project.value)}
  if(act==='new'&&S.create)return editor({},null,'create',id||'todo');
  if(act==='subtask')return editor({},t);
  if(act==='schedule')return schedule(t);
@@ -1292,6 +1370,7 @@ async function click(el){
 function payload(form){
  const data=Object.fromEntries(new FormData(form)),t=task(form.dataset.id),parent=task(form.dataset.parent);
  return {op:form.dataset.op,title:data.title.trim(),priority:data.priority,description:data.description,category:data.category,
+ ...(!t&&S.lists?{list:data.taskList||null,watchers:new FormData(form).getAll('watcher')}:{}),
  status:data.status,project:data.project||parent?.project_id||(t?.parent_task_id?t.project_id:null),parent:parent?.id||null,related:data.related||null,
  progress:data.progress||null,estimate:data.estimate||null,start:data.start||null,due:data.due||t?.invalidDue||null,
  checklist:form.readChecklist?form.readChecklist():checklistLines(data.checklist),targets:t?targets([t]):undefined}
@@ -1323,6 +1402,15 @@ async function submitForm(form){
   if(!form.reportValidity())return;
  }
  const fd=new FormData(form),data=Object.fromEntries(fd),id=form.dataset.id,t=task(id);
+ if(form.id==='sharing'){
+   if(!data.label.trim())return message(tr('Enter a list name','أدخل اسم القائمة'));
+   const members=Object.fromEntries([...fd].filter(([k,v])=>k.startsWith('role-')&&v!=='none').map(([k,v])=>[k.slice(5),v]));
+   const result=await mutate({op:'list-save',id:id||null,name:data.label.trim(),members,version:listById(id)?.version,private:fd.has('privateList')});
+   if(result?.id&&listById(result.id)){reset();listId=result.id;navigate('list');message(tr('List saved','تم حفظ القائمة'))}
+   return
+ }
+ if(form.id==='watchers')return mutate({op:'watchers',id,version:t.updated_at,watchers:fd.getAll('watcher')});
+ if(form.id==='listEdit')return mutate({op:'list-edit',id,version:t.updated_at,title:data.title.trim(),description:data.description,priority:data.priority});
  if(form.id==='reason')return perform(t,form.dataset.mode,data);
  if(form.id==='schedule')return saveSchedule(form);
  if(form.id==='filterForm'){filters={...filters,...data};selected.clear();page=0;dirty=false;modal.close();return render()}
@@ -1366,6 +1454,7 @@ async function submitForm(form){
  if(!file||!form.isConnected||!modal.open||!S)return;
  Object.assign(body,file)
  }else if(form.id==='percent')Object.assign(body,{op:'progress',progress:+data.progress});
+ else if(t.discuss_list)Object.assign(body,{op:'list-comment',id:t.id,text:data.text});
  else Object.assign(body,{op:'comment',text:data.text});
  if(await mutate(body))details(task(t.id))
 }
@@ -1379,6 +1468,7 @@ async function change(el){
  }
  if(k==='sort'){sort=el.value;page=0;return render()}
  if(k==='board'){
+   if(el.value.startsWith('list:'))reset();
    listId=el.value.startsWith('list:')?el.value.slice(5):'';
    project=listId?'':el.value;
    return navigate(view==='projects'?'board':view)
@@ -1406,6 +1496,11 @@ root.addEventListener('submit',e=>{e.preventDefault();if(!loading)submitForm(e.t
 root.addEventListener('input',e=>{
  if(e.target.form?.id==='editor')e.target.form.querySelector('#templateStatus').textContent='';
  if(e.target.id==='search'){q=e.target.value;const idx=e.target.selectionStart;page=0;selected.clear();render();$('#search').focus();$('#search').setSelectionRange(idx,idx)}
+ if(e.target.name==='lookup'){
+   for(const row of e.target.nextElementSibling.querySelectorAll('label'))row.hidden=!row.querySelector('bdi').textContent.toLowerCase().includes(e.target.value.trim().toLowerCase());
+   return
+ }
+ if(e.target.name==='watcher')e.target.closest('details').querySelector('[data-watch-count]').textContent=e.target.form.querySelectorAll('[name=watcher]:checked').length;
  if(e.target.name==='find')$$('.picks label').forEach(x=>x.hidden=!x.textContent.toLowerCase().includes(e.target.value.toLowerCase()));
  else if(e.target.closest('dialog form'))dirty=true
 });
