@@ -7,7 +7,7 @@ on:
     - cron: '23 14 8 1 *'
   workflow_dispatch:
   push:
-    branches: [codex/tm2-crm-navigation]
+    branches: [codex/tm2-completion-monitor]
 
 concurrency:
   group: task-v2-january-2027
@@ -66,9 +66,10 @@ jobs:
         run: |
           npm ci --ignore-scripts --no-audit --no-fund
           node scripts/build-vercel.mjs
-          node -e "require('node:assert/strict').equal(require('./www-vercel/release.json').release,'c0c94ee65be3c5f7f94876c2')"
+          node -e "require('node:assert/strict').equal(require('./www-vercel/release.json').release,'e56aa5e955f33de0bc59e976')"
           node tests/admin-report.test.cjs
           node tests/task-lists.browser.cjs
+          node tests/task-completion-links.browser.cjs
           CRM_BUILD_DIR="$PWD/www-vercel" node tests/crm-workflow-comments.browser.test.cjs
           RADAR_BUILD_DIR="$PWD/www-vercel" node tests/employees-radar-privacy.test.cjs
           node tests/task-workspace-parity.browser.cjs
@@ -83,7 +84,7 @@ jobs:
       - name: Build the reviewed web tree and run offline tests
         run: |
           node scripts/build-vercel.mjs
-          node -e "require('node:assert/strict').equal(require('./www-vercel/release.json').release,'13629c9db0bb372822c816ae')"
+          node -e "require('node:assert/strict').equal(require('./www-vercel/release.json').release,'3e7361dac9421ec2f5e5d917')"
           node tests/admin-report.test.cjs
           node tests/task-workspace-web.test.cjs
           node --test tests/web-updates.test.mjs
@@ -91,6 +92,7 @@ jobs:
           node tests/task-workspace-parity.browser.cjs --expect-retired
           node tests/task-simple.browser.cjs
           node tests/task-lists.browser.cjs
+          node tests/task-completion-links.browser.cjs
           CRM_BUILD_DIR="$PWD/www-vercel" node tests/crm-workflow-comments.browser.test.cjs
           RADAR_BUILD_DIR="$PWD/www-vercel" node tests/employees-radar-privacy.test.cjs
           node tests/task-workspace-retirement.browser.mjs
