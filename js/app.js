@@ -10722,6 +10722,8 @@ window.requestTaskCompletionNote = function (taskId) {
     </div>`;
     document.body.appendChild(modal);
     const noteInput = modal.querySelector('#taskCompletionNote');
+    noteInput.dir = 'auto';
+    noteInput.maxLength = 800;
     const confirmButton = modal.querySelector('.task-completion-confirm');
     const finish = value => {
         modal.remove();
@@ -10730,6 +10732,9 @@ window.requestTaskCompletionNote = function (taskId) {
     let resolve;
     const promise = new Promise(done => { resolve = done; });
     const close = () => finish(null);
+    modal.addEventListener('keydown', event => {
+        if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close(); }
+    });
     noteInput.addEventListener('input', () => { confirmButton.disabled = !noteInput.value.trim(); });
     confirmButton.addEventListener('click', () => {
         const value = noteInput.value.trim();

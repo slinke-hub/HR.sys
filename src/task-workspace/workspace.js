@@ -528,7 +528,7 @@ function list(rows){
  const ordered=rows.slice().sort((a,b)=>String(a[sort]??'').localeCompare(String(b[sort]??'')) * asc);
  page=Math.max(0,Math.min(page,Math.ceil(rows.length/12)-1));
  const current=ordered.slice(page*12,page*12+12);
- const cell=(t,k)=>t.locked?(k==='title'?icon('lock')+' '+esc(t.title):k==='people'?esc(t.assigned):k==='status'?esc(stageName(t)):k==='priority'?esc(L(t.priority)):k==='due_date'?esc(dueText(t)):'—'):({due_date:t.invalidDue?dueWarning():undefined,title:`<button data-do="details" data-id="${t.id}" class="plain">${esc(t.title)}</button><small>${t.id.slice(0,8)}</small>`,people:avatars(t),related:t.related?esc(name(t.related)):'—',progress:t.native_task&&t.operate&&!done(t)&&!t.checklist?.length?input('progress',t.progress??'','number',`aria-label="${L(k)}" min="0" max="100" data-change="progress" data-id="${t.id}"`):percent(t)!=null?percent(t)+'%':'—',status:t.operate&&statuses.includes(t.status)?select('status',statuses,t.status,`aria-label="${L(k)}" data-change="status" data-id="${t.id}"`):esc(L(t.status))})[k]??esc(L(t[k])||'—');
+ const cell=(t,k)=>t.locked?(k==='title'?icon('lock')+' '+esc(t.title):k==='people'?esc(t.assigned):k==='status'?esc(stageName(t)):k==='priority'?esc(L(t.priority)):k==='due_date'?esc(dueText(t)):'—'):({due_date:t.invalidDue?dueWarning():undefined,title:`<button data-do="details" data-id="${t.id}" class="plain">${esc(t.title)}</button><small>${t.id.slice(0,8)}</small>`,people:avatars(t),related:t.related?esc(name(t.related)):'—',progress:t.native_task&&t.operate&&!done(t)&&!t.checklist?.length?input('progress',t.progress??'','number',`aria-label="${L(k)}" min="0" max="100" data-change="progress" data-id="${t.id}"`):percent(t)!=null?percent(t)+'%':'—',status:t.operate&&statuses.includes(t.status)?select('status',statuses.filter(s=>s!=='completed'||S.complete||done(t)),t.status,`aria-label="${L(k)}" data-change="status" data-id="${t.id}"`):esc(L(t.status))})[k]??esc(L(t[k])||'—');
  return `${reportReturn?btn('backReports',tr('Back to Reports','العودة إلى التقارير'),ar?'arrow-right':'arrow-left','report-back'):''}<div class="bar"><h2>${L('list')} · ${rows.length}</h2>${btn('advanced',tr('Simple list','القائمة المبسطة'),'list')}${btn('columns',tr('Columns','الأعمدة'),'columns-3')}${btn('assignMany',tr('Assign selected','إسناد المحدد')+' ('+selected.size+')','users','','',selected.size?'':'disabled')}${btn('moveMany',tr('Move','نقل'),'move-right','','',selected.size?'':'disabled')}<span class="grow"></span><span class="pager">${btn('prev',tr('Previous','السابق'),'chevron-left','solo','',page?'':'disabled')} ${page+1} / ${Math.max(1,Math.ceil(rows.length/12))} ${btn('next',tr('Next','التالي'),'chevron-right','solo','',(page+1)*12>=rows.length?'disabled':'')}</span></div>
  ${rows.length?`<div class="table"><table><thead><tr><th><input aria-label="${tr('Select page','تحديد الصفحة')}" type="checkbox" data-change="all" ${current.every(t=>selected.has(t.id)||!t.manage)?'checked':''}><span class="phone-sort">
  <select data-change="sort" aria-label="${tr('Sort by','ترتيب حسب')}">${shown.map(k=>opt(k,L(k),sort)).join('')}</select>
@@ -839,6 +839,7 @@ function editor(t={},parent=null,source='create',col='todo'){
  ${field(L('priority'),select('priority',priorities,t.priority||'medium'))}
  ${!edit?field(L('status'),select('status',statuses.filter(k=>k!=='completed'||S.complete).map(k=>[k,stageName({status:k})]),'todo')):''}
  </div>
+ ${!edit&&S.complete?'<div id="createSummary"></div>':''}
  <div id="taskDateError" class="field-error" role="alert"></div>
  ${field(tr('Instructions','التعليمات'),`<textarea dir="auto" name="description" maxlength="700">${esc(t.description)}</textarea>`)}
  ${edit?'':field(tr('Attach after creation · 250 KB max','إرفاق بعد الإنشاء · ٢٥٠ كيلوبايت كحد أقصى'),'<input type="file" name="initialFile" accept=".txt,.png,.jpg,.jpeg,.pdf">')}
@@ -1066,7 +1067,7 @@ function details(t){
  ${Array.isArray(t.own_watchers)?btn('watchers',watchersLabel()+' · '+t.own_watchers.length,'users','',t.id):''}
  ${t.edit_list&&!t.manage?btn('listEdit',tr('Edit list task','تعديل مهمة القائمة'),'pencil','',t.id):''}
  ${execution(t)}
- <p dir="auto">${esc(t.description)}</p>
+ <p dir="auto" class="task-instructions">${taskTextLinks(t.description,esc,ar)}</p>
  <div id="dependencies"></div>
  <details class="context-actions"><summary>${tr('More actions & details','إجراءات وتفاصيل إضافية')}</summary>
  <div class="bar">${t.manage?btn('assign',tr('Reassign','إعادة الإسناد'),'users','',t.id)+btn('edit',tr('Edit','تعديل'),'pencil','',t.id):''}${scheduleButton(t)}</div><div class="bar actions">${sharedControls(t)}</div>
@@ -1089,7 +1090,7 @@ function details(t){
  <h3>${tr("What's New","آخر المستجدات")}</h3>
  ${t.comments.map(c=>`<div class="task-comment">
    <div><b><bdi>${esc(name(c.by))}</bdi></b> · <bdi>${ago(c.time)}</bdi></div>
-   <p class="comment-body" dir="auto">${esc(c.text)}</p>
+   <p class="comment-body" dir="auto">${taskTextLinks(c.text,esc,ar)}</p>
  </div>`).join('')}
  ${t.native_task||t.operate||t.discuss_list||t.watching?`<form id="comment" data-id="${t.id}"><textarea name="text" dir="auto" rows="3" aria-label="${tr('Add a comment','إضافة تعليق')}" placeholder="${tr('Write a comment…','اكتب تعليقًا…')}" required maxlength="800"></textarea>${submit(tr('Post comment','إضافة تعليق'))}</form>`:''}
  <details><summary>${tr('Task history','سجل المهمة')}</summary>
@@ -1159,6 +1160,36 @@ async function order(t,l,idx){
  ids.splice(Math.max(0,idx),0,t.id);prefs.order={...prefs.order,...Object.fromEntries(ids.map((id,i)=>[id,i]))};
  prefs.lanes={...prefs.lanes,[t.id]:l};await savePrefs()
 }
+const hasSummary=value=>/[^\s\u200b\u200e\u200f]/u.test(value);
+const summaryField=label=>`<label class="completion-entry"><bdi>${esc(label)}</bdi>
+ <textarea name="summary" maxlength="800" required dir="auto" rows="4" placeholder="${tr('Describe what you completed…','اكتب ما أنجزته…')}"></textarea></label>`;
+function requestCompletion(items,destination='',position){
+ if(loading||!S)return;
+ if(!S.complete||items.some(t=>!t||!mayMove(t)))return message(tr('Permission denied','لا يوجد إذن'));
+ const rows=items.filter(t=>!done(t));
+ if(!rows.length)return message(tr('Already completed','تم الإنجاز مسبقًا'));
+ if(bridge&&rows.length===1&&!rows[0].native_task)return finishTask(rows[0]);
+ const explanation=tr("Each summary will appear in What's New on its task.","سيظهر كل ملخص في آخر مستجدات المهمة الخاصة به.");
+ popup(tr('What was completed?','ماذا تم إنجازه؟'),`<form id="completion">
+ <p class="subtle">${explanation}</p>
+ ${rows.map(t=>summaryField(t.title)).join('')}
+ <div class="bar">${btn('close',tr('Cancel','إلغاء'))}<span class="grow"></span>
+ <button type="submit" class="primary" disabled>${tr('Confirm completion','تأكيد الإكمال')}</button></div></form>`);
+ const form=$('#completion');
+ const fields=[...form.querySelectorAll('textarea')];
+ const valid=()=>fields.every(field=>hasSummary(field.value)&&field.value.length<=800);
+ form.addEventListener('input',()=>{form.querySelector('[type=submit]').disabled=!valid()});
+ // Bind the versions shown at prompt time. Never re-target an open dialog on refresh.
+ const original=targets(rows);
+ form.saveCompletion=async()=>{
+   if(!valid()||loading||!form.isConnected)return;
+   const entries=original.map((target,i)=>({...target,summary:fields[i].value.trim()}));
+   if(!await mutate({op:'move',status:'completed',targets:entries}))return;
+   const moved=task(entries[0].id);
+   if(destination&&moved?.status==='completed')await order(moved,destination,position??999);
+ };
+ fields[0].focus({preventScroll:true})
+}
 async function finishTask(t){
  if(loading||!t||!bridge)return;
  if(dirty)return closeModal();
@@ -1168,7 +1199,10 @@ async function finishTask(t){
 }
 async function move(t,l,index){
  const c=columns().find(c=>c.id===l);if(!c||!t.operate)return;if(c.status==='completed'&&!S.complete){message(tr('Permission denied','لا يوجد إذن'));return}
- if(bridge&& !t.native_task && c.status==='completed'&&!done(t))return finishTask(t);
+ if(c.status==='completed'&&!done(t)){
+   if(dirty&&modal.open&&modal.querySelector('#change'))return closeModal();
+   return requestCompletion([t],l,index)
+ }
  if(c.status!==t.status&&!await mutate({op:'move',targets:targets([t]),status:c.status}))return;
  const moveForm=modal.open&&modal.querySelector('#change');
  await order(t,l,index??999);
@@ -1199,8 +1233,7 @@ async function click(el){
  if(dirty&&['begin','finishNow','special','assign','edit','schedule','subtask','details'].includes(act))return closeModal();
  if(act==='begin'&&t?.status==='todo'&&mayMove(t))return mutate({op:'move',targets:targets([t]),status:'in_progress'});
  if(act==='finishNow'&&S.complete&&t&&mayMove(t)){
-   if(!t.native_task)return finishTask(t);
-   return mutate({op:'move',targets:targets([t]),status:'completed'})
+   return requestCompletion([t])
  }
  if(['resume','approve','waiting','blocked'].includes(act)){
    if(!t||dirty)return closeModal();
@@ -1317,7 +1350,7 @@ async function click(el){
  if(['assign','assignMany','moveMany'].includes(act)){
  back=t?[t]:group();if(!back.length)return;
  if(act==='moveMany'&&back.some(x=>!mayMove(x)))return message(tr('Select only active, movable tasks.','اختر المهام النشطة القابلة للنقل فقط.'));
- return popup(act==='moveMany'?tr('Move','نقل'):tr('Manual assignment','إسناد يدوي'),`<p>${back.map(t=>esc(t.title)).join(' · ')}</p><form id="${act==='moveMany'?'bulkMove':'assign'}">${act==='moveMany'?select('status',statuses):picker()}${submit(tr('Continue','متابعة'))}</form>`)
+ return popup(act==='moveMany'?tr('Move','نقل'):tr('Manual assignment','إسناد يدوي'),`<p>${back.map(t=>esc(t.title)).join(' · ')}</p><form id="${act==='moveMany'?'bulkMove':'assign'}">${act==='moveMany'?select('status',statuses.filter(s=>s!=='completed'||S.complete)):picker()}${submit(tr('Continue','متابعة'))}</form>`)
  }
  if(act==='columns')return popup(tr('Columns','الأعمدة'),`<form id="cols">${fields.slice(1).map(k=>`<label>${input('field',k,'checkbox',prefs.hidden?.includes(k)?'':'checked')} ${L(k)}</label>`).join('')}${submit()}</form>`);
  if(act==='column'){
@@ -1371,7 +1404,7 @@ function payload(form){
  const data=Object.fromEntries(new FormData(form)),t=task(form.dataset.id),parent=task(form.dataset.parent);
  return {op:form.dataset.op,title:data.title.trim(),priority:data.priority,description:data.description,category:data.category,
  ...(!t&&S.lists?{list:data.taskList||null,watchers:new FormData(form).getAll('watcher')}:{}),
- status:data.status,project:data.project||parent?.project_id||(t?.parent_task_id?t.project_id:null),parent:parent?.id||null,related:data.related||null,
+ status:data.status,...(data.status==='completed'?{summary:data.summary?.trim()}:{}),project:data.project||parent?.project_id||(t?.parent_task_id?t.project_id:null),parent:parent?.id||null,related:data.related||null,
  progress:data.progress||null,estimate:data.estimate||null,start:data.start||null,due:data.due||t?.invalidDue||null,
  checklist:form.readChecklist?form.readChecklist():checklistLines(data.checklist),targets:t?targets([t]):undefined}
 }
@@ -1396,7 +1429,12 @@ async function attachCreated(result,file){
  if(S)message(tr('Task created. File not confirmed. Check attachments before trying again.','تم إنشاء المهمة. تحقق من المرفقات قبل إعادة محاولة رفع الملف.'))
 }
 async function submitForm(form){
+ if(form.id==='completion')return form.saveCompletion();
  if(form.id==='editor'){
+  const summary=form.querySelector('[name=summary]');
+  if(summary&&!summary.disabled&&!hasSummary(summary.value)){
+    summary.focus();return message(tr('Enter a completion summary','أدخل ملخص الإنجاز'));
+  }
   checkTaskDates(form);
   checkTaskInputs(form);
   if(!form.reportValidity())return;
@@ -1442,7 +1480,7 @@ async function submitForm(form){
  if(result&&task(result.id)&&form.dataset.col&&!statuses.includes(form.dataset.col))await order(task(result.id),form.dataset.col,999);
  return
  }
- if(form.id==='bulkMove')return mutate({op:'move',status:data.status,targets:targets(back)});
+ if(form.id==='bulkMove')return data.status==='completed'?requestCompletion(back):mutate({op:'move',status:data.status,targets:targets(back)});
  if(form.id==='change')return data.lane&&data.lane!==lane(t)?move(t,data.lane):undefined;
  const body={targets:targets([t])};
  if(form.id==='upload'){
@@ -1460,6 +1498,14 @@ async function submitForm(form){
 }
 async function change(el){
  const {change:k,id,n}=el.dataset,t=task(id);
+ if(el.form?.id==='editor'&&el.name==='status'&&$('#createSummary')){
+   const container=$('#createSummary');
+   if(el.value==='completed'){
+     container.innerHTML=summaryField(tr('What was completed?','ماذا تم إنجازه؟'));
+     container.querySelector('textarea').focus()
+   }else container.replaceChildren();
+   return
+ }
  if(el.form?.id==='change'&&el.name==='lane'){el.form.querySelector('[type=submit]').disabled=el.value===lane(task(el.form.dataset.id));return}
  if(el.form?.id==='filterForm')return previewFilters();
  if(k==='view'){
@@ -1475,11 +1521,16 @@ async function change(el){
  }
  if(k==='pick'||k==='all'){for(const x of k==='pick'?[el]:$$('[data-change="pick"]:not(:disabled)'))el.checked?selected.add(x.dataset.id):selected.delete(x.dataset.id);return render()}
  if(k==='progress')return mutate({op:'progress',targets:targets([t]),progress:+el.value});
- if(bridge&&k==='status'&&!t.native_task&&el.value==='completed')return finishTask(t);
+ if(k==='status'&&el.value==='completed'&&!done(t)){
+   el.value=t.status;
+   return requestCompletion([t])
+ }
  if(k==='status')return mutate({op:'move',targets:targets([t]),status:el.value});
  if(k==='check')return saveCheck(el,t,+n);
 }
 root.addEventListener('click',e=>{
+ const copy=e.target.closest('.task-copy-link');
+ if(copy)return void copyTaskAddress(copy,message,ar);
  const el=e.target.closest('[data-do]');
  if(!el)return;
  if(resolveRecovery){
@@ -1502,7 +1553,8 @@ root.addEventListener('input',e=>{
  }
  if(e.target.name==='watcher')e.target.closest('details').querySelector('[data-watch-count]').textContent=e.target.form.querySelectorAll('[name=watcher]:checked').length;
  if(e.target.name==='find')$$('.picks label').forEach(x=>x.hidden=!x.textContent.toLowerCase().includes(e.target.value.toLowerCase()));
- else if(e.target.closest('dialog form'))dirty=true
+ else if(e.target.form?.id==='completion')dirty=[...e.target.form.querySelectorAll('textarea')].some(field=>hasSummary(field.value));
+ else if(e.target.form?.id!=='change'&&e.target.closest('dialog form'))dirty=true
 });
 modal.addEventListener('cancel',e=>{e.preventDefault();if(resolveRecovery)resolveRecovery(false);else closeModal()});
 root.addEventListener('keydown',boardKeys);

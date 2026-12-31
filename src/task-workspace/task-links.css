@@ -1,0 +1,6 @@
+.task-web-link,.task-web-link a{white-space:normal;overflow-wrap:anywhere}
+.task-web-link a{color:var(--aqua,var(--primary-color,currentColor));text-decoration:underline;text-underline-offset:.17em}
+.task-web-link .task-copy-link{display:inline-flex;align-items:center;min-height:2rem;margin-inline:.42rem;padding:.25rem .55rem;border-radius:.55rem;border:1px solid currentColor;background:transparent;color:inherit;font:inherit;font-size:.88em;vertical-align:middle;cursor:pointer}
+.task-web-link input{display:block;width:100%;min-width:0}
+.task-web-link :is(a,button):focus-visible{outline:2px solid currentColor;outline-offset:2px}
+@media(pointer:coarse){.task-web-link .task-copy-link{min-height:44px}}

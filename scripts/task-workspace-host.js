@@ -151,6 +151,10 @@ const taskWorkspaceHost = (() => {
             return result;
         } finally {box.inert=false}
     }
+    document.addEventListener('click', event => {
+        const copy = event.target.closest?.('#taskSidePanel .task-copy-link');
+        if (copy) void copyTaskAddress(copy, text => showToast(text), currentLang === 'ar');
+    });
     function tools() {
         const visible = (window.visibleTaskIds || []).map(id => window.taskCache?.[id]).filter(Boolean);
         const lists = (window.taskListsCache || []).filter(l => validId(l.id)).map(l => ({

@@ -6,11 +6,14 @@ import { createHash } from 'node:crypto';
 export async function buildTaskWorkspace(root) {
  const target=resolve(root,'tm2');
  await cp(resolve(import.meta.dirname,'../src/task-workspace'),target,{recursive:true});
- const checklistCss='\n'+await readFile(resolve(target,'checklist.css'),'utf8');
+ const linksSource=await readFile(resolve(target,'task-links.js'),'utf8');
+ await appendFile(resolve(target,'workspace.js'),'\n'+linksSource);
+ const checklistCss='\n'+await readFile(resolve(target,'checklist.css'),'utf8')
+   +'\n'+await readFile(resolve(target,'task-links.css'),'utf8');
  await appendFile(resolve(target,'workspace.css'),checklistCss);
  await appendFile(resolve(root,'css/components.css'),checklistCss);
  const app=resolve(root,'js/app.js');
- const v1=await readFile(app,'utf8');
+ const v1=linksSource+'\n'+await readFile(app,'utf8');
  const anchor='<div class="task-v2-toolbar-right">';
  if(v1.split(anchor).length!==2)throw Error('Task toolbar changed');
  const link='<a class="btn btn-secondary" href="/?view=tasks&amp;workspace=2"><i data-lucide="panels-top-left"></i> ${taskDetailText("Task Manager V2","مدير المهام ٢")}</a>';
@@ -64,6 +67,9 @@ export function mount(host,bridge){
    bundle=bundle.replace(needle,()=>replacement);
  }
  function after(needle,extra){patch(needle,needle+'\n'+extra)}
+ patch('task.description ? escapeHTML(task.description) :','task.description ? taskTextLinks(task.description,escapeHTML,currentLang==="ar") :');
+ patch('<div class="task-comment-content">${escapeHTML(c.content)}</div>',
+       '<div class="task-comment-content" dir="auto">${taskTextLinks(c.content,escapeHTML,currentLang==="ar")}</div>');
  // Web-only entry points. V1 retains its own form and picker.
  after('window.openTaskAssigneePicker = function (taskId) {',
     '    if(taskWorkspaceHost.allowed())return taskWorkspaceHost.replace(taskId);');
