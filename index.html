@@ -570,6 +570,9 @@
                     <h2 data-i18n="crm_workflow_title">Deal Workflow</h2>
                     <p id="dealWorkflowName" class="page-subtitle"></p>
                 </div>
+                <button type="button" id="dealCommentJump" class="btn btn-secondary btn-sm" aria-controls="dealCommentInput" hidden>
+                    <i data-lucide="message-square-plus" aria-hidden="true"></i><span data-i18n="crm_add_comment">Add a comment</span>
+                </button>
                 <button class="btn btn-icon" type="button" onclick="closeDealWorkflowModal()"><i data-lucide="x"></i></button>
             </div>
             <input type="hidden" id="workflowDealId">
@@ -588,6 +591,17 @@
                 <dl id="dealWorkflowSummary" class="deal-workflow-summary"></dl>
                 <div id="dealWorkflowDesignTaskStatus" class="task-crm-design-status-control deal-workflow-design-status-control" hidden></div>
                 <button id="dealQuoteProposalContinue" type="button" class="btn btn-primary" onclick="openPresentationRequestFromWorkflow()" hidden>Quote &amp; Proposal</button>
+            </section>
+            <section class="deal-workflow-section" id="dealCommentsSection">
+                <h3 data-i18n="crm_deal_comments">What's New</h3>
+                <form id="dealCommentForm" hidden class="deal-comment-form" onsubmit="submitCrmDealComment(event)">
+                    <label for="dealCommentInput" data-i18n="crm_add_comment">Add a comment</label>
+                    <textarea id="dealCommentInput" dir="auto" class="form-control" maxlength="4000" rows="3" required></textarea>
+                    <button id="dealCommentSubmit" type="submit" class="btn btn-primary" data-i18n="crm_post_comment">Post comment</button>
+                </form>
+                <p id="dealCommentStatus" role="status"></p>
+                <div id="dealCommentsList" class="deal-comments-list"></div>
+                <div id="dealWatchersPanel" class="deal-watchers-panel" hidden></div>
             </section>
             <section class="deal-workflow-section" id="dealDocumentsSection">
                 <h3 id="dealDocumentsTitle" data-i18n="crm_documents_photos">Documents & Photos</h3>
@@ -629,16 +643,6 @@
                     <i data-lucide="check-circle-2"></i>
                     <span data-i18n="crm_close_project">Close Project</span>
                 </button>
-            </section>
-            <section class="deal-workflow-section" id="dealCommentsSection">
-                <h3 data-i18n="crm_deal_comments">What's New</h3>
-                <div id="dealWatchersPanel" class="deal-watchers-panel" hidden></div>
-                <div id="dealCommentsList" class="deal-comments-list"></div>
-                <form id="dealCommentForm" hidden class="deal-comment-form" onsubmit="submitCrmDealComment(event)">
-                    <label for="dealCommentInput" data-i18n="crm_add_comment">Add a comment</label>
-                    <textarea id="dealCommentInput" class="form-control" maxlength="4000" rows="3" required></textarea>
-                    <button id="dealCommentSubmit" type="submit" class="btn btn-primary" data-i18n="crm_post_comment">Post comment</button>
-                </form>
             </section>
             <section class="deal-workflow-section" id="dealActivitySection">
                 <h3 data-i18n="crm_activity_timeline">Activity Timeline</h3>

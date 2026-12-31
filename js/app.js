@@ -16845,12 +16845,19 @@ window.openDealWorkflowModal = async function (dealId) {
             + (clientForAttribution ? `<div class="deal-workflow-summary-wide"><dt>${escapeHTML(t('crm_client_attribution') || 'Client attribution')}</dt><dd>${renderCrmClientCreatorBadge(clientForAttribution)}</dd></div>` : '')
             + `<div class="deal-workflow-summary-wide deal-presentation-summary"><dt>${escapeHTML(t('crm_technical_description') || 'Technical Presentation / Project Description')}</dt><dd id="dealPresentationAssetsSummary" class="deal-presentation-assets"></dd></div>`;
     }
+    document.getElementById('dealCommentStatus').textContent = '';
+    document.getElementById('dealCommentInput').disabled = false;
+    document.getElementById('dealCommentSubmit').disabled = false;
     activeDealWorkflowContext = { deal, users, workflow, canUseCrm, selectedStage: canonicalDealLifecycleStage(deal.stage) };
     renderDealLifecycle(deal);
     renderDealWorkflowContents(workflow);
     window.resetDealAttachmentUploadForm();
-    document.getElementById('dealWorkflowModal').classList.add('show');
+    const modal = document.getElementById('dealWorkflowModal');
+    modal.classList.add('show');
     updateTranslations();
+    modal.querySelector('.deal-workflow-modal').scrollTop = 0;
+    const thread = document.getElementById('dealCommentsList');
+    thread.scrollTop = thread.scrollHeight;
     updateDealWorkflowStageSaveState();
     if (window.lucide) window.lucide.createIcons();
 };
@@ -17191,13 +17198,14 @@ function renderCrmDealCommentTree(comments, parentId = null, depth = 0, replies 
         const timestamp = comment.created_at
             ? new Date(comment.created_at).toLocaleString(currentLang === 'ar' ? 'ar-SA' : 'en-US')
             : '';
-        return `<article class="deal-comment-item" style="--deal-comment-depth:${Math.min(depth, 4)}">
+        return `<article class="deal-comment-item" data-comment-id="${escapeHTML(comment.id || '')}" style="--deal-comment-depth:${Math.min(depth, 4)}">
             <header><strong>${escapeHTML(author)}</strong><time>${escapeHTML(timestamp)}</time></header>
-            <p>${escapeHTML(comment.content || '')}</p>
-            ${replies ? `<form class="deal-comment-reply-form" onsubmit="submitCrmDealComment(event,'${escapeHTML(comment.id)}')">
-                <textarea class="form-control" rows="2" maxlength="4000" required aria-label="${currentLang === 'ar' ? 'اكتب رداً' : 'Write a reply'}"></textarea>
+            <p dir="auto">${escapeHTML(comment.content || '')}</p>
+            ${replies ? `<details><summary>${taskDetailText('Reply', 'رد')}</summary>
+            <form class="deal-comment-reply-form" onsubmit="submitCrmDealComment(event,'${escapeHTML(comment.id)}')">
+                <textarea dir="auto" class="form-control" rows="2" maxlength="4000" required aria-label="${currentLang === 'ar' ? 'اكتب رداً' : 'Write a reply'}"></textarea>
                 <button type="submit" class="btn btn-secondary btn-sm">${currentLang === 'ar' ? 'رد' : 'Reply'}</button>
-            </form>
+            </form></details>
             ${renderCrmDealCommentTree(comments, comment.id, depth + 1)}` : ''}
         </article>`;
     }).join('');
@@ -17215,12 +17223,21 @@ function renderDealCollaboration(workflow) {
     const commentForm = document.getElementById('dealCommentForm');
     const commentInput = document.getElementById('dealCommentInput');
     const watcherPanel = document.getElementById('dealWatchersPanel');
-    if (commentsHost) {
-        commentsHost.innerHTML = collab.can_comment
-            ? (renderCrmDealCommentTree(collab.comments || []) || `<p class="empty-state-inline">${currentLang === 'ar' ? 'لا توجد تعليقات بعد.' : 'No comments yet.'}</p>`)
-            : `<p class="empty-state-inline">${currentLang === 'ar' ? 'التعليقات متاحة للمكلّف والمراقبين ومدير الموظف أو مشرفه.' : 'Comments are available to the assignee, watchers, and the assignee’s manager or supervisor.'}</p>`;
+    const jump = document.getElementById('dealCommentJump');
+    const canComment = collab.can_comment === true;
+    if (jump) {
+        jump.hidden = !canComment;
+        jump.onclick = canComment ? () => {
+            commentInput.focus({ preventScroll: true });
+            commentForm.scrollIntoView({ block: 'center' });
+        } : null;
     }
-    if (commentForm) commentForm.hidden = collab.can_comment !== true;
+    if (commentsHost) {
+        commentsHost.innerHTML = canComment
+            ? (renderCrmDealCommentTree(collab.comments || []) || `<p class="empty-state-inline">${currentLang === 'ar' ? 'لا توجد تعليقات بعد.' : 'No comments yet.'}</p>`)
+            : `<p class="empty-state-inline">${currentLang === 'ar' ? 'التعليقات غير متاحة. تحقق من صلاحية الوصول إلى الصفقة وحاول مرة أخرى.' : 'Comments unavailable. Check your deal access and try again.'}</p>`;
+    }
+    if (commentForm) commentForm.hidden = !canComment;
     if (commentInput) commentInput.placeholder = currentLang === 'ar' ? 'اكتب تعليقاً على هذه الصفقة…' : 'Write a comment on this deal…';
     if (!watcherPanel) return;
     const watchers = Array.isArray(collab.watchers) ? collab.watchers : [];
@@ -17256,21 +17273,41 @@ window.submitCrmDealComment = async function (event, parentCommentId = null) {
     const content = String(input?.value || '').trim();
     const dealId = document.getElementById('workflowDealId')?.value;
     const context = activeDealWorkflowContext;
-    if (!content || input.disabled || !dealId || String(context?.deal?.id) !== dealId ||
+    if (input.disabled || !dealId || String(context?.deal?.id) !== dealId || context?.postingComment ||
         context.workflow?.collaboration?.can_comment !== true) return;
+    const status = document.getElementById('dealCommentStatus');
+    if (!content || content.length > 4000) {
+        status.textContent = taskDetailText('Enter a comment of up to 4,000 characters.', 'اكتب تعليقاً لا يتجاوز ٤٠٠٠ حرف.');
+        input.focus();
+        return;
+    }
     const submit = form.querySelector('button[type="submit"]');
+    status.textContent = taskDetailText('Posting…', 'جارٍ النشر…');
+    context.postingComment = true;
     submit.disabled = input.disabled = true;
     try {
         const result = await db.addCrmDealComment(dealId, content, parentCommentId);
         if (context !== activeDealWorkflowContext) return;
-        if (!result.success) return showToast(taskDetailText('Could not save the comment.', 'تعذر حفظ التعليق.'), 'danger');
+        if (!result.success) {
+            status.textContent = taskDetailText('Could not post. Check your access and try again.', 'تعذر النشر. تحقق من صلاحياتك وحاول مرة أخرى.');
+            return;
+        }
         input.value = '';
         const collaboration = await db.getDealCollaboration(dealId);
         if (context !== activeDealWorkflowContext) return;
         context.workflow.collaboration = collaboration;
         renderDealCollaboration(context.workflow);
+        const thread = document.getElementById('dealCommentsList');
+        const posted = result.data?.id && Array.from(thread.querySelectorAll('[data-comment-id]'))
+            .find(item => item.dataset.commentId === result.data.id);
+        if (posted) posted.scrollIntoView({ block: 'nearest' });
+        else thread.scrollTop = thread.scrollHeight;
+        status.textContent = collaboration?.can_comment === true
+            ? taskDetailText('Comment posted.', 'تم نشر التعليق.')
+            : taskDetailText('Comment posted. Reopen the deal to check the discussion.', 'تم نشر التعليق. أعد فتح الصفقة للتحقق من المناقشة.');
     } finally {
-        submit.disabled = input.disabled = false;
+        context.postingComment = false;
+        if (context === activeDealWorkflowContext) submit.disabled = input.disabled = false;
     }
 };
 

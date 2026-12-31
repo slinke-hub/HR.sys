@@ -2669,11 +2669,28 @@ button.btn-icon [data-lucide] {
 #updatesDialog > section { display: grid; gap: .6rem; margin-block: 1rem; max-height: 42dvh; overflow-y: auto; }
 #updatesDialog [role="alert"] { color: var(--color-danger); }
 
+.deal-workflow-modal > .modal-header { flex-wrap: wrap; gap: .65rem; }
+.deal-workflow-modal > .modal-header > div { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+#dealCommentJump[hidden] { display: none !important; }
+#dealCommentForm { margin-block: 0 .75rem; grid-template-columns: minmax(0,1fr); }
+#dealCommentForm textarea { width: 100%; min-height: 5rem; text-align: start; }
+#dealCommentSubmit { justify-self: end; }
+#dealCommentStatus:not(:empty) { margin-block: .5rem; font-size: .9rem; }
+#dealWatchersPanel { margin-block: 1rem 0; }
+#dealCommentsList { grid-template-columns: minmax(0,1fr); max-height: min(40dvh, 24rem); overflow-y: auto; }
+#dealCommentsList .deal-comment-item { min-width: 0; margin-inline-start: 0; }
+#dealCommentsList .deal-comment-item .deal-comment-item { margin-top: .6rem; border-inline-start: 3px solid var(--color-primary); }
+#dealCommentsList summary { cursor: pointer; color: var(--color-primary); font-size: .875rem; }
+@media (max-width: 540px) {
+  #dealCommentJump { order: 1; width: 100%; }
+  #dealCommentSubmit { justify-self: stretch; }
+  #dealCommentsList .deal-comment-item { padding: .6rem; }
+}
 .deal-comments-list { display: grid; gap: .6rem; }
 .deal-comment-item { margin-inline-start: calc(var(--deal-comment-depth, 0) * 1rem); padding: .75rem; border: 1px solid var(--color-border); border-radius: .75rem; background: var(--color-surface, #fff); }
-.deal-comment-item > header { display: flex; justify-content: space-between; gap: .75rem; font-size: .85rem; }
+.deal-comment-item > header { display: flex; flex-wrap: wrap; overflow-wrap: anywhere; justify-content: space-between; gap: .75rem; font-size: .85rem; }
 .deal-comment-item time { color: var(--color-text-secondary); font-size: .72rem; }
-.deal-comment-item > p { margin: .5rem 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.deal-comment-item > p { text-align: start; margin: .5rem 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .deal-comment-form, .deal-comment-reply-form, .deal-watcher-add-form { display: grid; gap: .5rem; margin-top: .75rem; }
 .deal-comment-form textarea, .deal-comment-reply-form textarea { resize: vertical; }
 .deal-watcher-list { display: flex; flex-wrap: wrap; gap: .4rem; }
