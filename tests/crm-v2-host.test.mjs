@@ -47,6 +47,10 @@ try {
         fetchDeals:async()=>deals, fetchProjectAssignmentEmployees:async()=>[{id:'a',full_name:'Test employee'}],
         markDealLost:async(id,reason)=>{writes.push(['lost',id,reason]);return new Promise(done=>{window.finishLoss=done;});},
         replaceDealPresentationAttachments:async(id,actor,entries,options)=>{
+          if(options.enterDiscussion) {
+            writes.push(['enter',id,actor,entries.map(e=>e.category),options.preserveExisting]);
+            return new Promise(done=>{window.finishUpload=result=>done({...result,discussionSubmitted:true});});
+          }
           writes.push(['upload',id,actor,entries.map(e=>e.category),options.preserveExisting]);
           return new Promise(done=>{window.finishUpload=done;});
         },
@@ -75,14 +79,14 @@ try {
   const submit=selector=>page.$eval(selector,form=>form.requestSubmit());
   await move('QUALIFICATION','DISCUSSION');
   await page.waitForSelector('#crmPresentationRequestModal.show');
-  assert.deepEqual(await page.evaluate(()=>savedMove),['QUALIFICATION','DISCUSSION']);
+  assert.equal(await page.evaluate(()=>window.savedMove),undefined);
   assert.equal(await page.$eval('#presentationRequestDealId',e=>e.value),'QUALIFICATION');
-  assert.equal(await page.$eval('#crmPresentationRequestHelp',e=>e.textContent),'You can submit the quotation on its own.');
+  assert.match(await page.$eval('#crmPresentationRequestHelp',e=>e.textContent),/quotation to move to Discussion/);
   assert.match(await page.$eval('#presentationProposalSection .form-label',e=>e.textContent),/optional/);
   assert.doesNotMatch(await page.$eval('#presentationProposalSection',e=>e.textContent),/\*/);
   assert.equal(await page.$('#skipCrmDocuments'),null);
   await page.click('#crmPresentationRequestModal .modal-header button');
-  await page.waitForSelector('#crm-col-DISCUSSION #deal-card-QUALIFICATION');
+  await page.waitForSelector('#crm-col-QUALIFICATION #deal-card-QUALIFICATION');
   assert.equal(await page.$('.modal.show'),null);
   assert.deepEqual(await writes(),[]);
   await page.setViewport({width:360,height:740});
@@ -98,17 +102,17 @@ try {
   });
   await page.waitForSelector('#crmPresentationRequestModal.show');
   assert.equal(await page.$eval('#presentationRequestDealId',e=>e.value),'drag');
-  assert.equal(await page.$eval('#crmPresentationRequestHelp',e=>e.textContent),'يمكنك تقديم عرض السعر وحده.');
+  assert.equal(await page.$eval('#crmPresentationRequestHelp',e=>e.textContent),'ارفع عرض السعر للانتقال إلى المناقشة. ملف المقترح اختياري.');
   assert.match(await page.$eval('#presentationProposalSection .form-label',e=>e.textContent),/اختياري/);
   assert.doesNotMatch(await page.$eval('#presentationProposalSection',e=>e.textContent),/\*/);
   assert.ok(await page.$eval('#sendPresentationApprovalBtn',el=>el.scrollWidth<=el.clientWidth));
   assert.equal(await page.$('#skipCrmDocuments'),null);
   await page.click('#crmPresentationRequestModal .modal-header button');
-  await page.waitForSelector('#crm-col-DISCUSSION #deal-card-drag');
+  await page.waitForSelector('#crm-col-QUALIFICATION #deal-card-drag');
   await page.evaluate(()=>{document.documentElement.dir='ltr';window.currentLang='en';window.taskDetailText=en=>en;});
   await page.setViewport({width:1024,height:768});
   assert.deepEqual(await writes(),[]);
-  console.log('PASS Discussion opens the optional upload prompt from the menu and RTL drag-and-drop, and closing keeps the saved stage');
+  console.log('PASS Discussion opens the optional upload prompt from the menu and RTL drag-and-drop, and closing keeps Qualification');
 
   await move('NEGOTIATION','LOST');
   await page.waitForSelector('#lostReasonModal.show');
@@ -171,7 +175,7 @@ try {
   console.log('PASS quote and proposal submission preserves files, stable intent during upload, Discussion grouping');
 
   for (const [id,withPdf] of [['QUALIFICATION',false],['drag',true]]) {
-    await page.click('#deal-card-'+id+' .v2-docs');
+    await move(id,'DISCUSSION');
     await page.waitForSelector('#crmPresentationRequestModal.show');
     assert.equal(await page.$('#presentationProposalSection [required]'),null);
     assert.ok(await page.$('#presentationQuoteFile:required'));
@@ -193,10 +197,19 @@ try {
     assert.ok(await page.$eval('#crmPresentationRequestForm',e=>e.checkValidity()));
     await submit('#crmPresentationRequestForm');
     await page.waitForFunction(()=>!!window.finishUpload);
+    assert.ok(await page.$('#crm-col-QUALIFICATION #deal-card-'+id));
+    if(!withPdf){
+      await page.evaluate(()=>finishUpload({success:false,error:new Error('Upload failed')}));
+      await page.waitForSelector('#sendPresentationApprovalBtn:enabled');
+      assert.ok(await page.$('#crm-col-QUALIFICATION #deal-card-'+id));
+      await page.evaluate(()=>{window.finishUpload=null});
+      await submit('#crmPresentationRequestForm');
+      await page.waitForFunction(()=>!!window.finishUpload);
+    }
     await page.evaluate(()=>finishUpload({success:true}));
     await page.waitForSelector('#crmPresentationRequestModal.show',{hidden:true});
     const categories=withPdf?['QUOTATION','PROPOSAL']:['QUOTATION'];
-    assert.deepEqual((await writes()).slice(start),[['upload',id,'fixture',categories,true],['submit',id]]);
+    assert.deepEqual((await writes()).slice(start),Array(withPdf?1:2).fill(['enter',id,'fixture',categories,true]));
     assert.ok(await page.$('#crm-col-DISCUSSION #deal-card-'+id));
   }
   console.log('PASS quotation alone, blank proposal rows, and optional PDF without description');
@@ -335,6 +348,8 @@ try {
   await page.click('#dealWorkflowStageSave');
   await page.waitForSelector(back+'[open]');
   await confirmBack();
+  // The card can already be in Qualification after cancelling the document dialog.
+  await page.waitForSelector('#dealWorkflowModal.show',{hidden:true});
   await page.waitForSelector('#crm-col-QUALIFICATION #deal-card-sample');
   assert.equal(await page.$('#dealWorkflowModal.show'),null);
   assert.deepEqual(await page.evaluate(()=>moves),[['sample','NEGOTIATION',['a','b']]]);
@@ -373,7 +388,7 @@ try {
   console.log('PASS previous stage confirmation, cancel, stale files, empty deal and successful removal');
   await openDetails('WON');
   assert.equal(await page.$('#dealLifecycleStepper button:enabled'),null);
-  assert.deepEqual(await page.evaluate(()=>stageWrites),[['sample','QUALIFICATION'],['sample','DISCUSSION']]);
+  assert.deepEqual(await page.evaluate(()=>stageWrites),[['sample','QUALIFICATION']]);
   assert.deepEqual(errors,[]);
   console.log('PASS deal details, Lead, all open loss paths, document and order routing, Won stays closed');
 } finally {await browser.close();}

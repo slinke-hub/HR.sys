@@ -4,3 +4,19 @@
 .task-web-link input{display:block;width:100%;min-width:0}
 .task-web-link :is(a,button):focus-visible{outline:2px solid currentColor;outline-offset:2px}
 @media(pointer:coarse){.task-web-link .task-copy-link{min-height:44px}}
+.tm-links-editor,.tm-shared-links{min-width:0;display:grid;gap:.55rem;margin-block:.8rem;padding:.8rem;border:1px solid var(--border,var(--border-color,#52647b));border-radius:12px}
+.tm-links-head,.tm-link-rows>div,.tm-shared-links .task-web-link{min-width:0;display:flex;align-items:center;justify-content:space-between;gap:.5rem}
+.tm-link-rows{min-width:0;display:grid;gap:.5rem}
+.tm-link-rows:empty,.tm-links-editor small:empty{display:none}
+.tm-link-rows input,.tm-shared-links a{min-width:0;flex:1;overflow-wrap:anywhere}
+.tm-links-editor button,.tm-shared-links button{flex:none;min-height:40px;min-width:40px}
+.tm-link-rows input[aria-invalid=true]{border-color:#f87171}
+.tm-shared-links .task-web-link{flex-wrap:wrap}
+.tm-shared-links .task-web-link input{flex-basis:100%}
+.tm-links-head{flex-wrap:wrap}
+@media(pointer:coarse){.tm-links-editor button,.tm-shared-links button,.tm-link-rows input{min-height:44px}}
+.tm-completion-link{display:flex;flex-wrap:wrap;align-items:center;gap:.5rem;margin-block:.35rem .85rem;min-width:0}
+.tm-completion-link [hidden]{display:none!important}
+.tm-completion-link input{min-width:0;flex:1 1 14rem}
+.tm-completion-link button{min-height:40px;white-space:normal}
+@media(max-width:540px){.tm-completion-link input{order:-1;flex-basis:100%}}

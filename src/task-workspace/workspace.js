@@ -775,7 +775,9 @@ function listEditor(t){
  ${field(L('title'),input('title',t.title,'text','required dir="auto" maxlength="180"'))}
  ${field(L('priority'),select('priority',priorities,t.priority))}
  ${field(tr('Instructions','التعليمات'),`<textarea name="description" dir="auto" maxlength="700">${esc(t.description)}</textarea>`)}
- ${submit()}</form>`)
+ <div class="tm-links-slot"></div>
+ ${submit()}</form>`);
+ connectLinks($('#listEdit'),t)
 }
 function listChoice(parent){
  const available=lists().filter(l=>l.add);
@@ -787,6 +789,87 @@ function picker(){
  return `<fieldset><legend>${L('people')}</legend>${input('find','','search',`aria-label="${tr('Search employees','بحث عن موظف')}" placeholder="${tr('Search employees','بحث عن موظف')}"`)}<div class="picks">${eligible().map(p=>`<label>${input('assignee',p.id,'checkbox')} ${face(p.id)} ${esc(name(p.id))}</label>`).join('')}</div></fieldset>`
 }
 // Both edit dialogs keep their own unsaved copy until the task is saved.
+function linkEditor(initial,changed){
+ const box=document.createElement('section');
+ box.className='tm-links-editor';
+ box.setAttribute('aria-label',tr('Task links','روابط المهمة'));
+ box.innerHTML=`<div class="tm-links-head"><strong>${tr('Links','الروابط')}</strong>
+ <button type="button" class="btn btn-secondary tm-link-add">＋ ${tr('Add link','إضافة رابط')}</button></div>
+ <div class="tm-link-rows"></div><small role="status"></small>`;
+ const rows=box.querySelector('.tm-link-rows'),add=box.querySelector('button'),hint=box.querySelector('small');
+ function validate(){
+   const urls=[];
+   let error='';
+   for(const [i,row] of Array.from(rows.children).entries()){
+     const input=row.querySelector('input'),value=input.value.trim();
+     input.setAttribute('aria-label',tr('Web address','عنوان الرابط')+' '+(i+1));
+     row.querySelector('button').setAttribute('aria-label',tr('Remove link','إزالة الرابط')+' '+(i+1));
+     let problem='';
+     if(value){
+       const href=taskWebAddress(value);
+       if(!href)problem=tr('Use a valid HTTP or HTTPS link without login details.','أدخل رابط HTTP أو HTTPS صالحًا دون بيانات تسجيل الدخول.');
+       else if(urls.includes(href))problem=tr('This link is already on the task.','هذا الرابط موجود بالفعل في المهمة.');
+       else urls.push(href);
+     }
+     input.setCustomValidity(problem);
+     input.setAttribute('aria-invalid',String(!!problem));
+     error||=problem
+   }
+   add.disabled=rows.children.length>=10;
+   hint.textContent=error||(add.disabled?tr('Maximum 10 links','الحد الأقصى ١٠ روابط'):'');
+   return error?null:urls
+ }
+ function insert(value=''){
+   const row=document.createElement('div');
+   row.innerHTML='<input type="text" inputmode="url" dir="ltr" class="form-control" autocomplete="off" spellcheck="false" placeholder="https://…" maxlength="2048"><button type="button" class="btn btn-secondary">×</button>';
+   const input=row.querySelector('input');
+   input.value=value;
+   input.addEventListener('input',()=>{validate();changed()});
+   row.querySelector('button').onclick=()=>{
+     const next=row.nextElementSibling||row.previousElementSibling;
+     row.remove();validate();changed();
+     (next?.querySelector('input')||add).focus()
+   };
+   rows.append(row);
+   return input
+ }
+ for(const value of initial)insert(value);
+ add.onclick=()=>{const item=insert();validate();item.focus()};
+ validate();
+ return {box,read:validate}
+}
+function connectLinks(form,t){
+ const editor=linkEditor(t.web_links||[],()=>{dirty=true});
+ form.querySelector('.tm-links-slot').replaceWith(editor.box);
+ form.linkValues=editor.read;
+}
+function canManageLinks(t){
+ return t.manage||t.edit_list||(!t.native_task&&bridge?.actions(t.id).edit)
+}
+function taskResources(t){
+ const entries=(t.web_links||[]).map(value=>{
+   let url;
+   try{url=new URL(value)}catch{return ''}
+   if(!['https:','http:'].includes(url.protocol)||url.username||url.password)return '';
+   const label=tr('Copy link','نسخ الرابط');
+   return `<bdi class="task-web-link" dir="ltr"><a href="${esc(url.href)}" target="_blank" rel="noopener noreferrer">${esc(url.href)}</a><button type="button" class="task-copy-link" aria-label="${label} · ${esc(url.hostname)}">${label}</button></bdi>`
+ }).join('');
+ const manage=canManageLinks(t);
+ if(!manage&&!entries)return '';
+ return `<section class="tm-shared-links"><div class="tm-links-head"><strong>${tr('Links','الروابط')}</strong>
+ ${manage?btn('manageLinks',entries?tr('Manage links','إدارة الروابط'):tr('Add link','إضافة رابط'),'link','',t.id):''}</div>${entries}</section>`
+}
+function manageLinks(t){
+ if(!t||!canManageLinks(t)||loading)return;
+ if(dirty)return message(tr('Save your other changes first.','احفظ تغييراتك الأخرى أولاً.'));
+ popup(tr('Task links','روابط المهمة'),`<form id="taskLinks" data-id="${t.id}"><bdi>${esc(t.title)}</bdi>
+ <div class="tm-links-slot"></div>
+ <div class="bar">${btn('linksBack',tr('Cancel','إلغاء'))}<span class="grow"></span>${submit(tr('Save links','حفظ الروابط'))}</div></form>`);
+ const form=$('#taskLinks');
+ connectLinks(form,t);
+ if(!t.web_links?.length)form.querySelector('.tm-link-add').click();
+ else form.querySelector('.tm-link-rows input')?.focus();
+}
 function checklistEditor(items,changed){
  const box=document.createElement('section');
  box.className='tm-checklist';
@@ -888,6 +971,7 @@ function editor(t={},parent=null,source='create',col='todo'){
  ${!edit&&S.complete?'<div id="createSummary"></div>':''}
  <div id="taskDateError" class="field-error" role="alert"></div>
  ${field(tr('Instructions','التعليمات'),`<textarea dir="auto" name="description" maxlength="700">${esc(t.description)}</textarea>`)}
+ <div class="tm-links-slot"></div>
  ${edit?'':field(tr('Attach after creation · 250 KB max','إرفاق بعد الإنشاء · ٢٥٠ كيلوبايت كحد أقصى'),'<input type="file" name="initialFile" accept=".txt,.png,.jpg,.jpeg,.pdf">')}
  <details ${edit?'open':''}><summary>${tr('More options','خيارات إضافية')}</summary>
  ${!edit&&S.scheduling?`<p class="subtle">${tr('After saving, use Schedule in task details for reminders or unassigned repeats.','بعد الحفظ، افتح الجدولة في تفاصيل المهمة للتذكير أو التكرار دون إسناد.')}</p>`:''}
@@ -901,6 +985,7 @@ function editor(t={},parent=null,source='create',col='todo'){
  ${edit?'':'<div id="checklistError" class="field-error" role="alert"></div>'}
  </details><div class="bar">${btn('saveTemplate',tr('Save as template','حفظ كقالب'))}${submit(edit?null:tr('Create unassigned','إنشاء دون إسناد'))}</div><div id="templateStatus" role="status"></div></form>`,true)
  const form=$('#editor');
+ connectLinks(form,t);
  form.addEventListener('invalid',e=>{const details=e.target.closest('details');if(details)details.open=true},true);
  if(!edit)form.addEventListener('change',()=>{
    form.querySelector('[type=submit]').textContent=form.querySelector('[name=assignee]:checked')?tr('Continue','متابعة'):tr('Create unassigned','إنشاء دون إسناد')
@@ -1114,6 +1199,7 @@ function details(t){
  ${t.edit_list&&!t.manage?btn('listEdit',tr('Edit list task','تعديل مهمة القائمة'),'pencil','',t.id):''}
  ${execution(t)}
  <p dir="auto" class="task-instructions">${taskTextLinks(t.description,esc,ar)}</p>
+ ${taskResources(t)}
  <div id="dependencies"></div>
  <details class="context-actions"><summary>${tr('More actions & details','إجراءات وتفاصيل إضافية')}</summary>
  <div class="bar">${t.manage?btn('assign',tr('Reassign','إعادة الإسناد'),'users','',t.id)+btn('edit',tr('Edit','تعديل'),'pencil','',t.id):''}${scheduleButton(t)}</div><div class="bar actions">${sharedControls(t)}</div>
@@ -1227,7 +1313,8 @@ function requestCompletion(items,destination=''){
  <button type="submit" class="primary" disabled>${tr('Confirm completion','تأكيد الإكمال')}</button></div></form>`);
  const form=$('#completion');
  const fields=[...form.querySelectorAll('textarea')];
- const valid=()=>fields.every(field=>hasSummary(field.value)&&field.value.length<=800);
+ fields.forEach(field=>addCompletionLinkControl(field,ar));
+ const valid=()=>fields.every(field=>!field.pendingLink()&&hasSummary(field.value)&&field.value.length<=800);
  form.addEventListener('input',()=>{form.querySelector('[type=submit]').disabled=!valid()});
  // Bind the versions shown at prompt time. Never re-target an open dialog on refresh.
  const original=targets(rows);
@@ -1301,6 +1388,8 @@ async function click(el){
  if(act==='shared')return sharedAction(el.dataset.action,id);
  if(act==='lists')return listHub();
  if(act==='sharing'&&S.lists)return sharing(listById(id));
+ if(act==='manageLinks')return manageLinks(t);
+ if(act==='linksBack'){dirty=false;return details(t)}
  if(act==='listEdit'&&t?.edit_list)return listEditor(t);
  if(act==='watchers'&&Array.isArray(t?.own_watchers)){
    popup(watchersLabel(),`<form id="watchers" data-id="${t.id}"><p dir="auto">${esc(t.title)}</p>${watcherFields(t.own_watchers)}${submit()}</form>`);
@@ -1453,7 +1542,9 @@ async function click(el){
 
 function payload(form){
  const data=Object.fromEntries(new FormData(form)),t=task(form.dataset.id),parent=task(form.dataset.parent);
+ const links=form.linkValues?.();
  return {op:form.dataset.op,title:data.title.trim(),priority:data.priority,description:data.description,category:data.category,
+ ...(links&&(links.length||t?.web_links?.length)?{web_links:links}:{}),
  ...(!t&&S.lists?{list:data.taskList||null,watchers:new FormData(form).getAll('watcher')}:{}),
  status:data.status,...(data.status==='completed'?{summary:data.summary?.trim()}:{}),project:data.project||parent?.project_id||(t?.parent_task_id?t.project_id:null),parent:parent?.id||null,related:data.related||null,
  progress:data.progress||null,estimate:data.estimate||null,start:data.start||null,due:data.due||t?.invalidDue||null,
@@ -1481,6 +1572,7 @@ async function attachCreated(result,file){
 }
 async function submitForm(form){
  if(form.id==='completion')return form.saveCompletion();
+ if(form.linkValues&&form.linkValues()===null)return form.reportValidity();
  if(form.id==='editor'){
   const summary=form.querySelector('[name=summary]');
   if(summary&&!summary.disabled&&!hasSummary(summary.value)){
@@ -1499,7 +1591,13 @@ async function submitForm(form){
    return
  }
  if(form.id==='watchers')return mutate({op:'watchers',id,version:t.updated_at,watchers:fd.getAll('watcher')});
- if(form.id==='listEdit')return mutate({op:'list-edit',id,version:t.updated_at,title:data.title.trim(),description:data.description,priority:data.priority});
+ if(form.id==='taskLinks'){
+   const links=form.linkValues();
+   if(JSON.stringify(links)===JSON.stringify(t.web_links||[])){dirty=false;return details(t)}
+   if(await mutate({op:'links',id,version:t.updated_at,web_links:links}))details(task(id));
+   return
+ }
+ if(form.id==='listEdit')return mutate({op:'list-edit',id,version:t.updated_at,title:data.title.trim(),description:data.description,priority:data.priority,web_links:form.linkValues()});
  if(form.id==='reason')return perform(t,form.dataset.mode,data);
  if(form.id==='schedule')return saveSchedule(form);
  if(form.id==='filterForm'){filters={...filters,...data};selected.clear();page=0;dirty=false;modal.close();return render()}
@@ -1553,6 +1651,7 @@ async function change(el){
    const container=$('#createSummary');
    if(el.value==='completed'){
      container.innerHTML=summaryField(tr('What was completed?','ماذا تم إنجازه؟'));
+     addCompletionLinkControl(container.querySelector('textarea'),ar);
      container.querySelector('textarea').focus()
    }else container.replaceChildren();
    return
@@ -1636,6 +1735,11 @@ const ready=boot().then(()=>{
 });
 return {
  ready,replace:id=>replaceLegacy(task(id)),refresh:requestSync,native:id=>!!task(id)?.native_task,
+ legacyLinks(id,changed){
+  const t=task(id);
+  if(!t||t.native_task||!bridge?.actions(id).edit||!Array.isArray(t.web_links))return null;
+  return linkEditor(t.web_links,changed)
+ },
  legacyChecklist(id,changed){
   const t=task(id);
   if(!t||t.native_task||!Array.isArray(t.checklist)||!bridge?.actions(id).edit)return null;
