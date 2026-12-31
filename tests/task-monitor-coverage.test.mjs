@@ -33,7 +33,7 @@ test('delayed scheduled runs count when observed and manual checks stay separate
   assert.equal(result.gaps,1);
   assert.equal(result.supplemental.length,2);
   assert.deepEqual(result.slots.slice(0,4).map(s=>s.state),['Covered','Gap','Covered','Upcoming']);
-  assert.match(report(result),/12-31 09:00 \| 12-31 15:00 \| Gap/);
+  assert.match(report(result),/01-01 09:00 \| 01-01 15:00 \| Gap/);
 });
 
 test('an open interval is not a failure and a backup can cover it only once',()=>{
@@ -80,7 +80,7 @@ test('read each attempt and preserve a failed first attempt even after recovery'
   assert.match(report(result),/42\.1/);
   assert.match(report(result),/42\.2/);
   assert.throws(()=>loadAttempts(()=>Array(500)),/truncated/);
-  assert.ok(calls[0].includes('2026-12-31T00:00:00Z..2027-01-06T23:59:59Z'));
+  assert.ok(calls[0].includes('2027-01-01T00:00:00Z..2027-01-07T23:59:59Z'));
   const one={databaseId:7,attempt:1,event:'schedule'};
   assert.throws(()=>loadAttempts(cmd=>cmd==='run'?[one]:{jobs:[]}),/ambiguous/);
   assert.throws(()=>loadAttempts(cmd=>cmd==='run'?[one,one]:{jobs:[check(1,start).job]}),/duplicate/);
@@ -97,7 +97,7 @@ test('the same schedule verifies first and offers twelve starts per interval thr
     assert.ok(['17','47'].includes(minutes));
     assert.equal(hours,'*');
     assert.equal(dow,'*');
-    const [first,last]=days.split('-').map(Number);
+    const [first,last=first]=days.split('-').map(Number);
     for(let day=first;day<=last;day++)for(let hour=0;hour<24;hour++)for(const minute of minutes.split(',')){
       times.push(Date.UTC(month==='12'?2026:2027,Number(month)-1,day,hour,Number(minute)));
     }
@@ -105,9 +105,9 @@ test('the same schedule verifies first and offers twelve starts per interval thr
   assert.equal(firstSlot,start);
   assert.equal(end-start,28*cadence);
   assert.equal(cadence,6*3600000);
-  assert.ok(yml.includes('2026-12-30 17:00:00') && yml.includes('2027-01-07 00:00:00'));
+  assert.ok(yml.includes('2026-12-31 06:00:00') && yml.includes('2027-01-08 00:00:00'));
   assert.equal(new Set(times).size,times.length);
-  assert.equal(times.filter(t=>t>=trial && t<start).length,14);
+  assert.equal(times.filter(t=>t>=trial && t<start).length,36);
   const slots=coverage([],start).slots;
   for(const [index,{from,until}] of slots.entries()){
     const scheduled=times.filter(ms=>ms>=from&&ms<until).sort((a,b)=>a-b);
@@ -167,7 +167,7 @@ test('only two separate successful scheduled first attempts on repaired main can
 });
 import {timerAttempts,automaticTrial,weekAttempts} from '../scripts/task-monitor-coverage.mjs';
 const mainSha='d'.repeat(40);
-function fixture(time=Date.parse('2026-12-30T17:15:00Z')) {
+function fixture(time=Date.parse('2026-12-31T06:15:00Z')) {
   const stamp=t=>new Date(t).toISOString();
   const run={id:517,head_sha:mainSha,created_at:stamp(time),event:'push',head_branch:'main',
     path:'.github/workflows/task-v2-timers.yml',run_attempt:1};
@@ -195,7 +195,7 @@ function fixture(time=Date.parse('2026-12-30T17:15:00Z')) {
 
 test('a main clock can cover both trials and every slot even with no cron delivery',()=>{
   const {read}=fixture();
-  const before=Date.parse('2026-12-30T17:23:00Z');
+  const before=Date.parse('2026-12-31T06:23:00Z');
   assert.equal(automaticTrial(mainSha,before,read).length,1);
   assert.deepEqual(automaticTrial(mainSha,start,read).map(r=>r.jobId),[701,702]);
   const attempts=weekAttempts(mainSha,read);
@@ -257,8 +257,9 @@ test('bounded clock has read-only probes, actual wait rules and no dispatch or d
   }
   const probes=y=>y.slice(y.indexOf('      - name: '+live),y.indexOf('      - name: Record observed coverage'));
   assert.ok(probes(file).length>700);
-  assert.ok(file.includes("github.event.before == 'a04e49fa73ef83fe4995a7564692d8bff70db9fb'"));
-  assert.ok(probes(file).includes('1b6f07d4f8b42fb7d96dcc04'));
+  assert.ok(file.includes("github.event.before == '416c119f3008ff3f6b9e049fcf908fdab46be468'"));
+  assert.ok(probes(file).includes('c0c94ee65be3c5f7f94876c2'));
+  assert.ok(probes(file).includes('CRM_BUILD_DIR="$PWD/www-vercel" node tests/crm-workflow-comments.browser.test.cjs'));
   assert.ok(probes(file).includes('RADAR_BUILD_DIR="$PWD/www-vercel" node tests/employees-radar-privacy.test.cjs'));
   assert.equal(probes(file),probes(regular));
 });
