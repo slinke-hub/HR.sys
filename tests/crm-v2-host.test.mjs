@@ -348,6 +348,8 @@ try {
   await page.click('#dealWorkflowStageSave');
   await page.waitForSelector(back+'[open]');
   await confirmBack();
+  // The card can already be in Qualification after cancelling the document dialog.
+  await page.waitForSelector('#dealWorkflowModal.show',{hidden:true});
   await page.waitForSelector('#crm-col-QUALIFICATION #deal-card-sample');
   assert.equal(await page.$('#dealWorkflowModal.show'),null);
   assert.deepEqual(await page.evaluate(()=>moves),[['sample','NEGOTIATION',['a','b']]]);
