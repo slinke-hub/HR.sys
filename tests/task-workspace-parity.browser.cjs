@@ -59,6 +59,8 @@ function fixture(){
 }
 async function offlinePage(browser,errors){
  const page=await browser.newPage();page.setDefaultTimeout(4000);
+ // Loading all intercepted test assets can take longer on shared runners.
+ page.setDefaultNavigationTimeout(20000);
  page.on('pageerror',e=>errors.push(e.stack?.slice(0,350)||e.message));
  page.on('console',m=>{if(m.type()==='error')errors.push(m.text().slice(0,460))});
  await page.evaluateOnNewDocument(()=>Object.defineProperty(navigator,'serviceWorker',{value:undefined,configurable:true}));

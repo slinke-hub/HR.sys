@@ -257,7 +257,7 @@ test('bounded clock has read-only probes, actual wait rules and no dispatch or d
   }
   const probes=y=>y.slice(y.indexOf('      - name: '+live),y.indexOf('      - name: Record observed coverage'));
   assert.ok(probes(file).length>700);
-  assert.ok(file.includes("github.event.before == '416c119f3008ff3f6b9e049fcf908fdab46be468'"));
+  assert.ok(file.includes("github.event.before == '8437644842f615136bdda7ba69426360fc69df44'"));
   assert.ok(probes(file).includes('c0c94ee65be3c5f7f94876c2'));
   assert.ok(probes(file).includes('CRM_BUILD_DIR="$PWD/www-vercel" node tests/crm-workflow-comments.browser.test.cjs'));
   assert.ok(probes(file).includes('RADAR_BUILD_DIR="$PWD/www-vercel" node tests/employees-radar-privacy.test.cjs'));

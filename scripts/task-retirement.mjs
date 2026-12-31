@@ -16,17 +16,18 @@ const before='c0c94ee65be3c5f7f94876c2', after='13629c9db0bb372822c816ae';
 const branch='codex/v2-jan3-candidate';
 const earliest=Date.parse('2027-01-08T00:30:00Z');
 const cutoff=Date.parse('2027-01-08T20:30:00Z'); // leave 30 minutes for recovery before midnight in Riyadh
-const previous='416c119f3008ff3f6b9e049fcf908fdab46be468';
+const previous='8437644842f615136bdda7ba69426360fc69df44';
 const guardFiles=[
   "scripts/task-retirement.mjs",
   "tests/task-retirement.test.mjs",
   ".github/workflows/task-retirement.yml",
-  ".github/workflows/task-v2-monitor.yml",
-  "scripts/task-monitor-coverage.mjs",
+  "tests/task-workspace-parity.browser.cjs",
   "tests/task-monitor-coverage.test.mjs",
   ".github/workflows/task-v2-timers.yml"
 ];
-const files=[...guardFiles,'package.json','package-lock.json','css/performance.css','js/performance.js','src/admin-report.mjs','tests/admin-report.test.cjs',
+// The pinned candidate also edits the parity scenarios. The navigation limit must survive the test merge.
+const files=[...guardFiles.filter(f=>f!=='tests/task-workspace-parity.browser.cjs'),
+  '.github/workflows/task-v2-monitor.yml','scripts/task-monitor-coverage.mjs','package.json','package-lock.json','css/performance.css','js/performance.js','src/admin-report.mjs','tests/admin-report.test.cjs',
   'js/app.js','js/db.js','tests/employees-radar-privacy.test.cjs','supabase/migrations/20261230170000_employees_radar_time_privacy.sql',
   'index.html','css/components.css','tests/crm-workflow-comments.browser.test.cjs','tests/crm-deal-viewer-comments.staging.sql','supabase/migrations/20261231090000_crm_deal_viewer_comments.sql'];
 function requireThat(ok,message){ if(!ok) throw new Error(message); }
@@ -70,7 +71,7 @@ function api(path,method='GET',body){
     input:JSON.stringify(body),encoding:'utf8',stdio:['pipe','pipe','pipe'],timeout:30000}));
 }
 const current=()=>api('commits/main');
-// Require a single monitor-only commit based directly on the CRM comments merge.
+// Require a single monitor-only commit based directly on the CRM monitoring merge.
 export function stableBase(base,update,compare){
   return base.parents?.length===2 && base.parents[0].sha===previous &&
     base.parents[1].sha===update.sha && update.parents?.length===1 && update.parents[0].sha===previous &&
