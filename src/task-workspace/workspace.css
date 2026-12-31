@@ -596,3 +596,11 @@ dialog #change button.solo{min-width:44px}
 .members input[type=checkbox]{flex:none;width:1.15rem;height:1.15rem;accent-color:var(--aqua)}
 .watch-box summary{color:var(--aqua)}
 [data-watch-count]{font-variant-numeric:tabular-nums;background:var(--panel);padding:.1rem .55rem;border-radius:1rem}
+
+/* Completion notes stay within the dialog at phone widths. */
+.task-instructions{white-space:pre-wrap;overflow-wrap:anywhere}
+.completion-entry{display:grid;gap:.5rem;margin-block:1rem;min-width:0;overflow-wrap:anywhere}
+.completion-entry textarea{resize:vertical;width:100%;min-width:0;min-height:6rem;line-height:1.5;font-size:max(16px,1rem)}
+#completion .bar{flex-wrap:wrap;gap:.6rem}
+#completion button{min-height:44px;white-space:normal}
+#completion .primary:disabled{opacity:.55;cursor:not-allowed}
