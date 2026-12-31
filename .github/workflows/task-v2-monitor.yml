@@ -3,11 +3,11 @@ name: Task Manager V2 monitor
 on:
   workflow_dispatch:
   schedule:
-    # UTC. The same half-hour cadence is tested on Dec 30 and observed for seven days.
-    - cron: '17 * 30-31 12 *'
-    - cron: '47 * 30-31 12 *'
-    - cron: '17 * 1-6 1 *'
-    - cron: '47 * 1-6 1 *'
+    # UTC. The same half-hour cadence is tested on Dec 31 and observed for seven days.
+    - cron: '17 * 31 12 *'
+    - cron: '47 * 31 12 *'
+    - cron: '17 * 1-7 1 *'
+    - cron: '47 * 1-7 1 *'
 
 permissions:
   contents: read
@@ -27,10 +27,10 @@ jobs:
         id: window
         run: |
           now=$(date -u +%s)
-          if (( now >= $(date -u -d '2026-12-30 17:00:00' +%s) && now < $(date -u -d '2027-01-07 00:00:00' +%s) )); then
+          if (( now >= $(date -u -d '2026-12-31 06:00:00' +%s) && now < $(date -u -d '2027-01-08 00:00:00' +%s) )); then
             echo 'active=true' >> "$GITHUB_OUTPUT"
             # Report every trial result, then during the second hour of each six-hour slot.
-            if (( now < $(date -u -d '2026-12-31 00:00:00' +%s) || now / 3600 % 6 == 1 )); then
+            if (( now < $(date -u -d '2027-01-01 00:00:00' +%s) || now / 3600 % 6 == 1 )); then
               echo 'report=true' >> "$GITHUB_OUTPUT"
             fi
           else
@@ -57,7 +57,7 @@ jobs:
         shell: bash
         run: |
           node scripts/check-task-workspace.mjs | tee "$RUNNER_TEMP/task-public-check.txt"
-          grep -Fx 'Public task routes and both JavaScript fingerprints verified for release 1b6f07d4f8b42fb7d96dcc04' "$RUNNER_TEMP/task-public-check.txt"
+          grep -Fx 'Public task routes and both JavaScript fingerprints verified for release c0c94ee65be3c5f7f94876c2' "$RUNNER_TEMP/task-public-check.txt"
       - name: Test the web build with synthetic tasks in an isolated browser
         id: synthetic
         if: "!cancelled() && steps.window.outputs.active == 'true' && steps.live.outcome != 'skipped'"
@@ -72,6 +72,7 @@ jobs:
           node tests/task-workspace-parity.browser.cjs
           node tests/task-simple.browser.cjs
           node tests/task-lists.browser.cjs
+          CRM_BUILD_DIR="$PWD/www-vercel" node tests/crm-workflow-comments.browser.test.cjs
           RADAR_BUILD_DIR="$PWD/www-vercel" node tests/employees-radar-privacy.test.cjs
       - name: Record observed coverage
         if: always() && steps.window.outputs.active == 'true'
@@ -103,7 +104,7 @@ jobs:
         id: period
         run: |
           now=$(date -u +%s)
-          if (( now >= $(date -u -d '2026-12-30 17:00:00' +%s) && now < $(date -u -d '2027-01-08 00:00:00' +%s) )); then
+          if (( now >= $(date -u -d '2026-12-31 06:00:00' +%s) && now < $(date -u -d '2027-01-09 00:00:00' +%s) )); then
             echo 'active=true' >> "$GITHUB_OUTPUT"
           fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

@@ -12,11 +12,11 @@ export const head='c5cea2a149b902f7868e35fdf5821596338484df';
 export const number=155;
 const originalRelease='c3fffc81a4aa5765e02871f9';
 const priorLive='fc5ff8a5fc2b50ba3cc51be5';
-const before='1b6f07d4f8b42fb7d96dcc04', after='d59d26c292a73d085ab702f3';
+const before='c0c94ee65be3c5f7f94876c2', after='13629c9db0bb372822c816ae';
 const branch='codex/v2-jan3-candidate';
-const earliest=Date.parse('2027-01-07T00:30:00Z');
-const cutoff=Date.parse('2027-01-07T20:30:00Z'); // leave 30 minutes for recovery before midnight in Riyadh
-const previous='a04e49fa73ef83fe4995a7564692d8bff70db9fb';
+const earliest=Date.parse('2027-01-08T00:30:00Z');
+const cutoff=Date.parse('2027-01-08T20:30:00Z'); // leave 30 minutes for recovery before midnight in Riyadh
+const previous='416c119f3008ff3f6b9e049fcf908fdab46be468';
 const guardFiles=[
   "scripts/task-retirement.mjs",
   "tests/task-retirement.test.mjs",
@@ -27,7 +27,8 @@ const guardFiles=[
   ".github/workflows/task-v2-timers.yml"
 ];
 const files=[...guardFiles,'package.json','package-lock.json','css/performance.css','js/performance.js','src/admin-report.mjs','tests/admin-report.test.cjs',
-  'js/app.js','js/db.js','tests/employees-radar-privacy.test.cjs','supabase/migrations/20261230170000_employees_radar_time_privacy.sql'];
+  'js/app.js','js/db.js','tests/employees-radar-privacy.test.cjs','supabase/migrations/20261230170000_employees_radar_time_privacy.sql',
+  'index.html','css/components.css','tests/crm-workflow-comments.browser.test.cjs','tests/crm-deal-viewer-comments.staging.sql','supabase/migrations/20261231090000_crm_deal_viewer_comments.sql'];
 function requireThat(ok,message){ if(!ok) throw new Error(message); }
 const summary=text=>appendFileSync(process.env.GITHUB_STEP_SUMMARY,text+'\n\n');
 
@@ -69,7 +70,7 @@ function api(path,method='GET',body){
     input:JSON.stringify(body),encoding:'utf8',stdio:['pipe','pipe','pipe'],timeout:30000}));
 }
 const current=()=>api('commits/main');
-// Require a single monitor-only commit based directly on the Employees Radar merge.
+// Require a single monitor-only commit based directly on the CRM comments merge.
 export function stableBase(base,update,compare){
   return base.parents?.length===2 && base.parents[0].sha===previous &&
     base.parents[1].sha===update.sha && update.parents?.length===1 && update.parents[0].sha===previous &&
@@ -85,9 +86,17 @@ export function completeHistory(attempts,base){
     attempts.every(a=>a.headSha===base && a.job?.conclusion==='success' &&
       a.job.status==='completed');
 }
-function inspect(base){
-  const pr=gh('pr','view',String(number),'--repo',repo,'--json',
-    'number,isDraft,state,isCrossRepository,mergeable,mergeStateStatus,baseRefName,baseRefOid,headRefName,headRefOid,reviewDecision,statusCheckRollup');
+export async function resolveCandidate(read,pause=wait){
+  for(let i=0;i<4;i++){
+    const pr=read();
+    if(i===3 || (pr.mergeable!=='UNKNOWN' && pr.mergeStateStatus!=='UNKNOWN'))return pr;
+    await pause(5000);
+  }
+}
+
+async function inspect(base){
+  const pr=await resolveCandidate(()=>gh('pr','view',String(number),'--repo',repo,'--json',
+    'number,isDraft,state,isCrossRepository,mergeable,mergeStateStatus,baseRefName,baseRefOid,headRefName,headRefOid,reviewDecision,statusCheckRollup'));
   console.log('Reviewed checks:',JSON.stringify(pr.statusCheckRollup.map(c=>[c.name||c.context,c.conclusion||c.state])));
   console.log('Candidate state:',pr.state,pr.mergeable,pr.mergeStateStatus,'reported base:',pr.baseRefOid,'main:',base);
   const comparison=api('compare/'+base+'...'+head);
@@ -117,7 +126,7 @@ async function live(expected){
   const appURL=urls[0].replace('&amp;','&');
   const app=await asset(appURL);
   const moduleURL=app.match(/tm2\/embedded\.mjs\?asset=[a-f0-9]{16}/)?.[0];
-  if(!moduleURL || !app.includes('hrTaskWorkspace') || !app.includes('canShowRadarTimes') || !app.includes('clockOutFromRadar'))return false;
+  if(!moduleURL || !app.includes('hrTaskWorkspace') || !app.includes('canShowRadarTimes') || !app.includes('clockOutFromRadar') || !app.includes('dealCommentJump'))return false;
   const embedded=await asset(moduleURL);
   return embedded.includes('mountTaskWorkspace') &&
     [[appURL,app],[moduleURL,embedded]].every(([url,body])=>
@@ -185,7 +194,7 @@ async function run(mode){
   const env=process.env, scheduled=env.GITHUB_EVENT_NAME==='schedule';
   requireThat(['release','review'].includes(mode),'Unknown mode');
   requireThat(env.GITHUB_REPOSITORY===repo,'Unexpected repository');
-  if(scheduled && mode==='review' && new Date().toISOString().slice(0,10)!=='2027-01-07'){
+  if(scheduled && mode==='review' && new Date().toISOString().slice(0,10)!=='2027-01-08'){
     summary('Expired schedule. No release.');
     return;
   }
@@ -207,7 +216,7 @@ async function run(mode){
     eligible=authorized(result,env,Date.now()) && completeHistory(attempts,base.sha);
   }
   if(!eligible){
-    summary('**HOLD — keep V1 available.** Retirement requires all 28 scheduled intervals, two verified scheduled trial checks, no failed or unverified probes and an authorized January 7 run. Manual runs cannot release.');
+    summary('**HOLD — keep V1 available.** Retirement requires all 28 scheduled intervals, two verified scheduled trial checks, no failed or unverified probes and an authorized January 8 run. Manual runs cannot release.');
     if(mode==='release')throw Error('Release conditions not met. No merge authorized.');
   }
   if(!preparing){
@@ -218,7 +227,7 @@ async function run(mode){
   }
   requireThat(!scheduled || base.sha===env.GITHUB_SHA,'Workflow no longer matches main');
   requireThat(await live(before),'Could not verify the previous web release and V1 fallback');
-  inspect(base.sha);
+  await inspect(base.sha);
   summary('Verified the public baseline and pinned PR #155. Base `'+base.sha+'`. Candidate `'+head+'`.');
   if(mode==='review'){
     appendFileSync(env.GITHUB_OUTPUT,'ready='+eligible+'\n');

@@ -2,28 +2,40 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {coverage,firstSlot,cadence,live,browser} from '../scripts/task-monitor-coverage.mjs';
-import {expectsFallback,authorized,approvedPR,completeHistory,stableBase,exactMerge,deploy,head,number} from '../scripts/task-retirement.mjs';
+import {resolveCandidate,expectsFallback,authorized,approvedPR,completeHistory,stableBase,exactMerge,deploy,head,number} from '../scripts/task-retirement.mjs';
 
 test('both monitored web releases retain the fallback until the exact retirement build',()=>{
   assert.equal(expectsFallback('fc5ff8a5fc2b50ba3cc51be5'),true);
   assert.equal(expectsFallback('c3fffc81a4aa5765e02871f9'),true);
-  assert.equal(expectsFallback('1b6f07d4f8b42fb7d96dcc04'),true);
-  assert.equal(expectsFallback('d59d26c292a73d085ab702f3'),false);
+  assert.equal(expectsFallback('c0c94ee65be3c5f7f94876c2'),true);
+  assert.equal(expectsFallback('13629c9db0bb372822c816ae'),false);
 });
-const now=Date.parse('2027-01-07T01:00:00Z');
+test('only retry unknown mergeability and never assume a merge is safe',async()=>{
+  const unknown={mergeable:'UNKNOWN',mergeStateStatus:'UNKNOWN'};
+  const conflict={mergeable:'CONFLICTING',mergeStateStatus:'DIRTY'};
+  let reads=0;
+  const hold=await resolveCandidate(()=>{reads++;return unknown},async()=>{});
+  assert.equal(reads,4);
+  assert.equal(approvedPR({...hold,number,state:'OPEN'}),false);
+  reads=0;
+  assert.equal(await resolveCandidate(()=>++reads===1?unknown:conflict,async()=>{}),conflict);
+  assert.equal(reads,2);
+});
+
+const now=Date.parse('2027-01-08T01:00:00Z');
 const event={GITHUB_EVENT_NAME:'schedule',GITHUB_RUN_ATTEMPT:'1',GITHUB_REF:'refs/heads/main',GITHUB_REPOSITORY:'slinke-hub/HR.sys'};
 const all=()=>Array.from({length:28},(_,i)=>({id:i+1,attempt:1,event:'schedule',job:{
   name:'monitor',status:'completed',conclusion:'success',
   steps:[live,browser].map((name,j)=>({name,started_at:new Date(firstSlot+i*cadence+j*1000).toISOString(),conclusion:'success'}))
 }}));
 const allow=(rows=all(),env=event,time=now)=>authorized(coverage(rows,time),env,time);
-test('only January 7 scheduled first attempts on main are eligible',()=>{
+test('only January 8 scheduled first attempts on main are eligible',()=>{
   assert.equal(allow(),true);
   for(const change of [{GITHUB_EVENT_NAME:'workflow_dispatch'},{GITHUB_EVENT_NAME:'push'},
      {GITHUB_RUN_ATTEMPT:'2'},{GITHUB_REF:'refs/heads/preview'},{GITHUB_REPOSITORY:'test/example'}]){
     assert.equal(allow(all(),{...event,...change}),false);
   }
-  for(const time of ['2027-01-03T15:15:00Z','2027-01-07T00:29:59Z','2027-01-07T20:30:00Z','2028-01-05T15:15:00Z']){
+  for(const time of ['2027-01-07T00:49:00Z','2027-01-03T15:15:00Z','2027-01-08T00:29:59Z','2027-01-08T20:30:00Z','2028-01-05T15:15:00Z']){
     assert.equal(allow(all(),event,Date.parse(time)),false);
   }
 });
@@ -57,7 +69,7 @@ const paths=[
   ".github/workflows/task-v2-timers.yml"
 ];
 test('new app files or changes outside the approved monitor files stop the cutover',()=>{
-  const baseline='a04e49fa73ef83fe4995a7564692d8bff70db9fb';
+  const baseline='416c119f3008ff3f6b9e049fcf908fdab46be468';
   const diff={base_commit:{sha:baseline},commits:[base,{sha:merge}],merge_base_commit:{sha:baseline},files:paths.map(filename=>({filename,status:'modified'}))};
   const current={sha:merge,parents:[{sha:baseline},base],commit:{tree:{sha:merge}}};
   const update={...base,parents:[{sha:baseline}],commit:current.commit};
@@ -87,7 +99,8 @@ test('require the precise open candidate, passing checks and Vercel preview',()=
   const comparison={base_commit:base,merge_base_commit:{sha:previous},commits:[{sha:head}],
     files:Array.from({length:10},(_,i)=>({filename:'tests/web-'+i}))};
   assert.ok(approvedPR(pr,base.sha,comparison));
-  for(const filename of ['js/app.js','js/db.js','tests/employees-radar-privacy.test.cjs','supabase/migrations/20261230170000_employees_radar_time_privacy.sql']){
+  for(const filename of ['js/app.js','js/db.js','tests/employees-radar-privacy.test.cjs','supabase/migrations/20261230170000_employees_radar_time_privacy.sql',
+  'index.html','css/components.css','tests/crm-workflow-comments.browser.test.cjs','tests/crm-deal-viewer-comments.staging.sql','supabase/migrations/20261231090000_crm_deal_viewer_comments.sql']){
     assert.equal(approvedPR(pr,base.sha,{...comparison,files:[{filename},...comparison.files.slice(1)]}),false);
   }
   assert.ok(approvedPR({...pr,baseRefOid:previous},base.sha,comparison));
@@ -108,7 +121,7 @@ test('successful verification leaves the candidate and failed verification resto
   for(const state of ['success','timeout','error']){
     const history=[];
     const ops={current:()=>merged,merge:async()=>{history.push('merge');return merge},
-      observe:async marker=>{assert.equal(marker,'d59d26c292a73d085ab702f3');history.push('verify');if(state==='error')throw Error('offline');return state==='success'},
+      observe:async marker=>{assert.equal(marker,'13629c9db0bb372822c816ae');history.push('verify');if(state==='error')throw Error('offline');return state==='success'},
       restore:async(old,id)=>{assert.equal(old,base);assert.equal(id,merge);history.push('restore')}};
     if(state==='success')assert.equal(await deploy(base,ops),merge);
     else await assert.rejects(deploy(base,ops));
@@ -130,12 +143,13 @@ test('no write permission or credentials in test jobs and no candidate checkout 
   assert.ok(tests.includes('merge --no-commit --no-ff "$CANDIDATE"'));
   assert.ok(tests.includes('node tests/admin-report.test.cjs'));
   const monitor=readFileSync(new URL('../.github/workflows/task-v2-monitor.yml',import.meta.url),'utf8');
-  assert.ok(monitor.includes('1b6f07d4f8b42fb7d96dcc04'));
+  assert.ok(monitor.includes('c0c94ee65be3c5f7f94876c2'));
   assert.ok(monitor.includes('node tests/task-lists.browser.cjs'));
   const [fallback,candidate]=tests.split('merge --no-commit --no-ff');
-  for(const [section,marker] of [[fallback,'1b6f07d4f8b42fb7d96dcc04'],[candidate,'d59d26c292a73d085ab702f3']]){
+  for(const [section,marker] of [[fallback,'c0c94ee65be3c5f7f94876c2'],[candidate,'13629c9db0bb372822c816ae']]){
     assert.ok(section.includes(marker));
     assert.ok(section.includes('node tests/admin-report.test.cjs'));
+    assert.ok(section.includes('CRM_BUILD_DIR="$PWD/www-vercel" node tests/crm-workflow-comments.browser.test.cjs'));
     assert.ok(section.includes('RADAR_BUILD_DIR="$PWD/www-vercel" node tests/employees-radar-privacy.test.cjs'));
     assert.ok(section.includes('node tests/task-lists.browser.cjs'));
   }
@@ -146,13 +160,13 @@ test('no write permission or credentials in test jobs and no candidate checkout 
   assert.doesNotMatch(release,/npm |secrets\.|ref: /);
 });
 
-test('scheduled decisions are confined to the fresh window and the monitor-only change on the Radar release',()=>{
+test('scheduled decisions are confined to the fresh window and the monitor-only change on the CRM release',()=>{
   const yaml=readFileSync(new URL('../.github/workflows/task-retirement.yml',import.meta.url),'utf8');
   const entries=[...yaml.matchAll(/- cron: '([^']+)'/g)].map(m=>m[1]);
-  assert.deepEqual(entries,['49 0 7 1 *','37 7 7 1 *','23 14 7 1 *']);
+  assert.deepEqual(entries,['49 0 8 1 *','37 7 8 1 *','23 14 8 1 *']);
   for(const expr of entries){
     const [minute,hour]=expr.split(' ').map(Number);
-    assert.ok(allow(all(),event,Date.UTC(2027,0,7,hour,minute)));
+    assert.ok(allow(all(),event,Date.UTC(2027,0,8,hour,minute)));
   }
   const history=all().map(a=>({...a,headSha:base.sha}));
   assert.ok(completeHistory(history,base.sha));

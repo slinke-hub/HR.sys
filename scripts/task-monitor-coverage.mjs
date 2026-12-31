@@ -4,9 +4,9 @@ import {appendFileSync} from 'node:fs';
 import {pathToFileURL} from 'node:url';
 
 const repo = 'slinke-hub/HR.sys';
-export const trial = Date.parse('2026-12-30T17:00:00Z');
-export const start = Date.parse('2026-12-31T00:00:00Z');
-export const end = Date.parse('2027-01-07T00:00:00Z');
+export const trial = Date.parse('2026-12-31T06:00:00Z');
+export const start = Date.parse('2027-01-01T00:00:00Z');
+export const end = Date.parse('2027-01-08T00:00:00Z');
 export const firstSlot = start;
 export const cadence = 6 * 3600000;
 export const live = 'Verify public release and task assets';
@@ -174,7 +174,7 @@ export function trialEvidence(sha,now,read=gh,timed=[]) {
 }
 
 export function trialReport(passes,now){
-  const verdict=passes.length===2 ? (now<start?'Verified. The week starts on December 31 at 03:00 Riyadh time.':'Verified before the start.') :
+  const verdict=passes.length===2 ? (now<start?'Verified. The week starts on January 1 at 03:00 Riyadh time.':'Verified before the start.') :
     now<start?'Waiting for scheduled checks. The seven-day clock has not started.':'HOLD. The week did not start. Keep V1 available.';
   return '**Scheduled trial '+passes.length+'/2** · '+verdict+'\n\n'+passes.map(link).join(' · ')+'\n';
 }
@@ -213,7 +213,7 @@ if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
         !((timer && env.GITHUB_EVENT_NAME==='push' && env.GITHUB_RUN_ATTEMPT==='1' &&
           env.GITHUB_WORKFLOW_REF===repo+'/.github/workflows/task-v2-timers.yml@refs/heads/main') ||
           (!timer && env.GITHUB_EVENT_NAME==='workflow_dispatch') || (env.GITHUB_EVENT_NAME==='schedule' &&
-          ['17 * 30-31 12 *','47 * 30-31 12 *','17 * 1-6 1 *','47 * 1-6 1 *'].includes(trigger))))throw Error('Outside trial or monitoring scope');
+          ['17 * 31 12 *','47 * 31 12 *','17 * 1-7 1 *','47 * 1-7 1 *'].includes(trigger))))throw Error('Outside trial or monitoring scope');
       note((now<start?'**Verification only**':'**Monitoring**')+' · gate checked '+iso(now)+' · '+trigger+' · attempt '+env.GITHUB_RUN_ATTEMPT);
       if(now<start)process.exit(0);
     }
