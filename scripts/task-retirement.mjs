@@ -12,22 +12,24 @@ export const head='c5cea2a149b902f7868e35fdf5821596338484df';
 export const number=155;
 const originalRelease='c3fffc81a4aa5765e02871f9';
 const priorLive='fc5ff8a5fc2b50ba3cc51be5';
-const before='c0c94ee65be3c5f7f94876c2', after='13629c9db0bb372822c816ae';
+const before='e56aa5e955f33de0bc59e976', after='3e7361dac9421ec2f5e5d917';
 const branch='codex/v2-jan3-candidate';
 const earliest=Date.parse('2027-01-08T00:30:00Z');
 const cutoff=Date.parse('2027-01-08T20:30:00Z'); // leave 30 minutes for recovery before midnight in Riyadh
-const previous='8437644842f615136bdda7ba69426360fc69df44';
+const previous='b6a33a82bd64d893607872e7cf686007b23fcee7';
 const guardFiles=[
   "scripts/task-retirement.mjs",
   "tests/task-retirement.test.mjs",
   ".github/workflows/task-retirement.yml",
-  "tests/task-workspace-parity.browser.cjs",
+  ".github/workflows/task-v2-monitor.yml",
+  "scripts/task-monitor-coverage.mjs",
   "tests/task-monitor-coverage.test.mjs",
   ".github/workflows/task-v2-timers.yml"
 ];
-// The pinned candidate also edits the parity scenarios. The navigation limit must survive the test merge.
-const files=[...guardFiles.filter(f=>f!=='tests/task-workspace-parity.browser.cjs'),
-  '.github/workflows/task-v2-monitor.yml','scripts/task-monitor-coverage.mjs','package.json','package-lock.json','css/performance.css','js/performance.js','src/admin-report.mjs','tests/admin-report.test.cjs',
+const files=[...guardFiles,
+  'src/task-workspace/task-links.js','src/task-workspace/task-links.css','src/task-workspace/workspace.css',
+  'tests/task-completion-links.browser.cjs','tests/task-completion-summary.staging.sql','supabase/migrations/20261231143000_task_completion_summary.sql',
+  'package.json','package-lock.json','css/performance.css','js/performance.js','src/admin-report.mjs','tests/admin-report.test.cjs',
   'js/app.js','js/db.js','tests/employees-radar-privacy.test.cjs','supabase/migrations/20261230170000_employees_radar_time_privacy.sql',
   'index.html','css/components.css','tests/crm-workflow-comments.browser.test.cjs','tests/crm-deal-viewer-comments.staging.sql','supabase/migrations/20261231090000_crm_deal_viewer_comments.sql'];
 function requireThat(ok,message){ if(!ok) throw new Error(message); }
@@ -129,7 +131,7 @@ async function live(expected){
   const moduleURL=app.match(/tm2\/embedded\.mjs\?asset=[a-f0-9]{16}/)?.[0];
   if(!moduleURL || !app.includes('hrTaskWorkspace') || !app.includes('canShowRadarTimes') || !app.includes('clockOutFromRadar') || !app.includes('dealCommentJump'))return false;
   const embedded=await asset(moduleURL);
-  return embedded.includes('mountTaskWorkspace') &&
+  return embedded.includes('mountTaskWorkspace') && embedded.includes('requestCompletion') && embedded.includes('task-copy-link') &&
     [[appURL,app],[moduleURL,embedded]].every(([url,body])=>
       url.endsWith(createHash('sha256').update(body).digest('hex').slice(0,16)) &&
       body.includes('workspace=1')===expectsFallback(expected)) &&

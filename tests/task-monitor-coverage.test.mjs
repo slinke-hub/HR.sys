@@ -159,6 +159,7 @@ test('only two separate successful scheduled first attempts on repaired main can
     j=>j.steps[0].conclusion='skipped',j=>j.steps[1].conclusion='cancelled',j=>delete j.completed_at]){
     assert.equal(trialEvidence(sha,end,read(rows,change)).length,1);
   }
+  assert.match(trialReport([],start),/e56aa5e955f33de0bc59e976/);
   assert.match(trialReport([],start),/did not start/);
   assert.match(trialReport(verified,start-1),/2\/2/);
   assert.throws(()=>trialEvidence(sha,end,read([rows[0],rows[0]])),/Invalid/);
@@ -257,8 +258,9 @@ test('bounded clock has read-only probes, actual wait rules and no dispatch or d
   }
   const probes=y=>y.slice(y.indexOf('      - name: '+live),y.indexOf('      - name: Record observed coverage'));
   assert.ok(probes(file).length>700);
-  assert.ok(file.includes("github.event.before == '8437644842f615136bdda7ba69426360fc69df44'"));
-  assert.ok(probes(file).includes('c0c94ee65be3c5f7f94876c2'));
+  assert.ok(file.includes("github.event.before == 'b6a33a82bd64d893607872e7cf686007b23fcee7'"));
+  assert.ok(probes(file).includes('e56aa5e955f33de0bc59e976'));
+  assert.ok(probes(file).includes('node tests/task-completion-links.browser.cjs'));
   assert.ok(probes(file).includes('CRM_BUILD_DIR="$PWD/www-vercel" node tests/crm-workflow-comments.browser.test.cjs'));
   assert.ok(probes(file).includes('RADAR_BUILD_DIR="$PWD/www-vercel" node tests/employees-radar-privacy.test.cjs'));
   assert.equal(probes(file),probes(regular));
