@@ -82,6 +82,34 @@ vm.runInNewContext(source.slice(helperStart, helperEnd), context);
   await context.uploadCrmPresentationFile('crm-deal-files', 'synthetic-large', largeFile, 'application/pdf');
   assert.equal(resumableUploadCount, 1, 'larger files must keep the resumable upload path');
   console.log('CRM_PRESENTATION_UPLOAD_FAST_PATH_AND_BOUNDED_PARALLELISM=PASS');
+
+  const quote = { ...entries[0], category: 'QUOTATION' };
+  const submit = files => methodObject.replaceDealPresentationAttachments(
+    'synthetic-deal', 'synthetic-user', files, { preserveExisting: true, enterDiscussion: true }
+  );
+  for (const files of [[quote], [quote,entries[1]]]) {
+    rpcCalls.length = 0;
+    const saved = await submit(files);
+    assert.equal(saved.discussionSubmitted, true);
+    assert.equal(rpcCalls.length, 1);
+    assert.equal(rpcCalls[0].name, 'submit_crm_discussion_quotation');
+    assert.equal(rpcCalls[0].args.p_deal_id, 'synthetic-deal');
+    assert.deepEqual(Array.from(rpcCalls[0].args.p_files, row => row.category), files.map(f => f.category));
+  }
+  context.console = { error() {} };
+  const removed = [];
+  storage.remove = async paths => { removed.push(...paths); };
+  for (const status of [403,0,504]) {
+    client.rpc = async () => ({ error: new Error('Synthetic failure'), status });
+    assert.equal((await submit([quote])).success, false);
+    assert.equal(removed.length, 1, 'A lost response must not delete a possibly committed quotation');
+  }
+  let commits = 0;
+  client.rpc = async () => { commits++; };
+  storage.upload = async () => ({ error: new Error('Synthetic upload failure') });
+  assert.equal((await submit([quote])).success, false);
+  assert.equal(commits, 0);
+  console.log('CRM_DISCUSSION_SINGLE_SUBMISSION_AND_UPLOAD_FAILURE=PASS');
 })().catch(error => {
   console.error(error);
   process.exitCode = 1;
