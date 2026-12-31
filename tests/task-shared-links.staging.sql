@@ -45,7 +45,7 @@ begin
   perform set_config('request.jwt.claims',claims[1]::text,true);
   perform public.tm2_web(req);
   perform public.tm2_web(req);
-  begin perform public.tm2_web(req||jsonb_build_object('key',gen_random_uuid()));raise exception 'Stale'; exception when sqlstate 'PT409' then null; end;
+  begin perform public.tm2_web(req||jsonb_build_object('key',gen_random_uuid(),'version',now()-interval '1 minute'));raise exception 'Stale'; exception when sqlstate 'PT409' then null; end;
   snap:=public.tm2_web('{"op":"read"}')->'tasks'->0;
   if snap->'web_links' is distinct from req->'web_links' or snap->>'description'<>'Keep instructions' then raise exception 'Details'; end if;
   perform public.tm2_web(draft||jsonb_build_object('op','edit','key',gen_random_uuid(),'targets',jsonb_build_array(jsonb_build_object('id',k,'version',snap->'updated_at'))));
