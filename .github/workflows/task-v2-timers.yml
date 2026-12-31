@@ -13,7 +13,7 @@ jobs:
   tick01:
     if: >-
       github.repository == 'slinke-hub/HR.sys' && github.event.repository.visibility == 'public' &&
-      github.event.before == '0e0d1181c6552ebade20595cced4b4662b6c72c2' && github.run_attempt == 1
+      github.event.before == '440e22b4fbf3f77f07c62801657d7e6e1997ca7c' && github.run_attempt == 1
     runs-on: ubuntu-latest
     timeout-minutes: 12
     environment: { name: tm2-clock-1m, deployment: false }
@@ -50,7 +50,7 @@ jobs:
         shell: bash
         run: |
           node scripts/check-task-workspace.mjs | tee "$RUNNER_TEMP/task-public-check.txt"
-          grep -Fx 'Public task routes and both JavaScript fingerprints verified for release bb9ddc892525241a36112c54' "$RUNNER_TEMP/task-public-check.txt"
+          grep -Fx 'Public task routes and both JavaScript fingerprints verified for release bc2da8e4b4cdc7600dc702fe' "$RUNNER_TEMP/task-public-check.txt"
       - name: Test the web build with synthetic tasks in an isolated browser
         id: synthetic
         if: "!cancelled() && steps.window.outputs.active == 'true' && steps.live.outcome != 'skipped'"
@@ -67,6 +67,7 @@ jobs:
           node tests/task-lists.browser.cjs
           node tests/task-completion-links.browser.cjs
           node tests/task-arrival.browser.cjs
+          node tests/task-shared-links.browser.cjs
           CRM_BUILD_DIR="$PWD/www-vercel" node tests/crm-workflow-comments.browser.test.cjs
           RADAR_BUILD_DIR="$PWD/www-vercel" node tests/employees-radar-privacy.test.cjs
       - name: Record observed coverage

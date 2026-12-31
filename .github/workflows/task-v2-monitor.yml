@@ -57,7 +57,7 @@ jobs:
         shell: bash
         run: |
           node scripts/check-task-workspace.mjs | tee "$RUNNER_TEMP/task-public-check.txt"
-          grep -Fx 'Public task routes and both JavaScript fingerprints verified for release bb9ddc892525241a36112c54' "$RUNNER_TEMP/task-public-check.txt"
+          grep -Fx 'Public task routes and both JavaScript fingerprints verified for release bc2da8e4b4cdc7600dc702fe' "$RUNNER_TEMP/task-public-check.txt"
       - name: Test the web build with synthetic tasks in an isolated browser
         id: synthetic
         if: "!cancelled() && steps.window.outputs.active == 'true' && steps.live.outcome != 'skipped'"
@@ -74,6 +74,7 @@ jobs:
           node tests/task-lists.browser.cjs
           node tests/task-completion-links.browser.cjs
           node tests/task-arrival.browser.cjs
+          node tests/task-shared-links.browser.cjs
           CRM_BUILD_DIR="$PWD/www-vercel" node tests/crm-workflow-comments.browser.test.cjs
           RADAR_BUILD_DIR="$PWD/www-vercel" node tests/employees-radar-privacy.test.cjs
       - name: Record observed coverage
