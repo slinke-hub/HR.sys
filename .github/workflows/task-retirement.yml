@@ -7,7 +7,7 @@ on:
     - cron: '23 14 8 1 *'
   workflow_dispatch:
   push:
-    branches: [codex/tm2-crm-monitor]
+    branches: [codex/tm2-crm-navigation]
 
 concurrency:
   group: task-v2-january-2027
@@ -87,6 +87,7 @@ jobs:
           node tests/admin-report.test.cjs
           node tests/task-workspace-web.test.cjs
           node --test tests/web-updates.test.mjs
+          grep -Fq 'page.setDefaultNavigationTimeout(20000);' tests/task-workspace-parity.browser.cjs
           node tests/task-workspace-parity.browser.cjs --expect-retired
           node tests/task-simple.browser.cjs
           node tests/task-lists.browser.cjs

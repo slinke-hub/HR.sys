@@ -63,13 +63,18 @@ const paths=[
   "scripts/task-retirement.mjs",
   "tests/task-retirement.test.mjs",
   ".github/workflows/task-retirement.yml",
-  ".github/workflows/task-v2-monitor.yml",
-  "scripts/task-monitor-coverage.mjs",
+  "tests/task-workspace-parity.browser.cjs",
   "tests/task-monitor-coverage.test.mjs",
   ".github/workflows/task-v2-timers.yml"
 ];
+test('allow time for offline navigation, with the same control timeout',()=>{
+  const parity=readFileSync(new URL('./task-workspace-parity.browser.cjs',import.meta.url),'utf8');
+  assert.ok(parity.includes('page.setDefaultTimeout(4000);'));
+  assert.ok(parity.includes('page.setDefaultNavigationTimeout(20000);'));
+});
+
 test('new app files or changes outside the approved monitor files stop the cutover',()=>{
-  const baseline='416c119f3008ff3f6b9e049fcf908fdab46be468';
+  const baseline='8437644842f615136bdda7ba69426360fc69df44';
   const diff={base_commit:{sha:baseline},commits:[base,{sha:merge}],merge_base_commit:{sha:baseline},files:paths.map(filename=>({filename,status:'modified'}))};
   const current={sha:merge,parents:[{sha:baseline},base],commit:{tree:{sha:merge}}};
   const update={...base,parents:[{sha:baseline}],commit:current.commit};
@@ -99,6 +104,7 @@ test('require the precise open candidate, passing checks and Vercel preview',()=
   const comparison={base_commit:base,merge_base_commit:{sha:previous},commits:[{sha:head}],
     files:Array.from({length:10},(_,i)=>({filename:'tests/web-'+i}))};
   assert.ok(approvedPR(pr,base.sha,comparison));
+  assert.ok(approvedPR(pr,base.sha,{...comparison,files:[{filename:'tests/task-workspace-parity.browser.cjs'},...comparison.files.slice(1)]}));
   for(const filename of ['js/app.js','js/db.js','tests/employees-radar-privacy.test.cjs','supabase/migrations/20261230170000_employees_radar_time_privacy.sql',
   'index.html','css/components.css','tests/crm-workflow-comments.browser.test.cjs','tests/crm-deal-viewer-comments.staging.sql','supabase/migrations/20261231090000_crm_deal_viewer_comments.sql']){
     assert.equal(approvedPR(pr,base.sha,{...comparison,files:[{filename},...comparison.files.slice(1)]}),false);
