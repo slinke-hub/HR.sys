@@ -176,7 +176,7 @@ export function trialEvidence(sha,now,read=gh,timed=[]) {
 export function trialReport(passes,now){
   const verdict=passes.length===2 ? (now<start?'Verified. The week starts on January 1 at 03:00 Riyadh time.':'Verified before the start.') :
     now<start?'Waiting for scheduled checks. The seven-day clock has not started.':'HOLD. The week did not start. Keep V1 available.';
-  return '**Scheduled trial '+passes.length+'/2** · '+verdict+'\n\nTarget web release · `bb9ddc892525241a36112c54` (newest tasks and stage changes first)\n\n'+passes.map(link).join(' · ')+'\n';
+  return '**Scheduled trial '+passes.length+'/2** · '+verdict+'\n\nTarget web release · `bc2da8e4b4cdc7600dc702fe` (Discussion quotation and shared task links)\n\n'+passes.map(link).join(' · ')+'\n';
 }
 
 export function loadAttempts(read=gh) {
