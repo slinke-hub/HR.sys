@@ -10724,6 +10724,7 @@ window.requestTaskCompletionNote = function (taskId) {
     const noteInput = modal.querySelector('#taskCompletionNote');
     noteInput.dir = 'auto';
     noteInput.maxLength = 800;
+    if (typeof addCompletionLinkControl === 'function') addCompletionLinkControl(noteInput, isArabic);
     const confirmButton = modal.querySelector('.task-completion-confirm');
     const finish = value => {
         modal.remove();
@@ -10735,7 +10736,7 @@ window.requestTaskCompletionNote = function (taskId) {
     modal.addEventListener('keydown', event => {
         if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close(); }
     });
-    noteInput.addEventListener('input', () => { confirmButton.disabled = !noteInput.value.trim(); });
+    noteInput.addEventListener('input', () => { confirmButton.disabled = !noteInput.value.trim() || !!noteInput.pendingLink?.(); });
     confirmButton.addEventListener('click', () => {
         const value = noteInput.value.trim();
         if (value) finish(value);
@@ -16587,7 +16588,8 @@ window.saveDealWorkflowStage = async function () {
             if (activeDealWorkflowContext === context) updateDealWorkflowStageSaveState();
         }
     }
-    if (crmWebPipeline && ['WON','LOST'].includes(newStage)) {
+    if (crmWebPipeline && (['WON','LOST'].includes(newStage) ||
+        (oldStage === 'QUALIFICATION' && newStage === 'DISCUSSION'))) {
         if (!crmWebPipeline.destinations(context.deal.stage).includes(newStage)) return;
         window.closeDealWorkflowModal();
         return window.requestCrmWebMove(dealId, context.deal.stage, newStage);
@@ -17722,6 +17724,7 @@ window.openCrmPresentationRequest = function (requestType, dealId = null, option
     const normalizedType = 'QUOTE_PROPOSAL';
     const selectedDealId = dealId || document.getElementById('presentationChoiceDealId').value;
     pendingCrmPresentationAdvanceToNegotiation = options.advanceToNegotiation === true;
+    document.getElementById('crmPresentationRequestForm').dataset.enterDiscussion = String(options.enterDiscussion === true);
     window.closeCrmPresentationChoiceModal();
     document.getElementById('presentationRequestDealId').value = selectedDealId;
     document.getElementById('presentationRequestType').value = normalizedType;
@@ -17736,7 +17739,9 @@ window.openCrmPresentationRequest = function (requestType, dealId = null, option
         ? (t('crm_quote_and_proposal') || 'Quote and proposal')
         : (t('crm_quote_only') || 'Quote');
     document.getElementById('crmPresentationRequestHelp').textContent = crmWebPipeline && pendingCrmPresentationAdvanceToNegotiation
-        ? taskDetailText('You can submit the quotation on its own.', 'يمكنك تقديم عرض السعر وحده.')
+        ? options.enterDiscussion
+            ? taskDetailText('Upload a quotation to move to Discussion. The proposal is optional.', 'ارفع عرض السعر للانتقال إلى المناقشة. ملف المقترح اختياري.')
+            : taskDetailText('You can submit the quotation on its own.', 'يمكنك تقديم عرض السعر وحده.')
         : pendingCrmPresentationAdvanceToNegotiation
         ? taskDetailText('Upload the required Quote & Proposal files to move this deal to Negotiation and assign the Design task to MQ-08.', 'ارفع ملفات عرض السعر والمقترح المطلوبة لنقل الصفقة إلى التفاوض وإسناد مهمة التصميم إلى MQ-08.')
         : taskDetailText('Create the Quote & Proposal task for Design.', 'إنشاء مهمة عرض السعر والمقترح للتصميم.');
@@ -17892,6 +17897,7 @@ window.handleCrmPresentationRequestSubmit = async function (event) {
         const replacement = await db.replaceDealPresentationAttachments(dealId, currentUser.id, replacementEntries, {
             replaceProposal: proposalEntries.length > 0,
             preserveExisting: true,
+            enterDiscussion: submittingDocs && form.dataset.enterDiscussion === 'true',
             onProgress: progress => {
                 if (uploadEpoch !== viewSessionEpoch) return;
                 const overallPercent = progress.totalBytes
@@ -17913,7 +17919,7 @@ window.handleCrmPresentationRequestSubmit = async function (event) {
             : taskDetailText('Creating task…', 'جارٍ إنشاء المهمة…');
         setUploadStatus(progressLabel, 100);
         if (submitLabel) submitLabel.textContent = progressLabel;
-        const result = advanceToNegotiation
+        const result = replacement.discussionSubmitted ? replacement : advanceToNegotiation
             ? await db.startCrmQuoteProposalAndAdvance(dealId)
             : await db.startCrmQuoteProposal(dealId);
         if (uploadEpoch !== viewSessionEpoch) return;
@@ -18138,9 +18144,15 @@ async function routeCrmDealMove(dealId, oldStage, newStage, reactManaged) {
         return { success: false, reason: 'unsupported_stage', dealId, oldStage, newStage };
     }
 
+    const web = !!globalThis.MogamCrmDashboard?.pipeline;
+    if (web && oldStage === 'QUALIFICATION' && newStage === 'DISCUSSION') {
+        // Do not move the card or write a stage until the quotation is submitted.
+        if (!reactManaged) window.moveDealCard(dealId, oldStage);
+        window.openCrmPresentationRequest('QUOTE_PROPOSAL', dealId, { advanceToNegotiation: true, enterDiscussion: true });
+        return { success: false, reason: 'documents_opened', dealId, oldStage, newStage };
+    }
     if (!reactManaged) window.moveDealCard(dealId, newStage);
 
-    const web = !!globalThis.MogamCrmDashboard?.pipeline;
     const stageEpoch = web ? viewSessionEpoch : null;
     const res = await (window.hrDomainServices?.deals?.changeStage
         ? window.hrDomainServices.deals.changeStage(dealId, newStage)

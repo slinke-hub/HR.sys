@@ -5087,6 +5087,19 @@ const db = {
             const rows = uploadPlans.map(plan => plan.row);
             if (!rows.length) throw new Error('No presentation files were selected.');
 
+            if (options.enterDiscussion === true) {
+                // A lost response may follow a successful commit. Never remove files in that case.
+                const paths = uploadedPaths.splice(0);
+                const { error, status } = await supabaseClient.rpc('submit_crm_discussion_quotation', {
+                    p_deal_id: dealId, p_files: rows
+                });
+                if (error) {
+                    if (status >= 400 && status < 500 && status !== 408) uploadedPaths.push(...paths);
+                    throw error;
+                }
+                return { success: true, discussionSubmitted: true };
+            }
+
             for (const row of rows) {
                 const { data: createdRow, error: insertError } = await supabaseClient.rpc('register_crm_deal_attachment_secure', {
                     p_deal_id: row.deal_id,

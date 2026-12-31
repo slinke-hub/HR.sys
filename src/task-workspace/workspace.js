@@ -806,13 +806,10 @@ function linkEditor(initial,changed){
      row.querySelector('button').setAttribute('aria-label',tr('Remove link','إزالة الرابط')+' '+(i+1));
      let problem='';
      if(value){
-       let url;
-       try{url=new URL(/^www\./i.test(value)?'https://'+value:value)}catch{}
-       if(!/^(?:https?:\/\/|www\.)/i.test(value)||/[\s<>"\\\u0000-\u001f\u007f\u200b-\u200f\u202a-\u202e\u2066-\u2069]/u.test(value)||
-          !url?.hostname||url.username||url.password||url.href.length>2048)
-         problem=tr('Use a valid HTTP or HTTPS link without login details.','أدخل رابط HTTP أو HTTPS صالحًا دون بيانات تسجيل الدخول.');
-       else if(urls.includes(url.href))problem=tr('This link is already on the task.','هذا الرابط موجود بالفعل في المهمة.');
-       else urls.push(url.href);
+       const href=taskWebAddress(value);
+       if(!href)problem=tr('Use a valid HTTP or HTTPS link without login details.','أدخل رابط HTTP أو HTTPS صالحًا دون بيانات تسجيل الدخول.');
+       else if(urls.includes(href))problem=tr('This link is already on the task.','هذا الرابط موجود بالفعل في المهمة.');
+       else urls.push(href);
      }
      input.setCustomValidity(problem);
      input.setAttribute('aria-invalid',String(!!problem));
@@ -1316,7 +1313,8 @@ function requestCompletion(items,destination=''){
  <button type="submit" class="primary" disabled>${tr('Confirm completion','تأكيد الإكمال')}</button></div></form>`);
  const form=$('#completion');
  const fields=[...form.querySelectorAll('textarea')];
- const valid=()=>fields.every(field=>hasSummary(field.value)&&field.value.length<=800);
+ fields.forEach(field=>addCompletionLinkControl(field,ar));
+ const valid=()=>fields.every(field=>!field.pendingLink()&&hasSummary(field.value)&&field.value.length<=800);
  form.addEventListener('input',()=>{form.querySelector('[type=submit]').disabled=!valid()});
  // Bind the versions shown at prompt time. Never re-target an open dialog on refresh.
  const original=targets(rows);
@@ -1653,6 +1651,7 @@ async function change(el){
    const container=$('#createSummary');
    if(el.value==='completed'){
      container.innerHTML=summaryField(tr('What was completed?','ماذا تم إنجازه؟'));
+     addCompletionLinkControl(container.querySelector('textarea'),ar);
      container.querySelector('textarea').focus()
    }else container.replaceChildren();
    return

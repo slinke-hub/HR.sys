@@ -15,3 +15,8 @@
 .tm-shared-links .task-web-link input{flex-basis:100%}
 .tm-links-head{flex-wrap:wrap}
 @media(pointer:coarse){.tm-links-editor button,.tm-shared-links button,.tm-link-rows input{min-height:44px}}
+.tm-completion-link{display:flex;flex-wrap:wrap;align-items:center;gap:.5rem;margin-block:.35rem .85rem;min-width:0}
+.tm-completion-link [hidden]{display:none!important}
+.tm-completion-link input{min-width:0;flex:1 1 14rem}
+.tm-completion-link button{min-height:40px;white-space:normal}
+@media(max-width:540px){.tm-completion-link input{order:-1;flex-basis:100%}}
