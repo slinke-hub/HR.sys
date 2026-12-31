@@ -95,6 +95,11 @@ const taskWorkspaceHost = (() => {
         if(directory.size && (task.watchers===null || Array.isArray(task.watchers)))dialog.querySelector('#editTaskDescription')?.after(followerBox);
         const touched = new Set();
         const checklist=running.legacyChecklist(task.id,()=>touched.add('checklist'));
+        const links=checklist&&running.legacyLinks(task.id,()=>{
+            touched.add('web_links');
+            touched.add('checklist'); // use the same versioned, atomic task edit
+        });
+        if(links)dialog.querySelector('#editTaskDescription')?.closest('.description-area')?.after(links.box);
         if(checklist){
             const heading=document.createElement('div');
             heading.className='edit-task-section-heading';
@@ -111,7 +116,8 @@ const taskWorkspaceHost = (() => {
             for(const name of fields[field] || []) touched.add(name);
         };
         for(const type of ['input','change']) dialog.addEventListener(type,change,{signal:controller.signal});
-        editing={id:task.id,stamp:task.updated_at,touched,watchers,checklist,stop(){
+        editing={id:task.id,stamp:task.updated_at,touched,watchers,checklist,links,stop(){
+            links?.box.remove();
             checklist?.box.remove();
             followerBox.remove();
             if(due)due.disabled=wasDisabled;
@@ -131,6 +137,13 @@ const taskWorkspaceHost = (() => {
         if (!acceptEdit(task))return false;
         const keep=new Set(editing.touched);
         if (keep.has('watchers')) patch.watchers=editing.watchers();
+        if (keep.has('web_links')){
+            patch.web_links=editing.links.read();
+            if(!patch.web_links){
+                editing.links.box.querySelector(':invalid')?.reportValidity();
+                return false;
+            }
+        }
         if(hasFiles)for(const name of ['file_links','submission_links','upload_link'])keep.add(name);
         for(const name of Object.keys(patch))if(!keep.has(name))delete patch[name];
         if(Object.keys(patch).length||keep.has('checklist'))return true;
