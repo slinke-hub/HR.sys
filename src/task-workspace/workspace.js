@@ -17,7 +17,7 @@ function icons(){
 }
 const listen=(node,type,cb)=>node.addEventListener(type,cb,{signal});
 const app=$('#app'),modal=$('#popup'),toast=$('#toast');
-let listId="",S,ctx,project,view='list',q='',filters={},focusId,dirty=false,loading=false,notice,dragged,selected=new Set(),page=0,sort='title',asc=1,period='month',date,menu,inspect=false;
+let listId="",S,ctx,project,view='list',q='',filters={},focusId,dirty=false,loading=false,notice,dragged,selected=new Set(),page=0,sort='recent',asc=1,period='month',date,menu,inspect=false;
 // The app remounts this workspace on language changes. Only standalone V2 owns a locale preference.
 let prefs={},ar=bridge?.language==='ar',light=false;
 let insightsOpen=false;
@@ -166,6 +166,21 @@ modal.addEventListener('close',()=>{
 root.addEventListener('focusout',()=>queueMicrotask(sync));
 root.addEventListener('change',()=>queueMicrotask(sync));
 root.addEventListener('dragend',()=>queueMicrotask(sync));
+// Use the arrival in the current stage, never a title edit, comment or checklist tick.
+function stageArrival(t){
+ const time=value=>Date.parse(value)||0;
+ let latest=time(t.created_at);
+ if(t.status==='completed')latest=Math.max(latest,time(t.completed_at));
+ if(t.status==='in_progress')latest=Math.max(latest,time(t.started_at));
+ for(const e of t.events||[]){
+   if(['TASK_STATUS_CHANGED','STAGE_CHANGED','TASK_COMPLETED'].includes(e.event)&&
+      (e.to===t.status||(!e.to&&e.event==='TASK_COMPLETED'&&t.status==='completed')))
+     latest=Math.max(latest,time(e.time));
+ }
+ return latest
+}
+const newestFirst=(a,b)=>(b.arrival??0)-(a.arrival??0)||
+ (a.position??Infinity)-(b.position??Infinity)||a.id.localeCompare(b.id);
 async function refresh(background=false){
  const own=++revision,limit=100;
  const data=await api({op:'read',limit});
@@ -183,7 +198,8 @@ async function refresh(background=false){
  // A task can move between pages during a multi-page read.
  data.tasks=[...new Map(data.tasks.map(t=>[t.id,t])).values()].map(t=>
   t.due_date&&!validTaskDay(t.due_date)?{...t,invalidDue:t.due_date,due_date:null}:t);
- data.tasks.sort((a,b)=>(a.position??Infinity)-(b.position??Infinity)||a.created_at.localeCompare(b.created_at)||a.id.localeCompare(b.id));
+ for(const t of data.tasks)t.arrival=stageArrival(t);
+ data.tasks.sort(newestFirst);
  const seen=new Set(data.tasks.map(t=>t.id));
  for(const t of data.tasks){
    t.context=bridge?.context(t.id);
@@ -292,7 +308,18 @@ async function mutate(body){
      retried=true;
      continue
    }
-   if(!S||signal.aborted||!await reloadAfterWrite(true))return;
+   if(!S||signal.aborted)return;
+   const action=body.op==='confirm'?body.review.body:body;
+   const arrived=['move','create','template','create-event'].includes(action.op);
+   if(arrived&&view==='list'){sort='recent';asc=1;page=0}
+   if(!await reloadAfterWrite(true))return;
+   if(arrived){
+     if(view==='list')$('.scroll')?.scrollTo(0,0);
+     if(view==='board')for(const id of action.op==='move'?action.targets.map(item=>item.id):[result?.id]){
+       const card=task(id);
+       if(card)revealArrival(lane(card))
+     }
+   }
    if(retried)message(tr('Save confirmed','تم تأكيد الحفظ'));
    return result
   }
@@ -355,7 +382,25 @@ function columns(){
  return [...cols,...known.filter(k=>!cols.some(c=>c.id===k)).map(k=>({id:k,status:k}))];
 }
 const lane=t=>columns().find(c=>c.id===prefs.lanes?.[t.id]&&c.status===t.status)?.id||t.status;
-const laneItems=(rows,id)=>rows.filter(t=>lane(t)===id).sort((a,b)=>(prefs.order?.[a.id]??a.position)-(prefs.order?.[b.id]??b.position));
+function laneItems(rows,id){
+ // A manual reorder applies to those cards until newer work arrives in this column.
+ const through=prefs.orderedThrough?.[id]??0;
+ const manual=t=>Number.isInteger(prefs.order?.[t.id])&&t.arrival<=through;
+ return rows.filter(t=>lane(t)===id).sort((a,b)=>{
+   const left=manual(a),right=manual(b);
+   if(left!==right)return left?1:-1;
+   return (left?prefs.order[a.id]-prefs.order[b.id]:0)||newestFirst(a,b)
+ })
+}
+function storePositions(id,items){
+ const through=items.reduce((n,t)=>Math.max(n,t.arrival||0),0);
+ prefs.orderedThrough={...prefs.orderedThrough,[id]:through};
+ prefs.order={...prefs.order,...Object.fromEntries(items.map((t,i)=>[t.id,i]))}
+}
+function revealArrival(id){
+ const column=$$('.column').find(c=>c.dataset.lane===id);
+ if(column)column.scrollTop=0
+}
 function board(rows){
  const lanes=columns();
  return `<span hidden id="boardKeys">${tr('Use arrow keys to browse tasks and columns. Press Enter or Space to open a task.','استخدم الأسهم للتنقل بين المهام والأعمدة. اضغط مفتاح الإدخال أو المسافة لفتح المهمة.')}</span><div aria-describedby="boardKeys" id="kanban" tabindex="0" role="region" aria-label="${tr('Task columns','أعمدة المهام')}">${lanes.map((c,i)=>{
@@ -524,14 +569,15 @@ function simpleList(rows){
 function list(rows){
  if(!advanced)return simpleList(rows);
  const shown=fields.filter(k=>!prefs.hidden?.includes(k));
- if(!shown.includes(sort)){sort='title';asc=1}
- const ordered=rows.slice().sort((a,b)=>String(a[sort]??'').localeCompare(String(b[sort]??'')) * asc);
+ if(sort!=='recent'&&!shown.includes(sort)){sort='recent';asc=1}
+ const ordered=sort==='recent'?(asc===1?rows:rows.slice().reverse()):
+   rows.slice().sort((a,b)=>String(a[sort]??'').localeCompare(String(b[sort]??'')) * asc);
  page=Math.max(0,Math.min(page,Math.ceil(rows.length/12)-1));
  const current=ordered.slice(page*12,page*12+12);
  const cell=(t,k)=>t.locked?(k==='title'?icon('lock')+' '+esc(t.title):k==='people'?esc(t.assigned):k==='status'?esc(stageName(t)):k==='priority'?esc(L(t.priority)):k==='due_date'?esc(dueText(t)):'—'):({due_date:t.invalidDue?dueWarning():undefined,title:`<button data-do="details" data-id="${t.id}" class="plain">${esc(t.title)}</button><small>${t.id.slice(0,8)}</small>`,people:avatars(t),related:t.related?esc(name(t.related)):'—',progress:t.native_task&&t.operate&&!done(t)&&!t.checklist?.length?input('progress',t.progress??'','number',`aria-label="${L(k)}" min="0" max="100" data-change="progress" data-id="${t.id}"`):percent(t)!=null?percent(t)+'%':'—',status:t.operate&&statuses.includes(t.status)?select('status',statuses.filter(s=>s!=='completed'||S.complete||done(t)),t.status,`aria-label="${L(k)}" data-change="status" data-id="${t.id}"`):esc(L(t.status))})[k]??esc(L(t[k])||'—');
  return `${reportReturn?btn('backReports',tr('Back to Reports','العودة إلى التقارير'),ar?'arrow-right':'arrow-left','report-back'):''}<div class="bar"><h2>${L('list')} · ${rows.length}</h2>${btn('advanced',tr('Simple list','القائمة المبسطة'),'list')}${btn('columns',tr('Columns','الأعمدة'),'columns-3')}${btn('assignMany',tr('Assign selected','إسناد المحدد')+' ('+selected.size+')','users','','',selected.size?'':'disabled')}${btn('moveMany',tr('Move','نقل'),'move-right','','',selected.size?'':'disabled')}<span class="grow"></span><span class="pager">${btn('prev',tr('Previous','السابق'),'chevron-left','solo','',page?'':'disabled')} ${page+1} / ${Math.max(1,Math.ceil(rows.length/12))} ${btn('next',tr('Next','التالي'),'chevron-right','solo','',(page+1)*12>=rows.length?'disabled':'')}</span></div>
  ${rows.length?`<div class="table"><table><thead><tr><th><input aria-label="${tr('Select page','تحديد الصفحة')}" type="checkbox" data-change="all" ${current.every(t=>selected.has(t.id)||!t.manage)?'checked':''}><span class="phone-sort">
- <select data-change="sort" aria-label="${tr('Sort by','ترتيب حسب')}">${shown.map(k=>opt(k,L(k),sort)).join('')}</select>
+ <select data-change="sort" aria-label="${tr('Sort by','ترتيب حسب')}">${opt('recent',tr('Recently added or moved','المضافة أو المنقولة مؤخرًا'),sort)}${shown.map(k=>opt(k,L(k),sort)).join('')}</select>
  ${btn('sort',asc===1?tr('Sort descending','ترتيب تنازلي'):tr('Sort ascending','ترتيب تصاعدي'),asc===1?'arrow-up':'arrow-down','solo',sort)}
  </span></th>${shown.map(k=>`<th>${btn('sort',L(k),sort===k?(asc?'arrow-up':'arrow-down'):'','plain',k)}</th>`).join('')}<th></th></tr></thead><tbody>${current.map(t=>`<tr><td><input aria-label="${esc(t.title)}" type="checkbox" data-change="pick" data-id="${t.id}" ${selected.has(t.id)?'checked':''} ${t.manage?'':'disabled'}></td>${shown.map(k=>`<td data-field="${k}" data-label="${esc(L(k))}">${cell(t,k)}</td>`).join('')}<td>${t.locked?icon('lock'):btn('details',tr('Actions','خيارات'),'ellipsis','solo',t.id)}</td></tr>`).join('')}</tbody></table></div>`:empty()}`
 }
@@ -976,15 +1022,15 @@ async function stepCard(t,delta){
  // Swap only the two visible cards in the personal order. Keep hidden cards in their slots.
  const all=laneItems(S.tasks,l),i=all.indexOf(t),j=all.indexOf(neighbor);
  [all[i],all[j]]=[all[j],all[i]];
- const before=prefs.order;
+ const before=prefs.order,through=prefs.orderedThrough;
  loading=true;
  try{
-   prefs.order={...before,...Object.fromEntries(all.map((item,n)=>[item.id,n]))};
+   storePositions(l,all);
    await savePrefs();
    updatePosition(t);
    const button=$('#change [data-do='+(delta<0?'up':'down')+']');
    if(button?.disabled)$('#change .task-position button:enabled')?.focus({preventScroll:true})
- }catch(e){prefs.order=before;throw e}
+ }catch(e){prefs.order=before;prefs.orderedThrough=through;throw e}
  finally{loading=false;void sync()}
 }
 const mayCheck=t=>!t.context?.dependency&&(t.manage||(t.work_state==='ACTIVE'&&t.people.includes(S.me)));
@@ -1156,14 +1202,18 @@ function navigate(k,returnTo=null){
 }
 function group(){return visible().filter(t=>selected.has(t.id)&&t.manage)}
 async function order(t,l,idx){
- const ids=visible().filter(x=>lane(x)===l&&x.id!==t.id).sort((a,b)=>(prefs.order?.[a.id]??a.position)-(prefs.order?.[b.id]??b.position)).map(x=>x.id);
- ids.splice(Math.max(0,idx),0,t.id);prefs.order={...prefs.order,...Object.fromEntries(ids.map((id,i)=>[id,i]))};
- prefs.lanes={...prefs.lanes,[t.id]:l};await savePrefs()
+ const items=laneItems(S.tasks,l).filter(x=>x.id!==t.id);
+ const target=idx>0?laneItems(visible(),l).filter(x=>x.id!==t.id)[idx-1]:null;
+ const pos=target?items.indexOf(target)+1:0;
+ items.splice(pos,0,t);
+ storePositions(l,items);
+ prefs.lanes={...prefs.lanes,[t.id]:l};await savePrefs();
+ if(!pos)revealArrival(l)
 }
 const hasSummary=value=>/[^\s\u200b\u200e\u200f]/u.test(value);
 const summaryField=label=>`<label class="completion-entry"><bdi>${esc(label)}</bdi>
  <textarea name="summary" maxlength="800" required dir="auto" rows="4" placeholder="${tr('Describe what you completed…','اكتب ما أنجزته…')}"></textarea></label>`;
-function requestCompletion(items,destination='',position){
+function requestCompletion(items,destination=''){
  if(loading||!S)return;
  if(!S.complete||items.some(t=>!t||!mayMove(t)))return message(tr('Permission denied','لا يوجد إذن'));
  const rows=items.filter(t=>!done(t));
@@ -1186,7 +1236,7 @@ function requestCompletion(items,destination='',position){
    const entries=original.map((target,i)=>({...target,summary:fields[i].value.trim()}));
    if(!await mutate({op:'move',status:'completed',targets:entries}))return;
    const moved=task(entries[0].id);
-   if(destination&&moved?.status==='completed')await order(moved,destination,position??999);
+   if(destination&&moved?.status==='completed')await order(moved,destination,0);
  };
  fields[0].focus({preventScroll:true})
 }
@@ -1199,13 +1249,14 @@ async function finishTask(t){
 }
 async function move(t,l,index){
  const c=columns().find(c=>c.id===l);if(!c||!t.operate)return;if(c.status==='completed'&&!S.complete){message(tr('Permission denied','لا يوجد إذن'));return}
+ const sameColumn=lane(t)===l;
  if(c.status==='completed'&&!done(t)){
    if(dirty&&modal.open&&modal.querySelector('#change'))return closeModal();
-   return requestCompletion([t],l,index)
+   return requestCompletion([t],l)
  }
  if(c.status!==t.status&&!await mutate({op:'move',targets:targets([t]),status:c.status}))return;
  const moveForm=modal.open&&modal.querySelector('#change');
- await order(t,l,index??999);
+ await order(task(t.id)||t,l,sameColumn?index:0);
  // A drag can finish saving after an unrelated dialog has opened.
  if(moveForm&&modal.contains(moveForm))modal.close()
 }
@@ -1266,7 +1317,7 @@ async function click(el){
  if(act==='settings'||id==='settings'&&act==='nav')return settings();
  if(act==='lang'&&bridge){modal.close();return bridge.toggleLanguage()}
  if(['theme','lang','resetBoard'].includes(act)){
- if(act==='resetBoard'){delete prefs.columns;delete prefs.lanes;delete prefs.order}
+ if(act==='resetBoard'){delete prefs.columns;delete prefs.lanes;delete prefs.order;delete prefs.orderedThrough}
  else {let key=act==='theme'?'light':'ar';prefs[key]=!prefs[key];if(!bridge)ar=!!prefs.ar;light=!!prefs.light}
  await savePrefs();return modal.close()
  }
@@ -1339,7 +1390,7 @@ async function click(el){
  if(act==='restore'){filters={...prefs.saved.filters};q=prefs.saved.q;selected.clear();modal.close();return render()}
  if(act==='remember'){prefs.saved={filters:{...filters,...Object.fromEntries(new FormData($('#filterForm')))},q};await savePrefs();return message(tr('Filter saved','تم حفظ التصفية'))}
  if(act==='openProject'){project=id;return navigate('board')}
- if(act==='sort'){asc=sort===id?-asc:1;sort=id;return render()}
+ if(act==='sort'){asc=sort===id?-asc:1;sort=id;page=0;return render()}
  if(act==='today'){date=S.today;return render()}
  if(act==='period'){period=id;return render()}
  if(act==='prev'||act==='next'){
@@ -1363,7 +1414,7 @@ async function click(el){
  if(!review)return;
  if(review.body.op==='assign'&&back.length===1&&!back[0].native_task)return perform(back[0],'replace',review.body);
  const r=await mutate({op:'confirm',review});
- if(r&&task(r.id)&&review.col&&!statuses.includes(review.col))await order(task(r.id),review.col,999);
+ if(r&&task(r.id)&&review.col&&!statuses.includes(review.col))await order(task(r.id),review.col,0);
  if(r&&review.file)return attachCreated(r,review.file);
  if(r)message(tr('Assignment recorded','تم تسجيل الإسناد'));
  return
@@ -1477,7 +1528,7 @@ async function submitForm(form){
  if(form.id==='assign')return message(tr('Choose employees first','اختر الموظفين أولاً'));
  const result=await mutate(body);
  if(result&&file)await attachCreated(result,file);
- if(result&&task(result.id)&&form.dataset.col&&!statuses.includes(form.dataset.col))await order(task(result.id),form.dataset.col,999);
+ if(result&&task(result.id)&&form.dataset.col&&!statuses.includes(form.dataset.col))await order(task(result.id),form.dataset.col,0);
  return
  }
  if(form.id==='bulkMove')return data.status==='completed'?requestCompletion(back):mutate({op:'move',status:data.status,targets:targets(back)});
@@ -1512,7 +1563,7 @@ async function change(el){
    if(['board','list'].includes(el.value)&&el.value!==view)try{localStorage.setItem(layoutKey(),el.value)}catch{}
    return navigate(el.value);
  }
- if(k==='sort'){sort=el.value;page=0;return render()}
+ if(k==='sort'){sort=el.value;asc=1;page=0;return render()}
  if(k==='board'){
    if(el.value.startsWith('list:'))reset();
    listId=el.value.startsWith('list:')?el.value.slice(5):'';

@@ -132,11 +132,12 @@ async function run(){
  const reload=async()=>{await p.evaluate(()=>testStart());await wait('main')};
  const team=await p.evaluate(()=>testData.team);
  await start(1440,960);
- await same(0,1,2,3,4,5,6,7,8);
- for(const [key,expected] of Object.entries({assignedSelf:[0,1,2,3,4,5,6],createdSelf:[0,7,8],watching:[7], '':[0,1,2,3,4,5,6,7,8]})){
+ // Row 5 entered Completed after all other fixture tasks were created.
+ await same(5,0,1,2,3,4,6,7,8);
+ for(const [key,expected] of Object.entries({assignedSelf:[5,0,1,2,3,4,6],createdSelf:[0,7,8],watching:[7], '':[5,0,1,2,3,4,6,7,8]})){
    await choice('scope',key);await same(...expected)
  }
- for(const [key,expected] of Object.entries({approval:[4],late:[1],completed:[5], '':[0,1,2,3,4,5,6,7,8]})){
+ for(const [key,expected] of Object.entries({approval:[4],late:[1],completed:[5], '':[5,0,1,2,3,4,6,7,8]})){
    assert.equal(await p.$eval(h+'[data-do=bucket][data-id="'+key+'"] b',e=>+e.textContent),expected.length);
    await choice('bucket',key);await same(...expected)
  }
@@ -146,7 +147,7 @@ async function run(){
  await p.type(h+'#search','lighting');await same(0);
  await action('details',0);await action('close');await same(0);
  await p.type(h+'#search','zz');await same();await capture('empty');
- await action('reset');await same(0,1,2,3,4,5,6,7,8);
+ await action('reset');await same(5,0,1,2,3,4,6,7,8);
  await select('view','day');
  assert.deepEqual((await ids()).sort(),[0,1,2,3,4,5,6]);
  await select('view','reports');
@@ -154,7 +155,7 @@ async function run(){
  await action('backReports');await wait('.report-head');
  await select('view','board');await reload();await wait('#kanban');
  assert.equal(await p.$$eval(h+'article.card',els=>els.length),9);
- await select('view','list');await reload();await same(0,1,2,3,4,5,6,7,8);
+ await select('view','list');await reload();await same(5,0,1,2,3,4,6,7,8);
  console.log('PASS Saturday week, search, reset, My Day, report drill, saved layouts');
  await action('begin',1);await settle();assert.equal(await p.evaluate(()=>testData.rows[1].status),'in_progress');
  for(const mode of ['waiting','blocked']){
@@ -230,7 +231,7 @@ async function run(){
  await p.evaluate(()=>testData.fail=true);await p.evaluate(()=>testStart());await wait('[data-do=retry]');await capture('error');
  assert.match(errors.at(-1),/Error: 503/);errors.pop();
  await p.evaluate(()=>testData.fail=false);await action('retry');await wait('.register-body');
- await same(0,1,2,3,4,5,6,7,8);
+ await same(5,0,1,2,3,4,6,7,8);
  console.log('PASS invalid bytes and size before save, read failure and retry');
  await start(1440,960);
  await p.evaluate(()=>{
@@ -313,7 +314,7 @@ async function run(){
  console.log('PASS manual multi-recipient legacy replacement after explicit review');
  for(const [w,hgt,ar] of [[320,640,false],[360,780,true],[768,1024,true],[1024,768,false],[1280,800,true]]){
   await start(w,hgt,ar);
-  await choice('scope','assignedSelf');await same(0,1,2,3,4,5,6);
+  await choice('scope','assignedSelf');await same(5,0,1,2,3,4,6);
   assert.equal(await p.$eval(h+'.scroll',e=>e.scrollWidth<=e.clientWidth+1),true,'width '+w);
   await action('new');assert.ok(await p.$eval(h+'dialog',e=>e.scrollWidth<=e.clientWidth+1));
   await action('close');await action('details',0);assert.ok(await p.$eval(h+'dialog',e=>e.scrollWidth<=e.clientWidth+1));
@@ -344,7 +345,7 @@ async function run(){
  await action('filters');await p.select(h+'[name=work]','waiting');await action('remember');await wait('#toast:not([hidden])');
  await submit('filterForm');await same(3);await action('reset');
  await action('filters');await action('restore');await same(3);await action('reset');
- await action('advanced');await wait('table');await action('advanced');await same(0,1,2,3,4,5,6,7,8);
+ await action('advanced');await wait('table');await action('advanced');await same(5,0,1,2,3,4,6,7,8);
  await p.$eval(h+'.scroll',el=>el.scrollTop=170);
  const top=await p.$eval(h+'.scroll',el=>el.scrollTop);
  await action('details',3);await action('close');
