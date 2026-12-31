@@ -8,8 +8,8 @@ const client = read('src/task-workspace/adapter.js');
 const ui = read('src/task-workspace/workspace.js');
 const page = read('src/task-workspace/index.html');
 const deploy = read('scripts/build-vercel.mjs');
-assert.ok(deploy.includes('await buildTaskWorkspace(sourceRoot)') &&
-  deploy.indexOf('await buildTaskWorkspace(sourceRoot)') < deploy.indexOf('await buildWebRelease(sourceRoot)'));
+assert.ok(deploy.includes('await buildTaskWorkspace(sourceRoot,{retireV1:true})') &&
+  deploy.indexOf('await buildTaskWorkspace(sourceRoot,{retireV1:true})') < deploy.indexOf('await buildWebRelease(sourceRoot)'));
 assert.doesNotMatch(read('scripts/build-mobile.mjs'), /task-workspace|tm2/);
 assert.doesNotMatch(client + ui + page, /service_role|anonKey|\/web\/profile|localhost|\.supabase\.co\/rest|synthetic\.json|fixtureIndex|tm2_pilot/);
 assert.match(client,/root\.supabaseClient/);

@@ -1,5 +1,6 @@
 'use strict';
 function mountTaskWorkspace(root=document,bridge=null){
+const fallbackUrl = '/?view=tasks&workspace=1';
 const lifecycle=new AbortController(), {signal}=lifecycle;
 const surface=bridge?root.querySelector('.workspace-body'):document.body;
 const locale=bridge?surface:document.documentElement;
@@ -159,7 +160,8 @@ modal.addEventListener('close',()=>{
  if(!modal.open&&focusId){
    const source=focusId;
    focusId=null;
-   if(!source.isConnected&&!app.inert)restoreControl(source);
+   // The close event may arrive after the user has already focused search.
+   if(!source.isConnected&&!app.inert&&!app.contains(root.activeElement))restoreControl(source);
  }
  void sync()
 });
@@ -219,7 +221,7 @@ function failure(e){
  if(signal.aborted)return;
  const s=e.message==='saved'?tr('Saved. Tasks could not reload. Retry to refresh without saving again.','تم الحفظ وتعذر تحميل المهام. أعد المحاولة للتحديث دون تكرار الحفظ.'):
   e.message==='403'?tr('Permission denied','لا يوجد إذن'):e.message==='409'?tr('Task changed. Review the latest version.','تغيرت المهمة. راجع آخر نسخة'):['400','422'].includes(e.message)?tr('Check the entered fields or file size.','تحقق من الحقول وحجم الملف'):tr('Connection or session unavailable. Sign in again or retry.','الاتصال أو الجلسة غير متاح. أعد المحاولة');
- if(!S||['401','403','412'].includes(e.message)){revision++;waiting=false;reportReturn=null;S=null;ctx=null;dirty=false;dragged=null;focusId=null;surface.append(toast);toast.hidden=true;selected.clear();pending=null;back=null;prefs={};modal.close();modal.replaceChildren();app.innerHTML=`<div class="panel">${s} <a href="/?view=tasks&workspace=1">HR.sys V1</a> ${btn('retry',tr('Retry','إعادة المحاولة'),'refresh-cw')}</div>`}
+ if(!S||['401','403','412'].includes(e.message)){revision++;waiting=false;reportReturn=null;S=null;ctx=null;dirty=false;dragged=null;focusId=null;surface.append(toast);toast.hidden=true;selected.clear();pending=null;back=null;prefs={};modal.close();modal.replaceChildren();app.innerHTML=`<div class="panel">${s} ${fallbackUrl?'<a href="'+fallbackUrl+'">HR.sys V1</a>':''} ${btn('retry',tr('Retry','إعادة المحاولة'),'refresh-cw')}</div>`}
  else message(s);
  if(!S)resolveRecovery?.(false)
 }
@@ -1177,7 +1179,7 @@ async function move(t,l,index){
 }
 function settings(){
  popup(L('settings'),`<div class="bar">${btn('lang',ar?'English':'العربية','languages')}${btn('theme',light?tr('Dark','داكن'):tr('Light','فاتح'),'sun')}${btn('column',tr('Add column','إضافة عمود'),'plus')}${btn('resetBoard',tr('Reset layout','استعادة التخطيط'),'rotate-ccw')}</div>${columns().map(c=>btn('column',columnLabel(c),'pencil','',c.id)).join(' ')}
- <p>${tr('Personal layout · workflow statuses stay unchanged.','تخطيط شخصي · لا يغير حالات سير العمل.')}</p>${btn('reload',tr('Refresh','تحديث'),'refresh-cw')}${btn('v1',tr('Open HR.sys V1','فتح الإصدار الأول'),'external-link')}`)
+ <p>${tr('Personal layout · workflow statuses stay unchanged.','تخطيط شخصي · لا يغير حالات سير العمل.')}</p>${btn('reload',tr('Refresh','تحديث'),'refresh-cw')}${fallbackUrl?btn('v1',tr('Open HR.sys V1','فتح الإصدار الأول'),'external-link'):''}`)
 }
 async function click(el){
  const act=el.dataset.do,id=el.dataset.id,t=task(id);
@@ -1229,7 +1231,7 @@ async function click(el){
  if(act==='discard'){dirty=false;return modal.close()}
  if(act==='stay')return $('#discard').remove();
  if(act==='reload'){modal.close();return requestSync()}
- if(act==='v1')return location.replace('/?view=tasks&workspace=1');
+ if(act==='v1'&&fallbackUrl)return location.replace(fallbackUrl);
  if(act==='settings'||id==='settings'&&act==='nav')return settings();
  if(act==='lang'&&bridge){modal.close();return bridge.toggleLanguage()}
  if(['theme','lang','resetBoard'].includes(act)){
@@ -1260,7 +1262,7 @@ async function click(el){
    return;
  }
  if(act==='overview')return popup(tr('Overview','نظرة عامة'),overview(visible())+activity(visible())+quick(true));
- if(act==='profile')return popup(name(S.me),`<p>${esc(person(S.me).name)} · ${tr('Task Manager V2','مدير المهام ٢')}</p>${btn('settings',L('settings'),'settings')}${btn('v1','HR.sys V1','external-link')}`);
+ if(act==='profile')return popup(name(S.me),`<p>${esc(person(S.me).name)} · ${tr('Task Manager V2','مدير المهام ٢')}</p>${btn('settings',L('settings'),'settings')}${fallbackUrl?btn('v1','HR.sys V1','external-link'):''}`);
  if(act==='inbox')return popup(tr('Notifications','الإشعارات'),S.inbox.map(n=>{
   const text=['Task assigned','Task deadline reminder'].includes(n.text)?L(n.text):bridge?.notificationText(n.text)??n.text;
   return n.task?btn('details',text,'bell','',n.task):`<p>${esc(text)}</p>`;

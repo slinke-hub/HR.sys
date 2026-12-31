@@ -1,6 +1,8 @@
 // Included only in the hosted web bundle. All actions use the existing HR.sys
 // session, task loaders, permission predicates and confirmation dialogs.
 const taskWorkspaceHost = (() => {
+    // Compiled into the web bundle. A browser preference can never enable a retired route.
+    const fallbackUrl = '/?view=tasks&workspace=1';
     let running, pending, selection, watched = [];
     const key = () => 'hr.task.workspace.' + currentUser.id;
     function selected() {
@@ -8,12 +10,16 @@ const taskWorkspaceHost = (() => {
         // A workspace preference never grants access. Scope it to this user and tab.
         const url = new URL(location.href);
         const mode = url.searchParams.get('workspace');
-        if (url.searchParams.get('view') === 'tasks' && ['1','2'].includes(mode)) {
-            selection = { user: currentUser.id, mode };
-            try { sessionStorage.setItem(key(),mode); } catch {}
+        if (['tasks','tasks_v2'].includes(url.searchParams.get('view')) && ['1','2'].includes(mode)) {
+            if (fallbackUrl) {
+                selection = { user: currentUser.id, mode };
+                try { sessionStorage.setItem(key(),mode); } catch {}
+            }
             url.searchParams.delete('workspace');
             history.replaceState(history.state,'',url);
         }
+        // Leave stored choices intact for an immediate rollback.
+        if (!fallbackUrl) return true;
         if (selection?.user === currentUser.id) return selection.mode === '2';
         // Only an explicit fallback choice overrides the default in this tab.
         try { return sessionStorage.getItem(key()) !== '1'; } catch { return true; }
@@ -305,8 +311,12 @@ const taskWorkspaceHost = (() => {
         } catch {
             if (live()) {
                 const link = document.createElement('a');
-                link.href = '/?view=tasks&workspace=1';
-                link.textContent = taskDetailText('Workspace unavailable. Open V1','مساحة العمل غير متاحة. افتح الإصدار الأول');
+                link.className = 'btn btn-secondary';
+                link.href = fallbackUrl || location.href;
+                link.textContent = fallbackUrl
+                    ? taskDetailText('Workspace unavailable. Open V1','مساحة العمل غير متاحة. افتح الإصدار الأول')
+                    : taskDetailText('Tasks could not load. Retry','تعذّر تحميل المهام. إعادة المحاولة');
+                link.dataset.taskRecovery = fallbackUrl ? 'fallback' : 'retry';
                 host.replaceWith(link);
                 dispose();
             }

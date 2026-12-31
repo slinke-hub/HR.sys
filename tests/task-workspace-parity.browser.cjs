@@ -3,7 +3,14 @@
 // The browser is offline apart from intercepted in-memory assets. No credentials.
 const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
 const puppeteer=require('puppeteer');
-const site=path.resolve(__dirname,'../www-vercel');
+const rehearsal=process.argv[2]==='--rehearsal';
+const site=rehearsal?path.resolve(process.argv[3]):path.resolve(__dirname,'../www-vercel');
+if(rehearsal){
+ const local=path.relative(path.resolve(__dirname,'../node_modules'),site).split(path.sep).join('/');
+ assert.match(local,/^\.hrsys-phase1-artifacts-retirement-[a-z0-9]+\/(retired|rollback)$/i);
+}
+// Explicit expectations keep a mistakenly built V1 fallback from passing its own checks.
+const retired=rehearsal?path.basename(site)==='retired':process.argv[2]!=='--expect-fallback';
 const origin='https://workspace.invalid';
 function fixture(){
  const actor='11111111-1111-4111-8111-111111111111',id='22222222-2222-4222-8222-222222222222';
@@ -57,11 +64,12 @@ function fixture(){
    deleteTask:async()=>{throw Error('Unexpected delete')}
  },{get:(obj,name)=>name in obj?obj[name]:async()=>[]});
 }
-async function offlinePage(browser,errors){
+async function offlinePage(browser,errors,faults={}){
  const page=await browser.newPage();page.setDefaultTimeout(4000);
  page.on('pageerror',e=>errors.push(e.stack?.slice(0,350)||e.message));
  page.on('console',m=>{if(m.type()==='error')errors.push(m.text().slice(0,460))});
  await page.evaluateOnNewDocument(()=>Object.defineProperty(navigator,'serviceWorker',{value:undefined,configurable:true}));
+
  await page.setRequestInterception(true);
  page.on('request',async r=>{
    const u=new URL(r.url());
@@ -71,6 +79,7 @@ async function offlinePage(browser,errors){
    if(!file.startsWith(site+path.sep)||!fs.existsSync(file)||!fs.statSync(file).isFile())return r.respond({status:204});
    const type=path.extname(file);
    let body=fs.readFileSync(file);
+   if(faults.failModule && u.pathname==='/tm2/embedded.mjs')body='throw Error("Synthetic module unavailable")';
    if(u.pathname==='/tm2/embedded.mjs')body=body.toString().replace('function failure(e){','function failure(e){console.error(e.stack);');
    if(u.pathname==='/js/db.js')body='('+fixture.toString()+')();';
    if(['/runtime-config.js','/sw.js','/js/web-updates.js'].includes(u.pathname))body='';
@@ -89,7 +98,8 @@ async function run(){
  const errors=[];
  const browser=await puppeteer.launch({headless:true,pipe:true,args:['--disable-background-networking','--no-proxy-server','--host-resolver-rules=MAP * ~NOTFOUND']});
  try{
- const page=await offlinePage(browser,errors);
+ const faults={failModule:false};
+ const page=await offlinePage(browser,errors,faults);
  try{
   await page.goto(origin+'/?view=tasks');
   await page.evaluate(()=>window.testStart());
@@ -369,25 +379,47 @@ async function run(){
   await click('[data-action=tools]');
   assert.equal(await exists('[data-action=archive],[data-action=bulk],[data-action=access]'),false);
   console.log('PASS revoked access, employee restrictions and Arabic toolbar');
-  await page.evaluate(()=>{history.replaceState({},'', '/?view=tasks&workspace=1');return window.testStart()});
-  assert.equal(await page.$('#hrTaskWorkspace'),null);
-  assert.ok(await page.$('.task-v2-shell'));
-  assert.ok(await page.$('a[href="/?view=tasks&workspace=2"]'));
-  await page.reload();
-  await page.evaluate(()=>window.testStart());
-  assert.ok(await page.$('.task-v2-shell'));
-  // Another authorized user in the same tab must not inherit the fallback.
-  await page.evaluate(()=>{
-    currentUser.id=crypto.randomUUID();
-    currentUserRole=currentUserProfile.role='EMPLOYEE';
-    return window.testStart();
-  });
-  assert.equal((await state()).tools,true);
-  await page.goto(origin+'/?view=tasks&workspace=2');
-  await page.evaluate(()=>window.testStart());
-  assert.equal((await state()).tools,true);
-  assert.equal(await page.evaluate(()=>new URL(location.href).searchParams.has('workspace')),false);
-  console.log('PASS V1 fallback survives reload, stays user-specific and can switch back to V2');
+  if(retired){
+    await page.evaluate(()=>{
+      sessionStorage.setItem('hr.task.workspace.'+currentUser.id,'1');
+      history.replaceState({},'', '/?view=tasks&workspace=1&source=bookmark#details');
+      return window.testStart();
+    });
+    assert.equal((await state()).tools,true);
+    assert.equal(await page.$('.task-v2-shell'),null);
+    assert.equal(await page.evaluate(()=>sessionStorage.getItem('hr.task.workspace.'+currentUser.id)),'1');
+    assert.equal(await page.evaluate(()=>new URL(location.href).searchParams.has('workspace')),false);
+    assert.equal(await page.evaluate(()=>new URL(location.href).searchParams.get('source')),'bookmark');
+    assert.equal(await page.evaluate(()=>location.hash),'#details');
+    await page.reload();
+    await page.evaluate(()=>window.testStart());
+    assert.equal((await state()).tools,true);
+    await click('[data-do=settings]');
+    assert.equal(await exists('dialog[open] [data-do=reload]'),true);
+    assert.equal(await exists('[data-do=v1],a[href*="workspace=1"]'),false);
+    await click('[data-do=close]');
+    console.log('PASS V1 bookmark and stale tab preference open V2 and keep the rollback preference');
+  } else {
+    await page.evaluate(()=>{history.replaceState({},'', '/?view=tasks&workspace=1');return window.testStart()});
+    assert.equal(await page.$('#hrTaskWorkspace'),null);
+    assert.ok(await page.$('.task-v2-shell'));
+    assert.ok(await page.$('a[href="/?view=tasks&workspace=2"]'));
+    await page.reload();
+    await page.evaluate(()=>window.testStart());
+    assert.ok(await page.$('.task-v2-shell'));
+    // Another authorized user in the same tab must not inherit the fallback.
+    await page.evaluate(()=>{
+      currentUser.id=crypto.randomUUID();
+      currentUserRole=currentUserProfile.role='EMPLOYEE';
+      return window.testStart();
+    });
+    assert.equal((await state()).tools,true);
+    await page.goto(origin+'/?view=tasks&workspace=2');
+    await page.evaluate(()=>window.testStart());
+    assert.equal((await state()).tools,true);
+    assert.equal(await page.evaluate(()=>new URL(location.href).searchParams.has('workspace')),false);
+    console.log('PASS V1 fallback survives reload, stays user-specific and can switch back to V2');
+  }
   assert.deepEqual(await page.evaluate(()=>{
     currentUserRole=currentUserProfile.role='EMPLOYEE';
     window.appUserPermissions=[];
@@ -426,6 +458,12 @@ async function run(){
     testData.rows[1].due_date=null;
     return testStart();
    },lang);
+   if(retired){
+    assert.equal((await state()).rows,2);
+    assert.ok((await page.$eval(host+'article.card[data-id^="22222222"]',el=>el.innerText)).includes(warning));
+    assert.equal(await page.evaluate(()=>testData.rows[0].due_date),'20261-12-29');
+    continue;
+   }
    const labels=await page.$$eval('.task-item-card .task-due-date',els=>els.map(el=>el.textContent.trim()));
    assert.equal(labels.filter(s=>s===warning).length,1,JSON.stringify(labels));
    assert.equal(await page.evaluate(()=>window.taskCache[testData.id].due_date),'20261-12-29');
@@ -445,7 +483,7 @@ async function run(){
    await page.waitForFunction(()=>testData.nativeEdit);
    assert.equal(await page.evaluate(()=>testData.nativeEdit.due),corrected?'2030-01-01':'20300-01-01');
   }
-  console.log('PASS unsupported due dates isolated in V1 and V2, leap day and missing dates preserved in both languages');
+  console.log('PASS unsupported due dates isolated on both task URLs, leap day and missing dates preserved in both languages');
   for(const [row,lang] of [[0,'ar'],[1,'en']]){
    await page.goto(origin+'/?view=tasks');
    const cardId=await page.evaluate(async(row,lang)=>{
@@ -501,6 +539,45 @@ async function run(){
    assert.equal(await page.evaluate(()=>testData.writes.length),3);
   }
   console.log('PASS assigned employees toggle one checklist flag, preserve drafts and detect conflicts. Watchers stay read-only');
+  if(rehearsal||retired){
+    await page.goto(origin+'/?view=tasks&workspace=2');
+    await page.evaluate(async()=>{
+      currentUserRole=currentUserProfile.role='EMPLOYEE';
+      currentUserProfile.employee_id='MQ-20';
+      window.appUserPermissions=['tasks'];
+      window.supabaseClient.rpc=async()=>{testData.unexpectedRpc=true;throw Error('Unexpected workspace RPC')};
+      await window.testStart();
+      await window.openTaskDetailsModal(testData.id);
+    });
+    assert.ok(await page.$('.task-v2-shell'));
+    assert.equal(await page.$('#hrTaskWorkspace,#taskSidePanel.active,#taskListModal'),null);
+    assert.equal(await page.evaluate(()=>!!testData.unexpectedRpc||!!testData.writes.length),false);
+    assert.equal(!!await page.$('a[href*="workspace=2"]'),!retired);
+    console.log('PASS restricted profile retains its scoped view and cannot open full details or invoke V2');
+
+    await page.goto(origin+'/tm2/index.html');
+    await page.waitForSelector('header [data-do=profile]');
+    await page.click('header [data-do=profile]');
+    await page.waitForSelector('dialog[open] [data-do=settings]');
+    assert.equal(!!await page.$('dialog[open] [data-do=v1]'),!retired);
+    console.log('PASS standalone profile follows the compiled fallback policy');
+
+    faults.failModule=true;
+    await page.goto(origin+'/?view=tasks&workspace=2');
+    await page.evaluate(()=>window.testStart());
+    const recovery='a[data-task-recovery]';
+    assert.equal(await page.$eval(recovery,e=>e.dataset.taskRecovery),retired?'retry':'fallback');
+    assert.equal(await page.evaluate(()=>testData.writes.length),0);
+    faults.failModule=false;
+    await Promise.all([page.waitForNavigation(),page.click(recovery)]);
+    await page.evaluate(()=>window.testStart());
+    assert.equal((await state()).tools,retired);
+    assert.equal(!!await page.$('.task-v2-shell'),!retired);
+    assert.equal(await page.evaluate(()=>testData.writes.length),0);
+    console.log('PASS interrupted task module load offers a working recovery route without writes');
+    await page.goto(origin+'/?view=tasks&workspace=2');
+    await page.evaluate(()=>window.testStart());
+  }
   await page.goto(origin+'/?view=tasks');
   await page.evaluate(()=>window.testStart());
   const dashboard='[data-do="nav"][data-id="dashboard"]';
@@ -843,6 +920,7 @@ async function run(){
   await launchCreate();
   await waitFor('[data-do=retry]');
   await expectFailure('403');
+  assert.equal(await exists('a[href*="workspace=1"]'),!retired);
   assert.equal(await exists('article.card,[data-do=retrySave],#editor'),false);
   assert.equal(await page.evaluate(()=>testData.commits),5);
   console.log('PASS failed refresh never repeats a write, conflicts require review and denied access clears data');

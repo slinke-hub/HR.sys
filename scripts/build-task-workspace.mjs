@@ -3,7 +3,8 @@ import { resolve } from 'node:path';
 import { createHash } from 'node:crypto';
 
 // This route is web-only. The database remains the authority for every call.
-export async function buildTaskWorkspace(root) {
+export async function buildTaskWorkspace(root, { retireV1 = false } = {}) {
+ if (typeof retireV1 !== 'boolean') throw Error('Expected a boolean web retirement option');
  const target=resolve(root,'tm2');
  await cp(resolve(import.meta.dirname,'../src/task-workspace'),target,{recursive:true});
  const checklistCss='\n'+await readFile(resolve(target,'checklist.css'),'utf8');
@@ -16,10 +17,18 @@ export async function buildTaskWorkspace(root) {
  const link='<a class="btn btn-secondary" href="/?view=tasks&amp;workspace=2"><i data-lucide="panels-top-left"></i> ${taskDetailText("Task Manager V2","مدير المهام ٢")}</a>';
  // Default authorized web visits to V2. Keep the standalone URL valid
  // for bookmarks and isolate all board CSS and delegated form events.
- const [dates,adapter,workspace,style,host]=await Promise.all([
+ const [dates,adapter,workspaceSource,style,hostSource]=await Promise.all([
   ...['task-date.js','adapter.js','workspace.js','workspace.css'].map(file=>readFile(resolve(target,file),'utf8')),
   readFile(resolve(import.meta.dirname,'task-workspace-host.js'),'utf8')
  ]);
+ function configureFallback(source) {
+   const setting = "const fallbackUrl = '/?view=tasks&workspace=1';";
+   if (source.split(setting).length !== 2) throw Error('Task fallback setting changed');
+   return retireV1 ? source.replace(setting, "const fallbackUrl = '';") : source;
+ }
+ const workspace = configureFallback(workspaceSource);
+ const host = configureFallback(hostSource);
+ if (retireV1) await writeFile(resolve(target,'workspace.js'), workspace);
  // Scope the page selector only. A word boundary also matches the hyphen in .comment-body.
  const css=style.replace(/^(\s*)body(?=[.{])/gm,'$1.workspace-body').replaceAll(':root','.workspace-body')
   + '\n:host{display:block;min-width:0;max-width:100%;isolation:isolate}.workspace-body{border-radius:12px;overflow:hidden}#app{height:var(--workspace-height,80dvh)}'
@@ -83,7 +92,7 @@ export function mount(host,bridge){
  patch(links,`            if(taskWorkspaceHost.allowed() && uploadedUrls.length!==createFileInput.files.length)
                 showToast(taskDetailText('Task created. Check missing files in task details before retrying.','تم إنشاء المهمة. تحقق من المرفقات الناقصة في التفاصيل قبل إعادة الرفع.'),'warning');
 `+links);
- after(anchor,'                        '+link);
+ if (!retireV1) after(anchor,'                        '+link);
  // The fallback pipeline is rendered before the V2 mount. Never pass an
  // unsupported date to Intl or silently clear it during an unrelated edit.
  patch('    const dueLabel = task.due_date\n',`    const dueLabel = task.due_date && !validTaskDay(task.due_date)
@@ -104,7 +113,27 @@ export function mount(host,bridge){
         (taskWorkspaceHost.selected() || window.viewHTMLCache.tasks?.includes('id="hrTaskWorkspace"'))) delete window.viewHTMLCache.tasks;`);
  // Keep the existing permission-scoped context and dialogs. Skip V1 board markup.
  const start='    return `\n        <div class="task-v2-shell ui02-task-shell';
- patch(start,'    if (taskWorkspaceHost.allowed()) return taskWorkspaceHost.container(watched,adminForm + taskAccessManagerModal);\n'+start);
+ const mountWorkspace = '    if (taskWorkspaceHost.allowed()) return taskWorkspaceHost.container(watched,adminForm + taskAccessManagerModal);\n';
+ if (retireV1) {
+   // Keep the original source for mobile and the restricted profile. On the
+   // web, build the shared dialogs first and avoid rendering a second board.
+   const renderer = bundle.indexOf('async function renderTasksV2() {');
+   const cards = bundle.indexOf('    const projectItems = projects.map(', renderer);
+   const forms = bundle.indexOf('    const isRegularEmployee = currentUserRole', cards);
+   const shell = bundle.indexOf(start, forms);
+   const lists = '    const ownTaskLists = taskLists.filter(list => list.owner_id === currentUser.id);';
+   const board = bundle.slice(cards, forms);
+   const dialogs = bundle.slice(forms, shell);
+   if (renderer < 0 || cards <= renderer || forms <= cards || shell <= forms ||
+       board.split(lists).length !== 2 || !board.includes('const boardHTML =') ||
+       !dialogs.includes('const adminForm =') || !dialogs.includes('const taskAccessManagerModal =')) {
+     throw Error('Review task dialog and restricted view dependencies before retiring V1');
+   }
+   patch(board + dialogs, lists + '\n' + dialogs + mountWorkspace +
+     "    if (!isMq20Profile() || !hasExplicitPageGrant('tasks')) return '';\n" + board.replace(lists, ''));
+ } else {
+   patch(start, mountWorkspace + start);
+ }
  after('async function refreshTaskWorkspaceInBackground() {','    if (taskWorkspaceHost.allowed()) return taskWorkspaceHost.refresh();');
  const beforeWarehouse="        translateArabicInterface(viewContainer);\n        if (viewId === 'warehouse') {";
  patch(beforeWarehouse,`        translateArabicInterface(viewContainer);

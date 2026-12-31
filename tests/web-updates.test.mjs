@@ -71,6 +71,8 @@ test('real browser upgrades in place, preserves work, and restores the matching 
   page.on('pageerror',e=>errors.push(e.message));
   await page.goto(url);
   await page.waitForFunction(()=>!!navigator.serviceWorker.controller);
+  // Let load and controllerchange finish their initial release checks before going online again.
+  await page.waitForNetworkIdle({concurrency:0,idleTime:500});
   await page.evaluate(async()=>{
     await caches.open('unrelated-cache');
     sessionStorage.setItem('synthetic','retained');
