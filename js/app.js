@@ -17235,7 +17235,7 @@ function renderDealCollaboration(workflow) {
     if (commentsHost) {
         commentsHost.innerHTML = canComment
             ? (renderCrmDealCommentTree(collab.comments || []) || `<p class="empty-state-inline">${currentLang === 'ar' ? 'لا توجد تعليقات بعد.' : 'No comments yet.'}</p>`)
-            : `<p class="empty-state-inline">${currentLang === 'ar' ? 'التعليقات متاحة للمكلّف والمراقبين ومدير الموظف أو مشرفه.' : 'Comments are available to the assignee, watchers, and the assignee’s manager or supervisor.'}</p>`;
+            : `<p class="empty-state-inline">${currentLang === 'ar' ? 'التعليقات غير متاحة. تحقق من صلاحية الوصول إلى الصفقة وحاول مرة أخرى.' : 'Comments unavailable. Check your deal access and try again.'}</p>`;
     }
     if (commentForm) commentForm.hidden = !canComment;
     if (commentInput) commentInput.placeholder = currentLang === 'ar' ? 'اكتب تعليقاً على هذه الصفقة…' : 'Write a comment on this deal…';
